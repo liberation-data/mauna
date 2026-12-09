@@ -11,7 +11,7 @@ with no second copy on the GPU. It also runs on its own.
 
 *Mauna* is the Hawaiian word for mountain, from the same Austronesian root as Māori *maunga* and Samoan *mauga*.
 
-> Status: planning. Nothing here runs yet.
+> Status: early. The server starts and answers `/health`; listen, speak and pre-recorded transcription are next.
 
 ## What it will do
 
@@ -50,3 +50,24 @@ The streaming engines are Fornax4j library features, useful without Mauna. Mauna
 
 Mauna aims at a documented subset of Deepgram's listen, speak and pre-recorded APIs, tested against Deepgram's own SDKs.
 Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram is a trademark of its owner.
+
+## Build and run
+
+Mauna needs JDK 25 to build, and runs on Java 22 or later.
+
+```
+./gradlew build
+./gradlew run
+```
+
+It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment variables change that:
+
+| Variable | Default | Means |
+|---|---|---|
+| `MAUNA_HOST` | `127.0.0.1` | The address to bind. Any address but loopback needs `MAUNA_API_KEY`. |
+| `MAUNA_PORT` | `54155` | The port; `0` picks a free one. |
+| `MAUNA_API_KEY` | none | The master key, which mints short-lived keys for clients. |
+
+## Licence
+
+Apache License 2.0. See [LICENSE](LICENSE).

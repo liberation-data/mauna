@@ -1,0 +1,51 @@
+package org.liberationdata.mauna;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class MaunaConfigTest {
+
+    @Test
+    void defaultsAreLoopbackWithNoKey() {
+        assertEquals(new MaunaConfig("127.0.0.1", 54155, null), MaunaConfig.defaults());
+        assertEquals(MaunaConfig.defaults(), MaunaConfig.fromEnvironment(Map.of()));
+    }
+
+    @Test
+    void readsTheEnvironment() {
+        MaunaConfig c = MaunaConfig.fromEnvironment(Map.of("MAUNA_HOST", " 0.0.0.0 ", "MAUNA_PORT", " 9000 ", "MAUNA_API_KEY", "k"));
+        assertEquals(new MaunaConfig("0.0.0.0", 9000, "k"), c);
+    }
+
+    @Test
+    void emptyVariablesMeanTheDefault() {
+        MaunaConfig c = MaunaConfig.fromEnvironment(Map.of("MAUNA_HOST", "", "MAUNA_PORT", " ", "MAUNA_API_KEY", ""));
+        assertEquals(MaunaConfig.defaults(), c);
+        assertNull(c.masterKey());
+    }
+
+    @Test
+    void refusesABadPort() {
+        assertThrows(IllegalArgumentException.class, () -> MaunaConfig.fromEnvironment(Map.of("MAUNA_PORT", "http")));
+        assertThrows(IllegalArgumentException.class, () -> new MaunaConfig("127.0.0.1", 65536, null));
+        assertThrows(IllegalArgumentException.class, () -> new MaunaConfig("127.0.0.1", -1, null));
+    }
+
+    @Test
+    void refusesABlankHostOrKey() {
+        assertThrows(IllegalArgumentException.class, () -> new MaunaConfig(" ", 0, null));
+        assertThrows(IllegalArgumentException.class, () -> new MaunaConfig("127.0.0.1", 0, " "));
+    }
+
+    @Test
+    void toStringHidesTheKey() {
+        String s = new MaunaConfig("127.0.0.1", 0, "secret-key").toString();
+        assertFalse(s.contains("secret-key"), s);
+        assertEquals("MaunaConfig[host=127.0.0.1, port=0, masterKey=set]", s);
+    }
+}
