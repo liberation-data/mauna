@@ -230,8 +230,8 @@ class ListenSocketTest {
 
     @Test
     void closeReasonsFitAFrame() {
-        assertEquals("short", ListenSocket.fit("short"));
-        String fitted = ListenSocket.fit("é".repeat(200));
+        assertEquals("short", ProtocolSocket.fit("short"));
+        String fitted = ProtocolSocket.fit("é".repeat(200));
         assertTrue(fitted.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 123, fitted);
         assertTrue(fitted.endsWith("…"));
     }

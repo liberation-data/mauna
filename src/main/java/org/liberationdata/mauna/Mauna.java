@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpStatus;
@@ -41,6 +42,10 @@ import org.liberationdata.mauna.listen.ListenSession;
 import org.liberationdata.mauna.listen.ModelChoice;
 import org.liberationdata.mauna.listen.Prerecorded;
 import org.liberationdata.mauna.listen.StreamParams;
+import org.liberationdata.mauna.socket.Protocol;
+import org.liberationdata.mauna.socket.Sink;
+import org.liberationdata.mauna.speak.SpeakParams;
+import org.liberationdata.mauna.speak.SpeakSession;
 import org.liberationdata.mauna.stats.Stats;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -181,11 +186,15 @@ public final class Mauna implements AutoCloseable {
 
         private final ServerWebSocketContainer sockets;
         private final String listenModel;
+        private final String speakModel;
+        private final String speakVoice;
 
         Routes(MaunaConfig config, VoiceEngines engines, Authenticator auth, OriginGuard guard,
                 ServerWebSocketContainer sockets) {
             this.sockets = sockets;
             this.listenModel = config.listenModel();
+            this.speakModel = config.speakModel();
+            this.speakVoice = config.speakVoice();
             this.engines = engines;
             this.prerecorded = new Prerecorded(engines, config.listenModel(), InstantSource.system(), stats);
             this.auth = auth;
@@ -232,9 +241,10 @@ public final class Mauna implements AutoCloseable {
                 if (!method.equals("POST")) return notAllowed(response, callback, "POST");
                 return send(response, callback, grant(request, caller));
             }
-            if (path.equals("/v1/listen") && method.equals("GET") && upgrade(request)) {
-                if (!caller.may(Scope.LISTEN)) return send(response, callback, forbidden());
-                return listenSocket(request, response, callback);
+            if (opensSocket(request, path)) {
+                boolean listen = path.equals("/v1/listen");
+                if (!caller.may(listen ? Scope.LISTEN : Scope.SPEAK)) return send(response, callback, forbidden());
+                return listen ? listenSocket(request, response, callback) : speakSocket(request, response, callback);
             }
             if (path.equals("/v1/listen")) {
                 if (!method.equals("POST")) return notAllowed(response, callback, "POST");
@@ -301,6 +311,14 @@ public final class Mauna implements AutoCloseable {
             return Reply.ok(out);
         }
 
+        /** The routes that open a WebSocket: the only ones that take a credential as a subprotocol. */
+        private static final Set<String> SOCKETS = Set.of("/v1/listen", "/v1/speak");
+
+        /** Whether a request opens one of Mauna's sockets: a GET to a socket route asking to upgrade. */
+        private static boolean opensSocket(Request request, String path) {
+            return request.getMethod().equals("GET") && SOCKETS.contains(path) && upgrade(request);
+        }
+
         /** Whether a request asks to become a WebSocket. */
         private static boolean upgrade(Request request) {
             String upgrade = request.getHeaders().get(HttpHeader.UPGRADE);
@@ -322,8 +340,7 @@ public final class Mauna implements AutoCloseable {
         private static Optional<Credential> credential(Request request, String path) {
             Optional<Credential> header = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION));
             // Subprotocols only where a socket is opened: elsewhere they would be a second way in that nothing needs.
-            boolean opensSocket = request.getMethod().equals("GET") && path.equals("/v1/listen") && upgrade(request);
-            if (header.isPresent() || !opensSocket) return header;
+            if (header.isPresent() || !opensSocket(request, path)) return header;
             return Credential.fromSubprotocols(subprotocols(request));
         }
 
@@ -338,16 +355,43 @@ public final class Mauna implements AutoCloseable {
                 params = StreamParams.of(query(request));
                 model = ModelChoice.choose(params.common().model(), listenModel, engines.models(),
                         VoiceModel.Kind.TRANSCRIPTION);
-            } catch (IllegalArgumentException e) {
-                return send(response, callback, Reply.badRequest(e.getMessage()));
-            } catch (EngineException e) {
-                return send(response, callback, Prerecorded.failure(e));
             } catch (RuntimeException e) {
-                // Jetty's error page would show the client the message, which may name paths on this machine.
-                LOG.log(System.Logger.Level.ERROR, "a listen socket's handshake failed", e);
-                return send(response, callback, Reply.error(HttpStatus.INTERNAL_SERVER_ERROR_500,
-                        "Internal Server Error", "the listen socket failed; the server's log says why"));
+                return refuse(response, callback, e, "the listen socket");
             }
+            return openSocket(request, response, callback, sink -> new ListenSession(engines, model, params, sink,
+                    InstantSource.system(), stats, System::nanoTime), "transcription failed");
+        }
+
+        /** {@code GET /v1/speak} as a WebSocket, checked as the listen socket is. */
+        private boolean speakSocket(Request request, Response response, Callback callback) {
+            SpeakParams params;
+            ModelChoice.Speaker speaker;
+            try {
+                params = SpeakParams.of(query(request));
+                speaker = ModelChoice.speaker(params.model(), speakModel, speakVoice, engines.models());
+            } catch (RuntimeException e) {
+                return refuse(response, callback, e, "the speak socket");
+            }
+            return openSocket(request, response, callback, sink -> new SpeakSession(engines, speaker.model(),
+                    speaker.voice(), params, sink, stats, System::nanoTime), "speech failed");
+        }
+
+        /**
+         * A socket refused before its upgrade, with an HTTP answer as Deepgram's: 400 for what Mauna can't serve, the
+         * engine's own answer, or a generic 500 that keeps an unexpected failure's message in the server's log.
+         */
+        private static boolean refuse(Response response, Callback callback, RuntimeException e, String what) {
+            if (e instanceof IllegalArgumentException) return send(response, callback, Reply.badRequest(e.getMessage()));
+            if (e instanceof EngineException ee) return send(response, callback, Prerecorded.failure(ee));
+            // Jetty's error page would show the client the message, which may name paths on this machine.
+            LOG.log(System.Logger.Level.ERROR, what + "'s handshake failed", e);
+            return send(response, callback, Reply.error(HttpStatus.INTERNAL_SERVER_ERROR_500, "Internal Server Error",
+                    what + " failed; the server's log says why"));
+        }
+
+        /** Upgrades to a socket speaking {@code protocols}' protocol, accepting the subprotocol it authenticated by. */
+        private boolean openSocket(Request request, Response response, Callback callback,
+                java.util.function.Function<Sink, Protocol> protocols, String failure) {
             // A browser drops a socket whose handshake doesn't accept the subprotocol it authenticated with.
             Optional<Credential> offered = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION))
                     .isPresent() ? Optional.empty() : Credential.fromSubprotocols(subprotocols(request));
@@ -355,8 +399,7 @@ public final class Mauna implements AutoCloseable {
                 // As the client spelt it: a browser matches the accepted name exactly.
                 offered.ifPresent(c -> subprotocols(request).stream().filter(p -> p.equalsIgnoreCase(c.protocol()))
                         .findFirst().ifPresent(resp::setAcceptedSubProtocol));
-                return new ListenSocket(sink -> new ListenSession(engines, model, params, sink, InstantSource.system(),
-                        stats, System::nanoTime));
+                return new ProtocolSocket(protocols, failure);
             }, request, response, callback);
             if (upgraded) return true;
             return send(response, callback, Reply.badRequest("not a WebSocket handshake Mauna can accept"));

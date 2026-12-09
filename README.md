@@ -13,7 +13,8 @@ with no second copy on the GPU. It also runs on its own.
 
 > Status: early. Pre-recorded transcription works (`POST /v1/listen` with a WAV or raw linear16 body). The listen
 > socket speaks Deepgram's protocol, and transcribes once Fornax4j releases streaming transcription; until then it
-> closes with 1011. The speak socket is next.
+> closes with 1011. The speak socket (`/v1/speak`) speaks each flush as linear16 at the model's own rate (24000 Hz
+> for Kokoro); its audio streams sentence by sentence once Fornax4j streams speech.
 
 ## What it will do
 
@@ -77,6 +78,8 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 | `MAUNA_PORT` | `54155` | The port; `0` picks a free one. |
 | `MAUNA_API_KEY` | none | The master key, sent as `Authorization: Token <key>`. It mints short-lived tokens for clients (`POST /v1/auth/grant`, used as `Bearer <token>`), so a browser or device never holds the key. Without it, Mauna answers anyone on this machine. |
 | `MAUNA_LISTEN_MODEL` | the first loaded | The local model that transcribes for clients that name one of Deepgram's (`nova-3`). |
+| `MAUNA_SPEAK_MODEL` | the first loaded | The local model that speaks for clients that name one of Deepgram's voices (`aura-2-thalia-en`). |
+| `MAUNA_SPEAK_VOICE` | the model's default | The voice it speaks in (`af_heart` for Kokoro). A client naming another local model gets that model's default. |
 | `MAUNA_ALLOWED_ORIGINS` | none | Web origins whose pages may call, comma-separated (`http://localhost:5173`), or `*`. Mauna refuses any other page, since a page you visit could otherwise reach a server on your own machine. On loopback it also refuses a request addressed to any name but `localhost` or a loopback address. |
 
 ## Performance

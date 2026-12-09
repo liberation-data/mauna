@@ -17,8 +17,13 @@ import java.util.stream.Collectors;
  *                  for the first loaded one
  * @param allowedOrigins the web origins whose pages may call ({@code http://localhost:5173}), or {@code *} for any;
  *                  empty, the default, refuses every request a browser marks with an {@code Origin}
+ * @param speakModel the local model that speaks for clients naming a Deepgram voice ({@code aura-2-thalia-en}), or
+ *                  null for the first loaded one
+ * @param speakVoice the voice it speaks in ({@code af_heart} for Kokoro), or null for the model's default; a client
+ *                  naming another local model gets that model's default
  */
-public record MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins) {
+public record MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins,
+        String speakModel, String speakVoice) {
 
     /** Loopback, so nothing beyond this machine can connect unless the operator says so. */
     public static final String DEFAULT_HOST = "127.0.0.1";
@@ -33,12 +38,19 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
         if (port < 0 || port > 65535) throw new IllegalArgumentException("port must be 0 to 65535, not " + port);
         if (masterKey != null && masterKey.isBlank()) throw new IllegalArgumentException("masterKey must not be blank");
         if (listenModel != null && listenModel.isBlank()) throw new IllegalArgumentException("listenModel must not be blank");
+        if (speakModel != null && speakModel.isBlank()) throw new IllegalArgumentException("speakModel must not be blank");
+        if (speakVoice != null && speakVoice.isBlank()) throw new IllegalArgumentException("speakVoice must not be blank");
         // Browsers send an origin's scheme and host in lower case.
         allowedOrigins = allowedOrigins.stream().map(o -> o.toLowerCase(java.util.Locale.ROOT))
                 .collect(Collectors.toUnmodifiableSet());
         for (String o : allowedOrigins)
             if (!o.equals("*") && !o.matches("https?://[^/\\s]+"))
                 throw new IllegalArgumentException("an allowed origin is * or scheme://host[:port], not \"" + o + "\"");
+    }
+
+    /** With no speech model or voice configured. */
+    public MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins) {
+        this(host, port, masterKey, listenModel, allowedOrigins, null, null);
     }
 
     /** With no web origins allowed. */
@@ -54,8 +66,8 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
 
     /**
      * From environment variables: {@code MAUNA_HOST}, {@code MAUNA_PORT}, {@code MAUNA_API_KEY},
-     * {@code MAUNA_LISTEN_MODEL} and {@code MAUNA_ALLOWED_ORIGINS} (comma-separated), each falling back to its default
-     * when unset or empty.
+     * {@code MAUNA_LISTEN_MODEL}, {@code MAUNA_ALLOWED_ORIGINS} (comma-separated), {@code MAUNA_SPEAK_MODEL} and
+     * {@code MAUNA_SPEAK_VOICE}, each falling back to its default when unset or empty.
      *
      * @throws IllegalArgumentException for a {@code MAUNA_PORT} that isn't a port number, or an origin that isn't one
      */
@@ -72,8 +84,10 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
         String origins = value(env, "MAUNA_ALLOWED_ORIGINS");
         Set<String> allowed = origins == null ? Set.of() : Arrays.stream(origins.split(",")).map(String::strip)
                 .filter(o -> !o.isEmpty()).collect(Collectors.toUnmodifiableSet());
+        String speak = value(env, "MAUNA_SPEAK_MODEL"), voice = value(env, "MAUNA_SPEAK_VOICE");
         return new MaunaConfig(host == null ? DEFAULT_HOST : host.strip(), p, value(env, "MAUNA_API_KEY"),
-                listen == null ? null : listen.strip(), allowed);
+                listen == null ? null : listen.strip(), allowed, speak == null ? null : speak.strip(),
+                voice == null ? null : voice.strip());
     }
 
     private static String value(Map<String, String> env, String name) {
@@ -84,6 +98,7 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
     @Override
     public String toString() {
         return "MaunaConfig[host=" + host + ", port=" + port + ", masterKey=" + (masterKey == null ? "none" : "set")
-                + ", listenModel=" + listenModel + ", allowedOrigins=" + allowedOrigins.stream().sorted().toList() + "]";
+                + ", listenModel=" + listenModel + ", allowedOrigins=" + allowedOrigins.stream().sorted().toList()
+                + ", speakModel=" + speakModel + ", speakVoice=" + speakVoice + "]";
     }
 }

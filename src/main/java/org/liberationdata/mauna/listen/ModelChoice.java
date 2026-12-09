@@ -38,4 +38,26 @@ public final class ModelChoice {
                         "there is no model that " + (kind == VoiceModel.Kind.TRANSCRIPTION ? "transcribes" : "speaks")
                                 + " (fetch one with fornax pull)", null));
     }
+
+    /** The model that speaks and its voice: null for the model's own default. */
+    public record Speaker(String model, String voice) {}
+
+    /**
+     * The model that speaks, chosen as {@link #choose} does, and its voice. The configured voice goes with the default
+     * model, configured or else chosen for the client; a local model the client names that isn't the default gets its
+     * own default voice, as it may not have the configured one.
+     *
+     * @throws EngineException as {@link #choose}
+     */
+    public static Speaker speaker(String asked, String configuredModel, String configuredVoice,
+            List<VoiceModel> models) {
+        String model = choose(asked, configuredModel, models, VoiceModel.Kind.SPEECH);
+        if (!model.equals(asked)) return new Speaker(model, configuredVoice);
+        // A local model the client named: the default only if it is the one configured, or else the one chosen. Not
+        // choosing the default as choose(null, ...) would: a configured model that isn't there fails it, as it doesn't
+        // fail a named one.
+        String fallback = configuredModel != null ? configuredModel
+                : choose(null, null, models, VoiceModel.Kind.SPEECH);
+        return new Speaker(model, model.equals(fallback) ? configuredVoice : null);
+    }
 }
