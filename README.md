@@ -1,0 +1,49 @@
+# Mauna
+
+**Realtime voice on your own hardware.**
+
+Mauna serves live speech to text and text to speech over a Deepgram-compatible API, with open models running on your
+own GPU through [Fornax4j](https://fornax4j.org). Point a voice app's WebSockets at Mauna instead of a cloud service,
+and it hears and speaks with the same code: the audio never leaves the machine.
+
+*Mauna* is the Hawaiian word for mountain, from the same Austronesian root as Māori *maunga* and Samoan *mauga*.
+
+> Status: planning. Nothing here runs yet.
+
+## What it will do
+
+- **Listen:** a WebSocket for live transcription. Partial text as it firms up, voice-activity endpointing and
+  utterance-end events, and a vocabulary bias (keyterms). Deepgram's `listen` message shapes: `Results`,
+  `SpeechStarted`, `UtteranceEnd`.
+- **Speak:** a WebSocket for streamed speech, sentence by sentence, as linear16. Deepgram's `Speak`, `Flush`, `Clear` and
+  `Close` control messages, so a reply can be cut short when someone talks over it.
+- **Pre-recorded:** transcription of a whole file over REST.
+- **Keys:** short-lived, scoped keys a server can give a browser, so no long-lived secret reaches the page.
+- **Sessions:** many at once, each holding its memory through Fornax4j's model pool.
+
+Targets on a GPU: first words within about 300 ms of speech, first audio within about 200 ms of a request. These are
+goals, not measurements.
+
+## How it fits together
+
+| Layer | What it does |
+|---|---|
+| Your app | Browser, phone or server, using Deepgram's SDKs or plain WebSockets |
+| Mauna | The protocol: listen and speak sockets, pre-recorded transcription, scoped keys, sessions |
+| Fornax4j | Streaming transcription and sentence-streamed speech, in-process on the JVM |
+| Your GPU | Vulkan, Metal or CUDA, with the weights loaded between calls |
+
+The streaming engines are Fornax4j library features, useful without Mauna. Mauna is the server and the protocol.
+
+## Models
+
+| Model | Does | Licence |
+|---|---|---|
+| Qwen3-ASR | Speech to text, streaming | Apache-2.0 |
+| Whisper | Speech to text, many languages | MIT |
+| Kokoro | Text to speech, many voices | Apache-2.0 |
+
+## Compatibility
+
+Mauna aims at a documented subset of Deepgram's listen, speak and pre-recorded APIs, tested against Deepgram's own SDKs.
+Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram is a trademark of its owner.
