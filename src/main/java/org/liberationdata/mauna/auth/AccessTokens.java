@@ -1,0 +1,109 @@
+package org.liberationdata.mauna.auth;
+
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.InstantSource;
+import java.util.Base64;
+import java.util.EnumSet;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.liberationdata.mauna.http.Reply;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * Short-lived tokens, as {@code /v1/auth/grant} mints them: JSON Web Tokens (HS256) signed with a secret made when
+ * Mauna starts and never stored, so a restart revokes every token. A token carries its holder's name and scopes and
+ * when it expires; nothing is kept per token.
+ */
+public final class AccessTokens {
+
+    /** Deepgram's default life for a grant. */
+    public static final Duration DEFAULT_TTL = Duration.ofSeconds(30);
+    /** Deepgram's longest. */
+    public static final Duration MAX_TTL = Duration.ofHours(1);
+
+    private static final Base64.Encoder B64 = Base64.getUrlEncoder().withoutPadding();
+    private static final Base64.Decoder B64D = Base64.getUrlDecoder();
+    private static final String HEADER = B64.encodeToString("{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
+
+    private final SecretKeySpec key;
+    private final InstantSource clock;
+
+    /** With a fresh random secret. */
+    public AccessTokens(InstantSource clock) {
+        byte[] secret = new byte[32];
+        new SecureRandom().nextBytes(secret);
+        this.key = new SecretKeySpec(secret, "HmacSHA256");
+        this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    /**
+     * A token for {@code holder} with these scopes, living {@code ttl}.
+     *
+     * @throws IllegalArgumentException for a ttl that isn't positive or is over {@link #MAX_TTL}
+     */
+    public String mint(String holder, Set<Scope> scopes, Duration ttl) {
+        if (ttl.isNegative() || ttl.isZero() || ttl.compareTo(MAX_TTL) > 0)
+            throw new IllegalArgumentException("a token lives more than 0 and at most " + MAX_TTL.toSeconds() + " seconds");
+        Instant now = clock.instant();
+        ObjectNode claims = Reply.JSON.createObjectNode();
+        claims.put("sub", holder);
+        claims.put("scope", String.join(" ", scopes.stream().map(s -> s.name().toLowerCase(Locale.ROOT)).sorted().toList()));
+        claims.put("iat", now.getEpochSecond());
+        // milliseconds, so a sub-second ttl is kept; exp in seconds is rounded up, as JWT readers expect
+        claims.put("exp_ms", now.plus(ttl).toEpochMilli());
+        claims.put("exp", (now.plus(ttl).toEpochMilli() + 999) / 1000);
+        String body = HEADER + "." + B64.encodeToString(Reply.JSON.writeValueAsBytes(claims));
+        return body + "." + B64.encodeToString(sign(body));
+    }
+
+    /** The holder of a token this server minted and that hasn't expired, or empty. */
+    public Optional<Principal> verify(String token) {
+        int dot = token.lastIndexOf('.');
+        if (dot < 0 || !token.startsWith(HEADER + ".")) return Optional.empty();
+        byte[] given;
+        try {
+            given = B64D.decode(token.substring(dot + 1));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+        String body = token.substring(0, dot);
+        if (!MessageDigest.isEqual(sign(body), given)) return Optional.empty();
+        JsonNode claims;
+        try {
+            claims = Reply.JSON.readTree(B64D.decode(body.substring(HEADER.length() + 1)));
+        } catch (RuntimeException e) {
+            return Optional.empty();   // signed by us, so can't happen; refuse rather than guess
+        }
+        if (clock.instant().toEpochMilli() >= claims.path("exp_ms").asLong(0)) return Optional.empty();
+        Set<Scope> scopes = EnumSet.noneOf(Scope.class);
+        for (String s : claims.path("scope").asString("").split(" ")) {
+            if (s.isEmpty()) continue;
+            try {
+                scopes.add(Scope.valueOf(s.toUpperCase(Locale.ROOT)));
+            } catch (IllegalArgumentException unknown) {
+                // a scope this version doesn't know grants nothing
+            }
+        }
+        return Optional.of(new Principal(claims.path("sub").asString("token"), scopes));
+    }
+
+    private byte[] sign(String body) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(key);
+            return mac.doFinal(body.getBytes(StandardCharsets.US_ASCII));
+        } catch (GeneralSecurityException e) {
+            throw new AssertionError("every JDK has HmacSHA256", e);
+        }
+    }
+}

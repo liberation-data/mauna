@@ -48,6 +48,6 @@ class MaunaConfigTest {
     void toStringHidesTheKey() {
         String s = new MaunaConfig("127.0.0.1", 0, "secret-key").toString();
         assertFalse(s.contains("secret-key"), s);
-        assertEquals("MaunaConfig[host=127.0.0.1, port=0, masterKey=set, listenModel=null]", s);
+        assertEquals("MaunaConfig[host=127.0.0.1, port=0, masterKey=set, listenModel=null, allowedOrigins=[]]", s);
     }
 }

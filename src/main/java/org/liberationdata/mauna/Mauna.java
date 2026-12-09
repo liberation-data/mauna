@@ -6,11 +6,13 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.InstantSource;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpStatus;
 import org.eclipse.jetty.io.Content;
@@ -22,10 +24,19 @@ import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.Fields;
 import org.eclipse.jetty.util.thread.VirtualThreadPool;
+import org.liberationdata.mauna.auth.AccessTokens;
+import org.liberationdata.mauna.auth.Authenticator;
+import org.liberationdata.mauna.auth.Credential;
+import org.liberationdata.mauna.auth.KeyCheck;
+import org.liberationdata.mauna.auth.LocalOriginGuard;
+import org.liberationdata.mauna.auth.OriginGuard;
+import org.liberationdata.mauna.auth.Principal;
+import org.liberationdata.mauna.auth.Scope;
 import org.liberationdata.mauna.engine.VoiceEngines;
-import org.liberationdata.mauna.http.Hashes;
 import org.liberationdata.mauna.http.Reply;
 import org.liberationdata.mauna.listen.Prerecorded;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Mauna's HTTP and WebSocket server: one Jetty listener, each request on its own virtual thread.
@@ -48,15 +59,32 @@ public final class Mauna implements AutoCloseable {
     }
 
     /**
-     * Binds and starts serving from {@code engines}.
+     * Binds and starts serving from {@code engines}, guarded by the master key and the Host and Origin rules in
+     * {@code config}.
      *
      * @throws IllegalArgumentException for a host that doesn't resolve, or a non-loopback host with no master key
      * @throws IOException if the address can't be bound (a port in use, say)
      */
     public static Mauna start(MaunaConfig config, VoiceEngines engines) throws IOException {
+        return start(config, engines, null, null);
+    }
+
+    /**
+     * Binds and starts serving, with keys and a guard from whoever runs Mauna: a Fornax4j server passes its own, so a
+     * key that opens the server opens Mauna. Nothing past here depends on which started it.
+     *
+     * @param keys  who holds a key, or null for {@code config}'s master key, so a configured key is never dropped; with
+     *              neither, loopback only
+     * @param guard the Host and Origin rules, or null for Mauna's own ({@link LocalOriginGuard}) from {@code config}
+     * @throws IllegalArgumentException for a host that doesn't resolve, or a non-loopback host with no keys
+     * @throws IOException if the address can't be bound (a port in use, say)
+     */
+    public static Mauna start(MaunaConfig config, VoiceEngines engines, KeyCheck keys, OriginGuard guard)
+            throws IOException {
         java.util.Objects.requireNonNull(engines, "engines");
+        if (keys == null && config.masterKey() != null) keys = KeyCheck.master(config.masterKey());
         InetAddress address = resolve(config.host());
-        if (!address.isLoopbackAddress() && config.masterKey() == null) {
+        if (!address.isLoopbackAddress() && keys == null) {
             throw new IllegalArgumentException("Mauna binds to " + config.host() + ", which isn't a loopback address, "
                     + "so it needs a master key (MAUNA_API_KEY): without one, anyone who can reach it could use it");
         }
@@ -67,7 +95,10 @@ public final class Mauna implements AutoCloseable {
         connector.setHost(address.getHostAddress());
         connector.setPort(config.port());
         server.addConnector(connector);
-        server.setHandler(new Routes(config, engines));
+        OriginGuard origins = guard != null ? guard
+                : new LocalOriginGuard(address.isLoopbackAddress(), connector::getLocalPort, config.allowedOrigins());
+        server.setHandler(new Routes(config, engines, new Authenticator(keys, new AccessTokens(InstantSource.system())),
+                origins));
         server.setStopAtShutdown(false);
         try {
             server.start();
@@ -116,37 +147,64 @@ public final class Mauna implements AutoCloseable {
     }
 
     /**
-     * The routes: {@code GET /health}, and {@code POST /v1/listen} for a whole recording. Not {@code NonBlocking}:
-     * transcription blocks, and each request has a virtual thread of its own to block on.
+     * The routes: {@code GET /health}, {@code POST /v1/auth/grant} for a short-lived token, and {@code POST /v1/listen}
+     * for a whole recording. Every request passes the Host and Origin guard first; {@code /v1} ones then need a
+     * credential, when Mauna has keys, and the scope for what they ask. Not {@code NonBlocking}: transcription blocks,
+     * and each request has a virtual thread of its own to block on.
      */
     private static final class Routes extends Handler.Abstract {
 
         /** The largest body read: an hour of 16 kHz linear16 is 115 MB. Deepgram's own limit is 2 GB. */
         static final int MAX_BODY_BYTES = 256 << 20;
 
-        private final Prerecorded prerecorded;
-        private final byte[] masterKeyHash;
+        /** A grant request's body: {@code {"ttl_seconds": 60}} at most. */
+        static final int MAX_GRANT_BYTES = 4096;
 
-        Routes(MaunaConfig config, VoiceEngines engines) {
+        private final Prerecorded prerecorded;
+        private final Authenticator auth;
+        private final OriginGuard guard;
+
+        Routes(MaunaConfig config, VoiceEngines engines, Authenticator auth, OriginGuard guard) {
             this.prerecorded = new Prerecorded(engines, config.listenModel(), InstantSource.system());
-            // Stripped as the header's key is: HTTP trims a header value, so space around the key could never be sent.
-            this.masterKeyHash = config.masterKey() == null ? null
-                    : Hashes.sha256(config.masterKey().strip().getBytes(StandardCharsets.UTF_8));
+            this.auth = auth;
+            this.guard = guard;
         }
 
         @Override
         public boolean handle(Request request, Response response, Callback callback) throws Exception {
             String path = Request.getPathInContext(request);
             String method = request.getMethod();
+            HttpFields headers = request.getHeaders();
+            OriginGuard.Admission admission = guard.admitOrigin(method, headers.get(HttpHeader.HOST),
+                    headers.get(HttpHeader.ORIGIN), headers.get(HttpHeader.ACCESS_CONTROL_REQUEST_HEADERS));
+            admission.cors().forEach(response.getHeaders()::put);
+            if (admission.refusal() != null) {
+                OriginGuard.Refusal r = admission.refusal();
+                return send(response, callback, Reply.error(r.status(), r.code(), r.message()));
+            }
+            if (admission.preflight()) {
+                response.setStatus(HttpStatus.NO_CONTENT_204);
+                callback.succeeded();
+                return true;
+            }
             if (path.equals("/health")) {
                 if (!method.equals("GET") && !method.equals("HEAD")) return notAllowed(response, callback, "GET, HEAD");
                 return send(response, callback, new Reply(HttpStatus.OK_200,
                         "{\"status\":\"ok\",\"version\":\"" + version() + "\"}"));
             }
-            if (path.startsWith("/v1/") && !authorized(request))
-                return send(response, callback, Reply.error(401, "INVALID_AUTH", "Invalid credentials."));
+            Principal caller = null;
+            if (path.startsWith("/v1/")) {
+                Optional<Principal> who = auth.authenticate(Credential.fromHeader(headers.get(HttpHeader.AUTHORIZATION)));
+                if (who.isEmpty()) return send(response, callback, Reply.error(401, "INVALID_AUTH", "Invalid credentials."));
+                caller = who.get();
+            }
+            if (path.equals("/v1/auth/grant")) {
+                if (!method.equals("POST")) return notAllowed(response, callback, "POST");
+                return send(response, callback, grant(request, caller));
+            }
             if (path.equals("/v1/listen")) {
                 if (!method.equals("POST")) return notAllowed(response, callback, "POST");
+                if (!caller.may(Scope.LISTEN)) return send(response, callback, forbidden());
                 // A declared length over the cap is refused before a byte is read; a chunked body is cut off at it.
                 if (request.getLength() > MAX_BODY_BYTES) return tooLarge(response, callback);
                 byte[] body;
@@ -170,21 +228,47 @@ public final class Mauna implements AutoCloseable {
         }
 
         /**
-         * Until short-lived tokens (#5): with a master key, a {@code /v1} request needs it, as {@code Token} or
-         * {@code Bearer}, compared by hash in constant time. With none, Mauna listens on loopback only, and anyone on
-         * this machine may call.
+         * {@code POST /v1/auth/grant}: a short-lived token for a key's holder, as Deepgram's: optional JSON
+         * {@code {"ttl_seconds": n}}, 1 to 3600, default 30. A token can't mint another, so a {@code Bearer} caller
+         * is refused unless it is a key presented that way.
          */
-        private boolean authorized(Request request) {
-            if (masterKeyHash == null) return true;
-            String header = request.getHeaders().get(HttpHeader.AUTHORIZATION);
-            if (header == null) return false;
-            String h = header.strip();
-            int space = h.indexOf(' ');
-            if (space < 0) return false;
-            String scheme = h.substring(0, space);
-            if (!scheme.equalsIgnoreCase("Token") && !scheme.equalsIgnoreCase("Bearer")) return false;
-            byte[] key = h.substring(space + 1).strip().getBytes(StandardCharsets.UTF_8);
-            return MessageDigest.isEqual(masterKeyHash, Hashes.sha256(key));
+        private Reply grant(Request request, Principal caller) throws IOException {
+            if (!caller.may(Scope.GRANT)) return forbidden();
+            Optional<Credential> presented = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION));
+            if (auth.keyed() && presented.map(c -> c.scheme() == Credential.Scheme.BEARER).orElse(false)
+                    && auth.tokenHolder(presented.get().secret()).isPresent()) return forbidden();
+            byte[] body;
+            try (InputStream in = Content.Source.asInputStream(request)) {
+                body = in.readNBytes(MAX_GRANT_BYTES + 1);
+            }
+            if (body.length > MAX_GRANT_BYTES) return Reply.badRequest("the body is over " + MAX_GRANT_BYTES + " bytes");
+            long ttl = AccessTokens.DEFAULT_TTL.toSeconds();
+            if (new String(body, StandardCharsets.UTF_8).isBlank()) {
+                // no body: the default
+            } else {
+                JsonNode json;
+                try {
+                    json = Reply.JSON.readTree(body);
+                } catch (RuntimeException e) {
+                    return Reply.badRequest("the body must be JSON, such as {\"ttl_seconds\": 60}");
+                }
+                JsonNode t = json.path("ttl_seconds");
+                if (!t.isMissingNode() && !t.isNull()) {
+                    if (!t.isIntegralNumber() || !t.canConvertToLong() || t.asLong() < 1
+                            || t.asLong() > AccessTokens.MAX_TTL.toSeconds())
+                        return Reply.badRequest("ttl_seconds must be a whole number from 1 to "
+                                + AccessTokens.MAX_TTL.toSeconds());
+                    ttl = t.asLong();
+                }
+            }
+            ObjectNode out = Reply.JSON.createObjectNode();
+            out.put("access_token", auth.grant(caller, Duration.ofSeconds(ttl)));
+            out.put("expires_in", ttl);
+            return Reply.ok(out);
+        }
+
+        private static Reply forbidden() {
+            return Reply.error(403, "INSUFFICIENT_PERMISSIONS", "This credential can't do that.");
         }
 
         private static Map<String, List<String>> query(Request request) {

@@ -77,7 +77,7 @@ class ListenRouteTest {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines());
                 Socket s = new Socket("127.0.0.1", m.port())) {
             s.setSoTimeout(10_000);
-            s.getOutputStream().write(("POST /v1/listen HTTP/1.1\r\nHost: x\r\nContent-Type: audio/wav\r\n"
+            s.getOutputStream().write(("POST /v1/listen HTTP/1.1\r\nHost: 127.0.0.1:" + m.port() + "\r\nContent-Type: audio/wav\r\n"
                     + "Content-Length: " + (300L << 20) + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
             s.getOutputStream().flush();
             String status = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII))
