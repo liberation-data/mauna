@@ -17,7 +17,27 @@ tasks.withType(JavaCompile).configureEach {
     options.compilerArgs += ['-Xlint:all', '-Werror']
 }
 
+// What Mauna on its own runs with besides its own jar: Fornax4j's engines for speech to text (Whisper; Qwen3-ASR
+// through llama.cpp) and text to speech (Kokoro), and the natives jar for this OS and GPU. Kept out of the compile,
+// test and plugin classpaths: a Fornax4j server brings its own, and tests and CI need no GPU. -Pmauna.natives=NAME
+// picks another natives jar, to build a distribution for another platform.
+configurations {
+    // the versions they share with Mauna's own runtime (SLF4J's API) are the same ones, so the distribution has one
+    standalone { shouldResolveConsistentlyWith(runtimeClasspath) }
+}
+def nativesFor = System.getProperty('os.name').startsWith('Mac') ? 'macos-aarch64-metal' : 'linux-x86_64-vulkan'
+def natives = findProperty('mauna.natives') ?: nativesFor
+
 dependencies {
+    standalone platform("org.fornax4j:fornax-bom:${fornaxVersion}")
+    standalone 'org.fornax4j:fornax-api'
+    standalone 'org.fornax4j:fornax-whisper'
+    standalone 'org.fornax4j:fornax-llama'
+    standalone 'org.fornax4j:fornax-tts'
+    standalone "org.fornax4j:fornax-natives-${natives}"
+    // Jetty logs through SLF4J: send it to java.util.logging, where Mauna's own System.Logger lines go
+    standalone 'org.slf4j:slf4j-jdk14:2.0.20'
+
     implementation platform('org.eclipse.jetty:jetty-bom:12.1.16')
     implementation 'org.eclipse.jetty:jetty-server'
     // Fornax4j's API: provided by the Fornax4j server when Mauna runs as its plugin, and by the standalone wiring
@@ -33,6 +53,18 @@ dependencies {
 application {
     mainClass = 'org.liberationdata.mauna.Main'
     applicationName = 'mauna'
+    // Fornax4j calls its natives through the FFM API
+    applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED']
+}
+tasks.named('run') { classpath += configurations.standalone }
+tasks.named('startScripts') { classpath += configurations.standalone }
+distributions {
+    main {
+        contents {
+            // jars both classpaths share (SLF4J's API, through Jetty) are copied once
+            from(configurations.standalone) { into 'lib'; duplicatesStrategy = DuplicatesStrategy.EXCLUDE }
+        }
+    }
 }
 
 jar {

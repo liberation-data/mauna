@@ -14,6 +14,7 @@ import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.thread.VirtualThreadPool;
+import org.liberationdata.mauna.engine.VoiceEngines;
 
 /**
  * Mauna's HTTP and WebSocket server: one Jetty listener, each request on its own virtual thread.
@@ -27,19 +28,22 @@ public final class Mauna implements AutoCloseable {
 
     private final Server server;
     private final ServerConnector connector;
+    private final VoiceEngines engines;
 
-    private Mauna(Server server, ServerConnector connector) {
+    private Mauna(Server server, ServerConnector connector, VoiceEngines engines) {
         this.server = server;
         this.connector = connector;
+        this.engines = engines;
     }
 
     /**
-     * Binds and starts serving.
+     * Binds and starts serving from {@code engines}.
      *
      * @throws IllegalArgumentException for a host that doesn't resolve, or a non-loopback host with no master key
      * @throws IOException if the address can't be bound (a port in use, say)
      */
-    public static Mauna start(MaunaConfig config) throws IOException {
+    public static Mauna start(MaunaConfig config, VoiceEngines engines) throws IOException {
+        java.util.Objects.requireNonNull(engines, "engines");
         InetAddress address = resolve(config.host());
         if (!address.isLoopbackAddress() && config.masterKey() == null) {
             throw new IllegalArgumentException("Mauna binds to " + config.host() + ", which isn't a loopback address, "
@@ -63,10 +67,13 @@ public final class Mauna implements AutoCloseable {
             stopQuietly(server);
             throw new IOException("Mauna could not start on " + config.host() + ":" + config.port() + ": " + e.getMessage(), e);
         }
-        Mauna mauna = new Mauna(server, connector);
+        Mauna mauna = new Mauna(server, connector, engines);
         LOG.log(System.Logger.Level.INFO, "Mauna {0} listening on {1}", version(), mauna.url());
         return mauna;
     }
+
+    /** The engines it serves from. */
+    public VoiceEngines engines() { return engines; }
 
     /** The port it listens on: the configured one, or the one picked for port 0. */
     public int port() { return connector.getLocalPort(); }
