@@ -1,20 +1,31 @@
 package org.liberationdata.mauna;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.InstantSource;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpStatus;
+import org.eclipse.jetty.io.Content;
 import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.util.Callback;
+import org.eclipse.jetty.util.Fields;
 import org.eclipse.jetty.util.thread.VirtualThreadPool;
 import org.liberationdata.mauna.engine.VoiceEngines;
+import org.liberationdata.mauna.http.Hashes;
+import org.liberationdata.mauna.http.Reply;
+import org.liberationdata.mauna.listen.Prerecorded;
 
 /**
  * Mauna's HTTP and WebSocket server: one Jetty listener, each request on its own virtual thread.
@@ -56,7 +67,7 @@ public final class Mauna implements AutoCloseable {
         connector.setHost(address.getHostAddress());
         connector.setPort(config.port());
         server.addConnector(connector);
-        server.setHandler(new Routes());
+        server.setHandler(new Routes(config, engines));
         server.setStopAtShutdown(false);
         try {
             server.start();
@@ -104,26 +115,101 @@ public final class Mauna implements AutoCloseable {
         }
     }
 
-    /** The routes. Only {@code /health} for now; anything else is a 404. */
-    private static final class Routes extends Handler.Abstract.NonBlocking {
-        @Override
-        public boolean handle(Request request, Response response, Callback callback) {
-            String path = Request.getPathInContext(request);
-            if (path.equals("/health")) {
-                if (!request.getMethod().equals("GET") && !request.getMethod().equals("HEAD")) {
-                    // RFC 9110 requires a 405 to name the methods that would work.
-                    response.getHeaders().put(HttpHeader.ALLOW, "GET, HEAD");
-                    return json(response, callback, HttpStatus.METHOD_NOT_ALLOWED_405, "{\"err_msg\":\"use GET or HEAD\"}");
-                }
-                return json(response, callback, HttpStatus.OK_200, "{\"status\":\"ok\",\"version\":\"" + version() + "\"}");
-            }
-            return json(response, callback, HttpStatus.NOT_FOUND_404, "{\"err_msg\":\"no such route\"}");
+    /**
+     * The routes: {@code GET /health}, and {@code POST /v1/listen} for a whole recording. Not {@code NonBlocking}:
+     * transcription blocks, and each request has a virtual thread of its own to block on.
+     */
+    private static final class Routes extends Handler.Abstract {
+
+        /** The largest body read: an hour of 16 kHz linear16 is 115 MB. Deepgram's own limit is 2 GB. */
+        static final int MAX_BODY_BYTES = 256 << 20;
+
+        private final Prerecorded prerecorded;
+        private final byte[] masterKeyHash;
+
+        Routes(MaunaConfig config, VoiceEngines engines) {
+            this.prerecorded = new Prerecorded(engines, config.listenModel(), InstantSource.system());
+            // Stripped as the header's key is: HTTP trims a header value, so space around the key could never be sent.
+            this.masterKeyHash = config.masterKey() == null ? null
+                    : Hashes.sha256(config.masterKey().strip().getBytes(StandardCharsets.UTF_8));
         }
 
-        private static boolean json(Response response, Callback callback, int status, String body) {
-            response.setStatus(status);
+        @Override
+        public boolean handle(Request request, Response response, Callback callback) throws Exception {
+            String path = Request.getPathInContext(request);
+            String method = request.getMethod();
+            if (path.equals("/health")) {
+                if (!method.equals("GET") && !method.equals("HEAD")) return notAllowed(response, callback, "GET, HEAD");
+                return send(response, callback, new Reply(HttpStatus.OK_200,
+                        "{\"status\":\"ok\",\"version\":\"" + version() + "\"}"));
+            }
+            if (path.startsWith("/v1/") && !authorized(request))
+                return send(response, callback, Reply.error(401, "INVALID_AUTH", "Invalid credentials."));
+            if (path.equals("/v1/listen")) {
+                if (!method.equals("POST")) return notAllowed(response, callback, "POST");
+                // A declared length over the cap is refused before a byte is read; a chunked body is cut off at it.
+                if (request.getLength() > MAX_BODY_BYTES) return tooLarge(response, callback);
+                byte[] body;
+                try (InputStream in = Content.Source.asInputStream(request)) {
+                    body = in.readNBytes(MAX_BODY_BYTES + 1);
+                }
+                if (body.length > MAX_BODY_BYTES) return tooLarge(response, callback);
+                Map<String, List<String>> query = query(request);
+                Reply reply;
+                try {
+                    reply = prerecorded.handle(query, request.getHeaders().get(HttpHeader.CONTENT_TYPE), body);
+                } catch (RuntimeException e) {
+                    // Jetty's error page would show the client the message, which may name paths on this machine.
+                    LOG.log(System.Logger.Level.ERROR, "a listen request failed", e);
+                    reply = Reply.error(HttpStatus.INTERNAL_SERVER_ERROR_500, "Internal Server Error",
+                            "transcription failed; the server's log says why");
+                }
+                return send(response, callback, reply);
+            }
+            return send(response, callback, new Reply(HttpStatus.NOT_FOUND_404, "{\"err_msg\":\"no such route\"}"));
+        }
+
+        /**
+         * Until short-lived tokens (#5): with a master key, a {@code /v1} request needs it, as {@code Token} or
+         * {@code Bearer}, compared by hash in constant time. With none, Mauna listens on loopback only, and anyone on
+         * this machine may call.
+         */
+        private boolean authorized(Request request) {
+            if (masterKeyHash == null) return true;
+            String header = request.getHeaders().get(HttpHeader.AUTHORIZATION);
+            if (header == null) return false;
+            String h = header.strip();
+            int space = h.indexOf(' ');
+            if (space < 0) return false;
+            String scheme = h.substring(0, space);
+            if (!scheme.equalsIgnoreCase("Token") && !scheme.equalsIgnoreCase("Bearer")) return false;
+            byte[] key = h.substring(space + 1).strip().getBytes(StandardCharsets.UTF_8);
+            return MessageDigest.isEqual(masterKeyHash, Hashes.sha256(key));
+        }
+
+        private static Map<String, List<String>> query(Request request) {
+            Fields fields = Request.extractQueryParameters(request);
+            Map<String, List<String>> query = new LinkedHashMap<>();
+            for (String name : fields.getNames()) query.put(name, fields.getValues(name));
+            return query;
+        }
+
+        private static boolean tooLarge(Response response, Callback callback) {
+            return send(response, callback, Reply.error(413, "Payload Too Large",
+                    "the body is over " + (MAX_BODY_BYTES >> 20) + " MiB"));
+        }
+
+        private static boolean notAllowed(Response response, Callback callback, String allow) {
+            // RFC 9110 requires a 405 to name the methods that would work.
+            response.getHeaders().put(HttpHeader.ALLOW, allow);
+            return send(response, callback, Reply.error(HttpStatus.METHOD_NOT_ALLOWED_405, "Method Not Allowed",
+                    "use " + allow.replace(", ", " or ")));
+        }
+
+        private static boolean send(Response response, Callback callback, Reply reply) {
+            response.setStatus(reply.status());
             response.getHeaders().put(HttpHeader.CONTENT_TYPE, "application/json");
-            response.write(true, ByteBuffer.wrap(body.getBytes(StandardCharsets.UTF_8)), callback);
+            response.write(true, ByteBuffer.wrap(reply.json().getBytes(StandardCharsets.UTF_8)), callback);
             return true;
         }
     }

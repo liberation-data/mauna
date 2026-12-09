@@ -1,0 +1,63 @@
+package org.liberationdata.mauna.listen;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class ListenParamsTest {
+
+    @Test
+    void defaults() {
+        ListenParams p = ListenParams.of(Map.of());
+        assertNull(p.model());
+        assertNull(p.language());
+        assertFalse(p.punctuate());
+        assertFalse(p.detectLanguage());
+        assertNull(p.encoding());
+        assertEquals(0, p.sampleRate());
+        assertEquals(1, p.channels());
+    }
+
+    @Test
+    void readsWhatConsoleClientsSend() {
+        ListenParams p = ListenParams.of(Map.of("model", List.of("nova-3"), "language", List.of("en"),
+                "smart_format", List.of("true"), "replace", List.of("tierra:Tierra", "um", " ", "a:b:c"),
+                "keyterm", List.of("Embabel", ""), "encoding", List.of("LINEAR16"), "sample_rate", List.of("16000"),
+                "channels", List.of("2")));
+        assertEquals("nova-3", p.model());
+        assertEquals("en", p.language());
+        assertTrue(p.punctuate());
+        assertEquals(List.of(new ListenParams.Replacement("tierra", "Tierra"), new ListenParams.Replacement("um", ""),
+                new ListenParams.Replacement("a:b", "c")), p.replacements());
+        assertEquals(List.of("Embabel"), p.keyterms());
+        assertEquals("linear16", p.encoding());
+        assertEquals(16000, p.sampleRate());
+        assertEquals(2, p.channels());
+    }
+
+    @Test
+    void multiOrDetectMeansNoLanguage() {
+        assertNull(ListenParams.of(Map.of("language", List.of("multi"))).language());
+        ListenParams p = ListenParams.of(Map.of("language", List.of("en"), "detect_language", List.of("true")));
+        assertNull(p.language());
+        assertTrue(p.detectLanguage());
+    }
+
+    @Test
+    void aRegionalLanguageIsItsLanguage() {
+        // Deepgram takes en-US and pt-BR; the engines know only en and pt, and would refuse the request.
+        assertEquals("en", ListenParams.of(Map.of("language", List.of("en-US"))).language());
+        assertEquals("pt", ListenParams.of(Map.of("language", List.of("PT-br"))).language());
+    }
+
+    @Test
+    void refusesANumberThatIsnt() {
+        assertThrows(IllegalArgumentException.class, () -> ListenParams.of(Map.of("sample_rate", List.of("fast"))));
+    }
+}
