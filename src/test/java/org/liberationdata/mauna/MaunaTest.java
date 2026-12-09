@@ -2,6 +2,7 @@ package org.liberationdata.mauna;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,13 +12,16 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.liberationdata.mauna.engine.FakeVoiceEngines;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class MaunaTest {
 
     private static final HttpClient HTTP = HttpClient.newHttpClient();
+    private static final FakeVoiceEngines ENGINES = new FakeVoiceEngines(List.of());
 
     private static HttpResponse<String> send(String url, String method) throws Exception {
         return HTTP.send(HttpRequest.newBuilder(URI.create(url)).method(method, HttpRequest.BodyPublishers.noBody()).build(),
@@ -26,7 +30,7 @@ class MaunaTest {
 
     @Test
     void healthSaysOk() throws Exception {
-        try (Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null))) {
+        try (Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), ENGINES)) {
             HttpResponse<String> r = send(mauna.url() + "/health", "GET");
             assertEquals(200, r.statusCode());
             assertEquals("application/json", r.headers().firstValue("Content-Type").orElseThrow());
@@ -36,7 +40,7 @@ class MaunaTest {
 
     @Test
     void healthRefusesOtherMethods() throws Exception {
-        try (Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null))) {
+        try (Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), ENGINES)) {
             HttpResponse<String> r = send(mauna.url() + "/health", "POST");
             assertEquals(405, r.statusCode());
             assertEquals("GET, HEAD", r.headers().firstValue("Allow").orElseThrow());
@@ -45,7 +49,7 @@ class MaunaTest {
 
     @Test
     void healthAnswersHeadWithNoBody() throws Exception {
-        try (Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null))) {
+        try (Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), ENGINES)) {
             HttpResponse<String> r = send(mauna.url() + "/health", "HEAD");
             assertEquals(200, r.statusCode());
             assertEquals("", r.body());
@@ -54,7 +58,7 @@ class MaunaTest {
 
     @Test
     void unknownRouteIsNotFound() throws Exception {
-        try (Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null))) {
+        try (Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), ENGINES)) {
             HttpResponse<String> r = send(mauna.url() + "/v1/nothing", "GET");
             assertEquals(404, r.statusCode());
             assertTrue(r.body().contains("err_msg"));
@@ -63,7 +67,7 @@ class MaunaTest {
 
     @Test
     void portZeroPicksAFreePortAndUrlNamesIt() throws Exception {
-        try (Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null))) {
+        try (Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), ENGINES)) {
             assertTrue(mauna.port() > 0);
             assertEquals("http://127.0.0.1:" + mauna.port(), mauna.url());
         }
@@ -71,7 +75,7 @@ class MaunaTest {
 
     @Test
     void ipv6LoopbackUrlIsBracketed() throws Exception {
-        try (Mauna mauna = Mauna.start(new MaunaConfig("::1", 0, null))) {
+        try (Mauna mauna = Mauna.start(new MaunaConfig("::1", 0, null), ENGINES)) {
             assertTrue(mauna.url().startsWith("http://[") && mauna.url().endsWith("]:" + mauna.port()), mauna.url());
             assertEquals(200, send(mauna.url() + "/health", "GET").statusCode());
         }
@@ -80,7 +84,7 @@ class MaunaTest {
     @Test
     void refusesANonLoopbackAddressWithoutAKey() {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                () -> Mauna.start(new MaunaConfig("0.0.0.0", 0, null)));
+                () -> Mauna.start(new MaunaConfig("0.0.0.0", 0, null), ENGINES));
         assertTrue(e.getMessage().contains("MAUNA_API_KEY"), e.getMessage());
     }
 
@@ -88,26 +92,26 @@ class MaunaTest {
     @ParameterizedTest
     @ValueSource(strings = {"::", "0", "::ffff:0.0.0.0", "[::]", "169.254.1.1", "fe80::1", "192.0.2.1"})
     void refusesEveryNonLoopbackSpellingWithoutAKey(String host) {
-        assertThrows(IllegalArgumentException.class, () -> Mauna.start(new MaunaConfig(host, 0, null)));
+        assertThrows(IllegalArgumentException.class, () -> Mauna.start(new MaunaConfig(host, 0, null), ENGINES));
     }
 
     @Test
     void ipv4MappedLoopbackIsLoopback() throws Exception {
-        try (Mauna mauna = Mauna.start(new MaunaConfig("::ffff:127.0.0.1", 0, null))) {
+        try (Mauna mauna = Mauna.start(new MaunaConfig("::ffff:127.0.0.1", 0, null), ENGINES)) {
             assertEquals("http://127.0.0.1:" + mauna.port(), mauna.url());
         }
     }
 
     @Test
     void bindsANonLoopbackAddressWithAKey() throws Exception {
-        try (Mauna mauna = Mauna.start(new MaunaConfig("0.0.0.0", 0, "a-master-key"))) {
+        try (Mauna mauna = Mauna.start(new MaunaConfig("0.0.0.0", 0, "a-master-key"), ENGINES)) {
             assertEquals(200, send("http://127.0.0.1:" + mauna.port() + "/health", "GET").statusCode());
         }
     }
 
     @Test
     void localhostIsLoopbackAndNeedsNoKey() throws Exception {
-        try (Mauna mauna = Mauna.start(new MaunaConfig("localhost", 0, null))) {
+        try (Mauna mauna = Mauna.start(new MaunaConfig("localhost", 0, null), ENGINES)) {
             assertEquals(200, send(mauna.url() + "/health", "GET").statusCode());
         }
     }
@@ -115,21 +119,34 @@ class MaunaTest {
     @Test
     void refusesAnAddressThatDoesNotResolve() {
         assertThrows(IllegalArgumentException.class,
-                () -> Mauna.start(new MaunaConfig("no-such-host.invalid", 0, null)));
+                () -> Mauna.start(new MaunaConfig("no-such-host.invalid", 0, null), ENGINES));
     }
 
     @Test
     void aPortInUseFailsToStart() throws Exception {
         try (ServerSocket taken = new ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
-            assertThrows(IOException.class, () -> Mauna.start(new MaunaConfig("127.0.0.1", taken.getLocalPort(), null)));
+            assertThrows(IOException.class,
+                    () -> Mauna.start(new MaunaConfig("127.0.0.1", taken.getLocalPort(), null), ENGINES));
         }
     }
 
     @Test
     void closeTwiceIsHarmless() throws Exception {
-        Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null));
+        Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), ENGINES);
         mauna.close();
         mauna.close();
         assertFalse(mauna.url().isEmpty());
+    }
+
+    @Test
+    void refusesNoEngines() {
+        assertThrows(NullPointerException.class, () -> Mauna.start(new MaunaConfig("127.0.0.1", 0, null), null));
+    }
+
+    @Test
+    void servesFromTheEnginesItWasGiven() throws Exception {
+        try (Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), ENGINES)) {
+            assertSame(ENGINES, mauna.engines());
+        }
     }
 }

@@ -57,8 +57,13 @@ Mauna needs JDK 25 to build, and runs on Java 22 or later.
 
 ```
 ./gradlew build
-./gradlew run
+./gradlew run          # or ./gradlew installDist, then build/install/mauna/bin/mauna
 ```
+
+On its own, Mauna opens Fornax4j in-process and runs its models on this machine's GPU: Whisper and Qwen3-ASR to
+transcribe, Kokoro to speak, from the Hugging Face cache (`fornax pull` fetches them). The distribution carries
+Fornax4j's natives for the platform it's built on; `-Pmauna.natives=macos-aarch64-metal` (or
+`linux-x86_64-vulkan`) builds one for the other. Fornax4j's own `FORNAX_*` variables configure it as they do anywhere.
 
 It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment variables change that:
 
