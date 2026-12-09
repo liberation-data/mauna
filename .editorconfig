@@ -1,0 +1,22 @@
+# The house style, for editors: UTF-8, LF, four spaces, a final newline and no trailing whitespace. Lines run up to
+# about 120 characters. `./gradlew spotlessCheck` (in CI) checks what a tool can; `./gradlew spotlessApply` fixes it.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{yml,yaml,json}]
+indent_size = 2
+
+# A trailing double space is a line break in Markdown.
+[*.md]
+trim_trailing_whitespace = false
+
+# The Gradle wrapper's batch script is CRLF, as Gradle writes it.
+[*.bat]
+end_of_line = crlf
