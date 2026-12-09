@@ -18,8 +18,9 @@ class MaunaConfigTest {
 
     @Test
     void readsTheEnvironment() {
-        MaunaConfig c = MaunaConfig.fromEnvironment(Map.of("MAUNA_HOST", " 0.0.0.0 ", "MAUNA_PORT", " 9000 ", "MAUNA_API_KEY", "k"));
-        assertEquals(new MaunaConfig("0.0.0.0", 9000, "k"), c);
+        MaunaConfig c = MaunaConfig.fromEnvironment(Map.of("MAUNA_HOST", " 0.0.0.0 ", "MAUNA_PORT", " 9000 ", "MAUNA_API_KEY", "k",
+                "MAUNA_LISTEN_MODEL", " whisper "));
+        assertEquals(new MaunaConfig("0.0.0.0", 9000, "k", "whisper"), c);
     }
 
     @Test
@@ -40,12 +41,13 @@ class MaunaConfigTest {
     void refusesABlankHostOrKey() {
         assertThrows(IllegalArgumentException.class, () -> new MaunaConfig(" ", 0, null));
         assertThrows(IllegalArgumentException.class, () -> new MaunaConfig("127.0.0.1", 0, " "));
+        assertThrows(IllegalArgumentException.class, () -> new MaunaConfig("127.0.0.1", 0, null, " "));
     }
 
     @Test
     void toStringHidesTheKey() {
         String s = new MaunaConfig("127.0.0.1", 0, "secret-key").toString();
         assertFalse(s.contains("secret-key"), s);
-        assertEquals("MaunaConfig[host=127.0.0.1, port=0, masterKey=set]", s);
+        assertEquals("MaunaConfig[host=127.0.0.1, port=0, masterKey=set, listenModel=null]", s);
     }
 }

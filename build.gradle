@@ -40,6 +40,7 @@ dependencies {
 
     implementation platform('org.eclipse.jetty:jetty-bom:12.1.16')
     implementation 'org.eclipse.jetty:jetty-server'
+    implementation 'tools.jackson.core:jackson-databind:3.3.0'
     // Fornax4j's API: provided by the Fornax4j server when Mauna runs as its plugin, and by the standalone wiring
     // otherwise, so it's never bundled (a plugin jar carrying it is refused).
     compileOnly "org.fornax4j:fornax-api:${fornaxVersion}"
