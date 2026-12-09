@@ -115,6 +115,7 @@ public final class Prerecorded {
             case UNKNOWN_MODEL, BAD_REQUEST -> Reply.badRequest(e.getMessage());
             case NO_ROOM, NOT_LOADED -> Reply.error(503, "Service Unavailable", e.getMessage());
             case FAILED -> Reply.error(500, "Internal Server Error", "the model failed: " + e.getMessage());
+            case UNSUPPORTED -> Reply.error(501, "Not Implemented", e.getMessage());
         };
     }
 

@@ -16,7 +16,9 @@ public final class EngineException extends RuntimeException {
         /** The engine loads models only when told to, and this one isn't loaded. */
         NOT_LOADED,
         /** The model or the server behind it failed. Not the request's fault. */
-        FAILED
+        FAILED,
+        /** The engines can't do this at all, such as stream on a Fornax4j release without streaming. */
+        UNSUPPORTED
     }
 
     private static final long serialVersionUID = 1L;
