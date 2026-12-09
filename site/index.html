@@ -49,7 +49,7 @@ a{color:#2f8f72}a:hover{color:#1f6b55}
 <a href="#start" style="display: inline-flex; align-items: center; min-height: 46px; padding: 0 22px; border-radius: 999px; background: #3fae8c; color: #0f1a16; font-weight: 700; text-decoration: none">Get started</a>
 <a href="#how" style="display: inline-flex; align-items: center; min-height: 46px; padding: 0 22px; border-radius: 999px; border: 1px solid #56625e; color: #eef0ea; text-decoration: none">How it works</a>
 </div>
-<p style="margin: 22px 0 0; font-size: 14px; color: #93a09a">Early · [LICENCE] · a Liberation Data project · built on Fornax4j</p>
+<p style="margin: 22px 0 0; font-size: 14px; color: #93a09a">Early · Apache-2.0 · a Liberation Data project · planned as a Fornax4j server plugin, or on its own</p>
 </div>
 
 <svg viewBox="0 0 1440 260" preserveAspectRatio="none" aria-hidden="true" style="display: block; width: calc(100% + 48px); margin: 30px -24px 0; height: 240px">
@@ -64,6 +64,7 @@ a{color:#2f8f72}a:hover{color:#1f6b55}
 <h2 style="margin: 12px 0 0; font-size: 42px; line-height: 1.15">The voice stays in the mountain.</h2>
 <p style="margin: 12px 0 0; font-size: 20px; color: #2f8f72; font-weight: 500">Audio never leaves the machine that hears it.</p>
 <p style="margin: 18px 0 0; font-size: 18px; line-height: 1.6; color: #444c4f">Mauna speaks the wire protocol your voice app already uses for live transcription and speech. Point its WebSockets at Mauna instead of a cloud, and the same app hears and speaks with models running on your own GPU: words while the person is still talking, the end of each utterance, replies that start before they are finished, and cut short when someone talks over them.</p>
+<p style="margin: 14px 0 0; font-size: 18px; line-height: 1.6; color: #444c4f">It is planned as a plugin for the Fornax4j server: Mauna runs inside it and uses the models it already has loaded, with no second copy on the GPU. It runs on its own too.</p>
 </div>
 </section>
 
@@ -113,9 +114,17 @@ socket.onmessage = (e) =&gt; {
 <h2 style="margin: 12px 0 36px; text-align: center; font-size: 38px">Layer on layer, down to the GPU.</h2>
 <div style="display: flex; flex-direction: column; border-radius: 18px; overflow: hidden; border: 1px solid #d6cbb7">
 <div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; padding: 22px 28px; background: #efe6d6"><strong style="font-size: 18px; min-width: 200px">Your app</strong><span style="flex: 1 1 300px; color: #444c4f; font-size: 16px">Browser, phone or server, using Deepgram's SDKs or plain WebSockets.</span></div>
-<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; padding: 22px 28px; background: #e3d4bb"><strong style="font-size: 18px; min-width: 200px">Mauna</strong><span style="flex: 1 1 300px; color: #3b3f3c; font-size: 16px">The protocol: listen and speak sockets, pre-recorded transcription, scoped keys, sessions.</span></div>
-<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; padding: 22px 28px; background: #c9a877"><strong style="font-size: 18px; min-width: 200px">Fornax4j</strong><span style="flex: 1 1 300px; color: #2a2620; font-size: 16px">Streaming transcription and sentence-streamed speech, in-process on the JVM.</span></div>
+<div style="padding: 22px 28px; background: #c9a877">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline"><strong style="font-size: 18px; min-width: 200px">Fornax4j server</strong><span style="flex: 1 1 300px; color: #2a2620; font-size: 16px">Holds the models and the GPU's memory budget, for every app that uses it.</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; margin-top: 16px; padding: 18px 22px; border-radius: 12px; background: #e3d4bb"><strong style="font-size: 18px; min-width: 178px">Mauna, a plugin</strong><span style="flex: 1 1 280px; color: #3b3f3c; font-size: 16px">The protocol: listen and speak sockets, pre-recorded transcription, scoped keys, sessions.</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; margin-top: 10px; padding: 18px 22px; border-radius: 12px; background: #d8bf95"><strong style="font-size: 18px; min-width: 178px">Fornax4j engines</strong><span style="flex: 1 1 280px; color: #2a2620; font-size: 16px">Streaming transcription and sentence-streamed speech, in-process on the JVM.</span></div>
+</div>
 <div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; padding: 22px 28px; background: #5a6662; color: #f4efe6"><strong style="font-size: 18px; min-width: 200px">Your GPU</strong><span style="flex: 1 1 300px; font-size: 16px">Vulkan, Metal or CUDA. The weights stay loaded between calls.</span></div>
+</div>
+<h3 style="margin: 44px 0 0; font-size: 24px">Two ways to run it</h3>
+<div style="margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px">
+<div style="background: #fff; border: 1px solid #e2d9c9; border-radius: 14px; padding: 22px 24px"><strong style="font-size: 17px">In your Fornax4j server</strong><p style="margin: 8px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Installed as a plugin in a Fornax4j server, or in Fornax4j Studio, it uses the models already loaded there. Planned: server plugins are still being built.</p></div>
+<div style="background: #fff; border: 1px solid #e2d9c9; border-radius: 14px; padding: 22px 24px"><strong style="font-size: 17px">On its own</strong><p style="margin: 8px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">The same code as its own server, loading Fornax4j in-process, where there is no Fornax4j server to join.</p></div>
 </div>
 </div>
 </section>
@@ -138,7 +147,7 @@ socket.onmessage = (e) =&gt; {
 
 <section id="start" style="background: linear-gradient(#26302f, #141a1d); color: #eef0ea; padding: 96px 24px; text-align: center">
 <h2 style="margin: 0; font-size: 46px">Speak to the mountain.</h2>
-<p style="margin: 14px auto 0; max-width: 560px; font-size: 18px; line-height: 1.6; color: #c9cec6">Run Mauna beside your app, point your voice client at it, and hear it answer from your own GPU.</p>
+<p style="margin: 14px auto 0; max-width: 560px; font-size: 18px; line-height: 1.6; color: #c9cec6">Add Mauna to your Fornax4j server or run it on its own, point your voice client at it, and hear it answer from your own GPU.</p>
 <div style="display: inline-flex; margin-top: 28px; background: #0f1416; border: 1px solid #34403d; border-radius: 12px; padding: 14px 20px; font-family: 'JetBrains Mono', monospace; font-size: 15px; color: #9fd8c1">[INSTALL COMMAND]</div>
 <p style="margin: 40px 0 0; font-size: 14px; color: #93a09a">Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram is a trademark of its owner.</p>
 </section>

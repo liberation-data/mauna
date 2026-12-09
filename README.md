@@ -6,6 +6,9 @@ Mauna serves live speech to text and text to speech over a Deepgram-compatible A
 own GPU through [Fornax4j](https://fornax4j.org). Point a voice app's WebSockets at Mauna instead of a cloud service,
 and it hears and speaks with the same code: the audio never leaves the machine.
 
+Mauna is planned as a plugin for the Fornax4j server: it runs inside it and uses the models it already has loaded,
+with no second copy on the GPU. It also runs on its own.
+
 *Mauna* is the Hawaiian word for mountain, from the same Austronesian root as Māori *maunga* and Samoan *mauga*.
 
 > Status: planning. Nothing here runs yet.
@@ -29,7 +32,7 @@ goals, not measurements.
 | Layer | What it does |
 |---|---|
 | Your app | Browser, phone or server, using Deepgram's SDKs or plain WebSockets |
-| Mauna | The protocol: listen and speak sockets, pre-recorded transcription, scoped keys, sessions |
+| Mauna | The protocol: listen and speak sockets, pre-recorded transcription, scoped keys, sessions. A plugin inside the Fornax4j server, or on its own |
 | Fornax4j | Streaming transcription and sentence-streamed speech, in-process on the JVM |
 | Your GPU | Vulkan, Metal or CUDA, with the weights loaded between calls |
 
