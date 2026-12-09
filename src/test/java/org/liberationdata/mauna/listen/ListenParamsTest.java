@@ -42,6 +42,13 @@ class ListenParamsTest {
     }
 
     @Test
+    void paragraphsComeFromParagraphsOrSmartFormat() {
+        assertTrue(ListenParams.of(Map.of("paragraphs", List.of("true"))).paragraphs());
+        assertTrue(ListenParams.of(Map.of("smart_format", List.of("true"))).paragraphs());
+        assertFalse(ListenParams.of(Map.of("punctuate", List.of("true"))).paragraphs());
+    }
+
+    @Test
     void multiOrDetectMeansNoLanguage() {
         assertNull(ListenParams.of(Map.of("language", List.of("multi"))).language());
         ListenParams p = ListenParams.of(Map.of("language", List.of("en"), "detect_language", List.of("true")));

@@ -1,13 +1,13 @@
 package org.liberationdata.mauna.listen;
 
 import java.time.InstantSource;
+import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.function.UnaryOperator;
 import org.liberationdata.mauna.audio.AudioDecoder;
 import org.liberationdata.mauna.audio.AudioFormatException;
 import org.liberationdata.mauna.engine.Audio;
@@ -17,7 +17,6 @@ import org.liberationdata.mauna.engine.VoiceEngines;
 import org.liberationdata.mauna.engine.VoiceModel;
 import org.liberationdata.mauna.http.Hashes;
 import org.liberationdata.mauna.http.Reply;
-import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -107,8 +106,10 @@ public final class Prerecorded {
         metadata.put("created", clock.instant().toString());
         metadata.put("duration", (double) audio.samples().length / audio.sampleRate());
         metadata.put("channels", 1);
-        metadata.putArray("models").add(model);
-        ObjectNode info = metadata.putObject("model_info").putObject(model);
+        // Deepgram names a model by a UUID, and keeps its name in model_info under it.
+        String uuid = UUID.nameUUIDFromBytes(model.getBytes(StandardCharsets.UTF_8)).toString();
+        metadata.putArray("models").add(uuid);
+        ObjectNode info = metadata.putObject("model_info").putObject(uuid);
         info.put("name", model);
         info.put("version", "");
         info.put("arch", "fornax4j");
@@ -116,27 +117,7 @@ public final class Prerecorded {
         ObjectNode channel = root.putObject("results").putArray("channels").addObject();
         if (params.detectLanguage() && transcript.language() != null)
             channel.put("detected_language", transcript.language());
-        ObjectNode alternative = channel.putArray("alternatives").addObject();
-        String text = params.punctuate() ? transcript.text().strip() : TextFormat.plainText(transcript.text());
-        UnaryOperator<String> replace = TextFormat.replacer(params.replacements());
-        alternative.put("transcript", replace.apply(text));
-        ArrayNode words = alternative.putArray("words");
-        double sum = 0;
-        for (Transcript.Word w : transcript.words()) {
-            // Replaced in the same order as the transcript, or a find with capitals would match one and not the other.
-            String punctuated = replace.apply(params.punctuate() ? w.text().strip() : TextFormat.plain(w.text()));
-            String plain = TextFormat.plain(punctuated);
-            if (plain.isEmpty()) continue;
-            double confidence = w.probability() == null ? 1.0 : w.probability();
-            sum += confidence;
-            ObjectNode word = words.addObject();
-            word.put("word", plain);
-            word.put("start", w.start());
-            word.put("end", w.end());
-            word.put("confidence", confidence);
-            word.put("punctuated_word", params.punctuate() ? punctuated : plain);
-        }
-        alternative.put("confidence", words.isEmpty() ? 1.0 : sum / words.size());
+        Alternatives.write(channel.putArray("alternatives").addObject(), transcript.text(), transcript.words(), params);
         return root;
     }
 
