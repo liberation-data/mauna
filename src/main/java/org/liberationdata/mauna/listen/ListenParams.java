@@ -12,15 +12,16 @@ import java.util.Map;
  * @param language       the language asked for, without its region ({@code en-US} is {@code en}), or null to detect
  *                       it ({@code multi} means detect too)
  * @param detectLanguage whether to say which language was heard ({@code detect_language=true})
- * @param punctuate      whether the transcript keeps the model's punctuation and capitals ({@code punctuate} or
- *                       {@code smart_format}); Deepgram gives plain lower case without either
+ * @param punctuate      whether the transcript keeps the model's punctuation and capitals ({@code punctuate},
+ *                       {@code paragraphs} or {@code smart_format}); Deepgram gives plain lower case without them
+ * @param paragraphs     whether to add {@code paragraphs} ({@code paragraphs} or {@code smart_format})
  * @param replacements   {@code replace=find:replacement} pairs, in order; a bare {@code find} removes the term
  * @param keyterms       terms to bias recognition toward ({@code keyterm}); not used by whole-clip transcription yet
  * @param encoding       the raw audio's encoding, or null for a container (WAV) that says
  * @param sampleRate     the raw audio's rate, or 0 when not given
  * @param channels       the raw audio's channels (1 unless given)
  */
-public record ListenParams(String model, String language, boolean detectLanguage, boolean punctuate,
+public record ListenParams(String model, String language, boolean detectLanguage, boolean punctuate, boolean paragraphs,
         List<Replacement> replacements, List<String> keyterms, String encoding, int sampleRate, int channels) {
 
     /** One find-and-replace: whole words; a lower-case find matches any case, one with capitals only that case. */
@@ -56,7 +57,9 @@ public record ListenParams(String model, String language, boolean detectLanguage
                 .toList();
         List<String> keyterms = query.getOrDefault("keyterm", List.of()).stream().filter(k -> !k.isBlank()).toList();
         String encoding = first(query, "encoding");
-        return new ListenParams(first(query, "model"), language, detectLanguage, punctuate, replacements, keyterms,
+        boolean paragraphs = flag(query, "paragraphs") || flag(query, "smart_format");
+        return new ListenParams(first(query, "model"), language, detectLanguage, punctuate || paragraphs, paragraphs,
+                replacements, keyterms,
                 encoding == null ? null : encoding.toLowerCase(Locale.ROOT), number(query, "sample_rate", 0),
                 number(query, "channels", 1));
     }

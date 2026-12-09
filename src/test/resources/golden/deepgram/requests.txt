@@ -1,0 +1,11 @@
+# name|query: Deepgram's answer to each is recorded in <name>.json by scripts/record-golden.sh
+plain|model=nova-3
+punctuate|model=nova-3&punctuate=true
+smart-format|model=nova-3&smart_format=true
+replace-contraction|model=nova-3&punctuate=true&replace=don't:do%20not
+replace-inside-contraction|model=nova-3&replace=is:was
+replace-phrase|model=nova-3&punctuate=true&replace=of%20course:naturally
+replace-case|model=nova-3&punctuate=true&replace=hard:HARD&replace=Do:Does
+replace-plain-capital|model=nova-3&replace=Do:Does&replace=i:we
+regional-language|model=nova-3&language=en-US&punctuate=true
+detect-language|model=nova-3&detect_language=true&punctuate=true

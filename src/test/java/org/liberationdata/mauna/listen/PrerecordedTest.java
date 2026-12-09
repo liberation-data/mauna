@@ -41,8 +41,9 @@ class PrerecordedTest {
         assertEquals("2026-12-10T00:00:00Z", meta.get("created").asString());
         assertEquals(1.0, meta.get("duration").asDouble(), 1e-9);
         assertEquals(1, meta.get("channels").asInt());
-        assertEquals("whisper", meta.get("models").get(0).asString());
-        assertTrue(meta.get("model_info").has("whisper"));
+        String uuid = meta.get("models").get(0).asString();
+        assertEquals(36, uuid.length());   // a UUID, as Deepgram's, the model's name under it
+        assertEquals("whisper", meta.get("model_info").get(uuid).get("name").asString());
         assertEquals(64, meta.get("sha256").asString().length());
         JsonNode alt = root.get("results").get("channels").get(0).get("alternatives").get(0);
         assertEquals("Hello, Tierra.", alt.get("transcript").asString());
@@ -61,7 +62,7 @@ class PrerecordedTest {
         JsonNode alt = json(new Prerecorded(engines(), null, CLOCK).handle(Map.of(), "audio/wav", WAV))
                 .get("results").get("channels").get(0).get("alternatives").get(0);
         assertEquals("hello tierra", alt.get("transcript").asString());
-        assertEquals("hello", alt.get("words").get(0).get("punctuated_word").asString());
+        assertFalse(alt.get("words").get(0).has("punctuated_word"));   // as Deepgram: none without punctuate
     }
 
     @Test
