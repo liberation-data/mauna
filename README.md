@@ -22,7 +22,7 @@ with no second copy on the GPU. It also runs on its own.
 - **Speak:** a WebSocket for streamed speech, sentence by sentence, as linear16. Deepgram's `Speak`, `Flush`, `Clear` and
   `Close` control messages, so a reply can be cut short when someone talks over it.
 - **Pre-recorded:** transcription of a whole file over REST.
-- **Keys:** short-lived, scoped keys a server can give a browser, so no long-lived secret reaches the page.
+- **Keys:** short-lived tokens (`/v1/auth/grant`) a server can give a browser, so no long-lived secret reaches the page.
 - **Sessions:** many at once, each holding its memory through Fornax4j's model pool.
 
 Targets on a GPU: first words within about 300 ms of speech, first audio within about 200 ms of a request. These are
@@ -74,8 +74,9 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 |---|---|---|
 | `MAUNA_HOST` | `127.0.0.1` | The address to bind. Any address but loopback needs `MAUNA_API_KEY`. |
 | `MAUNA_PORT` | `54155` | The port; `0` picks a free one. |
-| `MAUNA_API_KEY` | none | The master key, which mints short-lived keys for clients. |
+| `MAUNA_API_KEY` | none | The master key, sent as `Authorization: Token <key>`. It mints short-lived tokens for clients (`POST /v1/auth/grant`, used as `Bearer <token>`), so a browser or device never holds the key. Without it, Mauna answers anyone on this machine. |
 | `MAUNA_LISTEN_MODEL` | the first loaded | The local model that transcribes for clients that name one of Deepgram's (`nova-3`). |
+| `MAUNA_ALLOWED_ORIGINS` | none | Web origins whose pages may call, comma-separated (`http://localhost:5173`), or `*`. Mauna refuses any other page, since a page you visit could otherwise reach a server on your own machine. On loopback it also refuses a request addressed to any name but `localhost` or a loopback address. |
 
 ## Licence
 
