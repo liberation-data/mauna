@@ -110,4 +110,12 @@ public final class FornaxVoiceEngines implements VoiceEngines {
             throw new EngineException(EngineException.Reason.BAD_REQUEST, e.getMessage(), e);
         }
     }
+
+    /** Fornax4j 0.3.10 has no streaming transcription; it arrives with fornax4j#679. */
+    @Override
+    public TranscriptionStream listen(String model, ListenOptions options,
+            java.util.function.Consumer<ListenEvent> onEvent) {
+        throw new EngineException(EngineException.Reason.UNSUPPORTED,
+                "live transcription needs a Fornax4j release with streaming transcription", null);
+    }
 }

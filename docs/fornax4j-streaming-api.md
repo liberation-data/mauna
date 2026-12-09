@@ -102,7 +102,7 @@ streaming route. Mauna runs them in-process.
 | `interim_results=true` | `ListenOptions.interim` |
 | `endpointing=<ms>` | `ListenOptions.endpointingMs` |
 | `keyterm=<term>` | `ListenOptions.vocabulary` |
-| `utterance_end_ms=<ms>` | Mauna's own timer from `SpeechEnded`; sends `UtteranceEnd` when no speech follows within it |
+| `utterance_end_ms=<ms>` | Mauna's own, timed in audio: sends `UtteranceEnd` once the audio fed runs that long past the last word heard |
 | `replace=<find>:<replace>` | Applied by Mauna to the text of each `Results` |
 | `punctuate`, `smart_format` | Mauna's text formatting (the models already punctuate) |
 | `KeepAlive` | Mauna resets the socket's idle timer |

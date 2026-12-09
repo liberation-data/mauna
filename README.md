@@ -11,8 +11,9 @@ with no second copy on the GPU. It also runs on its own.
 
 *Mauna* is the Hawaiian word for mountain, from the same Austronesian root as Māori *maunga* and Samoan *mauga*.
 
-> Status: early. Pre-recorded transcription works (`POST /v1/listen` with a WAV or raw linear16 body); the listen and
-> speak sockets are next.
+> Status: early. Pre-recorded transcription works (`POST /v1/listen` with a WAV or raw linear16 body). The listen
+> socket speaks Deepgram's protocol, and transcribes once Fornax4j releases streaming transcription; until then it
+> closes with 1011. The speak socket is next.
 
 ## What it will do
 

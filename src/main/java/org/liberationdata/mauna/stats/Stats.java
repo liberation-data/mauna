@@ -20,6 +20,20 @@ public final class Stats {
     private static final System.Logger LOG = System.getLogger(Stats.class.getName());
 
     private final Map<String, Series> series = new TreeMap<>();
+    private final Map<String, Latency> latencies = new TreeMap<>();
+
+    /**
+     * Records one latency of a live stream, such as how far a partial trails the audio it covers. Not logged: a stream
+     * has many, and its summary is logged once it ends.
+     */
+    public void observe(String kind, String model, String metric, Duration d) {
+        synchronized (series) {
+            latencies.computeIfAbsent(kind + " " + model + " " + metric, k -> new Latency(kind, model, metric)).add(d);
+        }
+    }
+
+    /** Logs a line, as {@link #record} does for a request: for a stream's summary. */
+    public void log(String summary) { LOG.log(System.Logger.Level.INFO, summary); }
 
     /** Records a request, and logs its summary. */
     public void record(Timing t) {
@@ -33,10 +47,45 @@ public final class Stats {
     public ObjectNode snapshot() {
         ObjectNode root = JsonNodeFactory.instance.objectNode();
         var out = root.putArray("stats");
+        var lat = root.putArray("latency");
         synchronized (series) {
             for (Series s : series.values()) s.write(out.addObject());
+            for (Latency l : latencies.values()) l.write(lat.addObject());
         }
         return root;
+    }
+
+    /** One latency of one kind on one model: the recent ones' p50 and p95. */
+    private static final class Latency {
+        private final String kind, model, metric;
+        private final double[] recent = new double[RECENT];
+        private int next, size;
+        private long count;
+
+        Latency(String kind, String model, String metric) {
+            this.kind = kind;
+            this.model = model;
+            this.metric = metric;
+        }
+
+        void add(Duration d) {
+            count++;
+            recent[next] = d.toNanos() / 1e6;
+            next = (next + 1) % RECENT;
+            size = Math.min(size + 1, RECENT);
+        }
+
+        void write(ObjectNode o) {
+            o.put("kind", kind);
+            o.put("model", model);
+            o.put("metric", metric);
+            o.put("count", count);
+            double[] v = Arrays.copyOf(recent, size);
+            Arrays.sort(v);
+            ObjectNode ms = o.putObject("ms");
+            ms.put("p50", Series.rank(v, 0.50));
+            ms.put("p95", Series.rank(v, 0.95));
+        }
     }
 
     /** One kind on one model. */

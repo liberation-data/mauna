@@ -24,6 +24,7 @@ import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.Fields;
 import org.eclipse.jetty.util.thread.VirtualThreadPool;
+import org.eclipse.jetty.websocket.server.ServerWebSocketContainer;
 import org.liberationdata.mauna.auth.AccessTokens;
 import org.liberationdata.mauna.auth.Authenticator;
 import org.liberationdata.mauna.auth.Credential;
@@ -34,7 +35,12 @@ import org.liberationdata.mauna.auth.Principal;
 import org.liberationdata.mauna.auth.Scope;
 import org.liberationdata.mauna.engine.VoiceEngines;
 import org.liberationdata.mauna.http.Reply;
+import org.liberationdata.mauna.engine.EngineException;
+import org.liberationdata.mauna.engine.VoiceModel;
+import org.liberationdata.mauna.listen.ListenSession;
+import org.liberationdata.mauna.listen.ModelChoice;
 import org.liberationdata.mauna.listen.Prerecorded;
+import org.liberationdata.mauna.listen.StreamParams;
 import org.liberationdata.mauna.stats.Stats;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -98,8 +104,13 @@ public final class Mauna implements AutoCloseable {
         server.addConnector(connector);
         OriginGuard origins = guard != null ? guard
                 : new LocalOriginGuard(address.isLoopbackAddress(), connector::getLocalPort, config.allowedOrigins());
+        ServerWebSocketContainer sockets = ServerWebSocketContainer.ensure(server);
+        // Deepgram closes a listen socket that has had no audio or KeepAlive for about ten seconds.
+        sockets.setIdleTimeout(Duration.ofSeconds(10));
+        sockets.setMaxBinaryMessageSize(1 << 20);
+        sockets.setMaxTextMessageSize(64 << 10);
         server.setHandler(new Routes(config, engines, new Authenticator(keys, new AccessTokens(InstantSource.system())),
-                origins));
+                origins, sockets));
         server.setStopAtShutdown(false);
         try {
             server.start();
@@ -168,7 +179,13 @@ public final class Mauna implements AutoCloseable {
         private final Authenticator auth;
         private final OriginGuard guard;
 
-        Routes(MaunaConfig config, VoiceEngines engines, Authenticator auth, OriginGuard guard) {
+        private final ServerWebSocketContainer sockets;
+        private final String listenModel;
+
+        Routes(MaunaConfig config, VoiceEngines engines, Authenticator auth, OriginGuard guard,
+                ServerWebSocketContainer sockets) {
+            this.sockets = sockets;
+            this.listenModel = config.listenModel();
             this.engines = engines;
             this.prerecorded = new Prerecorded(engines, config.listenModel(), InstantSource.system(), stats);
             this.auth = auth;
@@ -199,7 +216,7 @@ public final class Mauna implements AutoCloseable {
             }
             Principal caller = null;
             if (path.startsWith("/v1/")) {
-                Optional<Principal> who = auth.authenticate(Credential.fromHeader(headers.get(HttpHeader.AUTHORIZATION)));
+                Optional<Principal> who = auth.authenticate(credential(request, path));
                 if (who.isEmpty()) return send(response, callback, Reply.error(401, "INVALID_AUTH", "Invalid credentials."));
                 caller = who.get();
             }
@@ -214,6 +231,10 @@ public final class Mauna implements AutoCloseable {
             if (path.equals("/v1/auth/grant")) {
                 if (!method.equals("POST")) return notAllowed(response, callback, "POST");
                 return send(response, callback, grant(request, caller));
+            }
+            if (path.equals("/v1/listen") && method.equals("GET") && upgrade(request)) {
+                if (!caller.may(Scope.LISTEN)) return send(response, callback, forbidden());
+                return listenSocket(request, response, callback);
             }
             if (path.equals("/v1/listen")) {
                 if (!method.equals("POST")) return notAllowed(response, callback, "POST");
@@ -278,6 +299,67 @@ public final class Mauna implements AutoCloseable {
             out.put("access_token", auth.grant(caller, Duration.ofSeconds(ttl)));
             out.put("expires_in", ttl);
             return Reply.ok(out);
+        }
+
+        /** Whether a request asks to become a WebSocket. */
+        private static boolean upgrade(Request request) {
+            String upgrade = request.getHeaders().get(HttpHeader.UPGRADE);
+            return upgrade != null && upgrade.equalsIgnoreCase("websocket");
+        }
+
+        /** The offered subprotocols, in order, from however many headers carry them. */
+        private static List<String> subprotocols(Request request) {
+            List<String> out = new java.util.ArrayList<>();
+            for (String h : request.getHeaders().getValuesList(HttpHeader.SEC_WEBSOCKET_SUBPROTOCOL))
+                for (String p : h.split(",")) if (!p.isBlank()) out.add(p.strip());
+            return out;
+        }
+
+        /**
+         * The credential a request presents: its {@code Authorization} header, or, for a WebSocket from a browser,
+         * which can't set headers, its subprotocols ({@code token, <key>} or {@code bearer, <token>}).
+         */
+        private static Optional<Credential> credential(Request request, String path) {
+            Optional<Credential> header = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION));
+            // Subprotocols only where a socket is opened: elsewhere they would be a second way in that nothing needs.
+            boolean opensSocket = request.getMethod().equals("GET") && path.equals("/v1/listen") && upgrade(request);
+            if (header.isPresent() || !opensSocket) return header;
+            return Credential.fromSubprotocols(subprotocols(request));
+        }
+
+        /**
+         * {@code GET /v1/listen} as a WebSocket: its parameters and model checked first, so what Mauna can't serve is
+         * refused with an HTTP answer, as Deepgram's are, rather than a socket that opens and closes.
+         */
+        private boolean listenSocket(Request request, Response response, Callback callback) {
+            StreamParams params;
+            String model;
+            try {
+                params = StreamParams.of(query(request));
+                model = ModelChoice.choose(params.common().model(), listenModel, engines.models(),
+                        VoiceModel.Kind.TRANSCRIPTION);
+            } catch (IllegalArgumentException e) {
+                return send(response, callback, Reply.badRequest(e.getMessage()));
+            } catch (EngineException e) {
+                return send(response, callback, Prerecorded.failure(e));
+            } catch (RuntimeException e) {
+                // Jetty's error page would show the client the message, which may name paths on this machine.
+                LOG.log(System.Logger.Level.ERROR, "a listen socket's handshake failed", e);
+                return send(response, callback, Reply.error(HttpStatus.INTERNAL_SERVER_ERROR_500,
+                        "Internal Server Error", "the listen socket failed; the server's log says why"));
+            }
+            // A browser drops a socket whose handshake doesn't accept the subprotocol it authenticated with.
+            Optional<Credential> offered = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION))
+                    .isPresent() ? Optional.empty() : Credential.fromSubprotocols(subprotocols(request));
+            boolean upgraded = sockets.upgrade((req, resp, cb) -> {
+                // As the client spelt it: a browser matches the accepted name exactly.
+                offered.ifPresent(c -> subprotocols(request).stream().filter(p -> p.equalsIgnoreCase(c.protocol()))
+                        .findFirst().ifPresent(resp::setAcceptedSubProtocol));
+                return new ListenSocket(sink -> new ListenSession(engines, model, params, sink, InstantSource.system(),
+                        stats, System::nanoTime));
+            }, request, response, callback);
+            if (upgraded) return true;
+            return send(response, callback, Reply.badRequest("not a WebSocket handshake Mauna can accept"));
         }
 
         private static Reply forbidden() {

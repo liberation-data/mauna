@@ -3,6 +3,8 @@ package org.liberationdata.mauna.engine;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -34,6 +36,80 @@ public final class FakeVoiceEngines implements VoiceEngines {
     }
 
     public List<Call> calls() { return new ArrayList<>(calls); }
+
+    /** A live stream a test drives: it records what it's fed, and the test sends its events. */
+    public static final class FakeStream implements TranscriptionStream {
+        public final ListenOptions options;
+        private final Consumer<ListenEvent> onEvent;
+        private final List<float[]> fed = new CopyOnWriteArrayList<>();
+        private volatile Runnable onFinish = () -> {};
+        private volatile boolean closed;
+        private volatile int finishes;
+
+        FakeStream(ListenOptions options, Consumer<ListenEvent> onEvent) {
+            this.options = options;
+            this.onEvent = onEvent;
+        }
+
+        /** Sends an event, as the engine would, unless closed. */
+        public void emit(ListenEvent event) {
+            if (!closed) onEvent.accept(event);
+        }
+
+        private volatile java.util.function.Supplier<CompletableFuture<Void>> finishing =
+                () -> CompletableFuture.completedFuture(null);
+
+        /** What {@link #finish()} returns: a future the test completes, say. */
+        public void finishing(java.util.function.Supplier<CompletableFuture<Void>> f) { this.finishing = f; }
+
+        /** What {@link #finish()} does before it completes: emit the final it causes, say. */
+        public void onFinish(Runnable action) { this.onFinish = action; }
+
+        public int samplesFed() { return fed.stream().mapToInt(f -> f.length).sum(); }
+
+        public List<float[]> fed() { return List.copyOf(fed); }
+
+        public boolean closed() { return closed; }
+
+        public int finishes() { return finishes; }
+
+        @Override
+        public void feed(float[] samples) {
+            if (!closed) fed.add(samples);
+        }
+
+        @Override
+        public CompletableFuture<Void> finish() {
+            finishes++;
+            onFinish.run();
+            return finishing.get();
+        }
+
+        @Override
+        public void close() { closed = true; }
+    }
+
+    private final List<FakeStream> streams = new CopyOnWriteArrayList<>();
+    private volatile RuntimeException listenFailure;
+
+    /** Makes {@link #listen} throw this: an {@link EngineException}, or anything else as an engine's bug would. */
+    public FakeVoiceEngines failingToListen(RuntimeException failure) {
+        this.listenFailure = failure;
+        return this;
+    }
+
+    /** The streams opened, in order. */
+    public List<FakeStream> streams() { return List.copyOf(streams); }
+
+    @Override
+    public TranscriptionStream listen(String model, ListenOptions options, Consumer<ListenEvent> onEvent) {
+        calls.add(new Call("listen", model, options));
+        if (listenFailure != null) throw listenFailure;
+        known(model, VoiceModel.Kind.TRANSCRIPTION);
+        FakeStream s = new FakeStream(options, onEvent);
+        streams.add(s);
+        return s;
+    }
 
     @Override
     public List<VoiceModel> models() { return models; }
