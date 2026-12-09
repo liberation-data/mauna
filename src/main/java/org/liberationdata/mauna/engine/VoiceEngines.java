@@ -16,6 +16,9 @@ public interface VoiceEngines {
     /** The models that transcribe or speak, loaded or not. */
     List<VoiceModel> models();
 
+    /** What does the work, and its version, such as {@code Fornax4j 0.3.10}; for stats and bench results. */
+    default String describe() { return "unknown"; }
+
     /**
      * What is said in the audio.
      *

@@ -2,6 +2,7 @@ package org.liberationdata.mauna.listen;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
@@ -16,6 +17,7 @@ import org.liberationdata.mauna.engine.FakeVoiceEngines;
 import org.liberationdata.mauna.engine.Transcript;
 import org.liberationdata.mauna.engine.VoiceModel;
 import org.liberationdata.mauna.http.Reply;
+import org.liberationdata.mauna.stats.Stats;
 import tools.jackson.databind.JsonNode;
 
 class PrerecordedTest {
@@ -33,7 +35,7 @@ class PrerecordedTest {
 
     @Test
     void answersInDeepgramsShape() {
-        Reply r = new Prerecorded(engines(), null, CLOCK).handle(Map.of("model", List.of("nova-3"),
+        Reply r = new Prerecorded(engines(), null, CLOCK, new Stats()).handle(Map.of("model", List.of("nova-3"),
                 "punctuate", List.of("true")), "audio/wav", WAV);
         assertEquals(200, r.status());
         JsonNode root = json(r);
@@ -59,7 +61,7 @@ class PrerecordedTest {
 
     @Test
     void withoutPunctuateTheTextIsPlain() {
-        JsonNode alt = json(new Prerecorded(engines(), null, CLOCK).handle(Map.of(), "audio/wav", WAV))
+        JsonNode alt = json(new Prerecorded(engines(), null, CLOCK, new Stats()).handle(Map.of(), "audio/wav", WAV))
                 .get("results").get("channels").get(0).get("alternatives").get(0);
         assertEquals("hello tierra", alt.get("transcript").asString());
         assertFalse(alt.get("words").get(0).has("punctuated_word"));   // as Deepgram: none without punctuate
@@ -67,7 +69,7 @@ class PrerecordedTest {
 
     @Test
     void replacesInTheTranscriptAndWords() {
-        JsonNode alt = json(new Prerecorded(engines(), null, CLOCK).handle(Map.of("replace", List.of("tierra:Terra"),
+        JsonNode alt = json(new Prerecorded(engines(), null, CLOCK, new Stats()).handle(Map.of("replace", List.of("tierra:Terra"),
                 "smart_format", List.of("true")), "audio/wav", WAV))
                 .get("results").get("channels").get(0).get("alternatives").get(0);
         assertEquals("Hello, Terra.", alt.get("transcript").asString());
@@ -79,7 +81,7 @@ class PrerecordedTest {
     void withoutPunctuateTheWordsAreReplacedAsTheTranscriptIs() {
         // A find with capitals matches only that case; the plain transcript is lower case, so it mustn't match the
         // words either, or the two disagree.
-        JsonNode alt = json(new Prerecorded(engines(), null, CLOCK).handle(Map.of("replace", List.of("Tierra:Terra")),
+        JsonNode alt = json(new Prerecorded(engines(), null, CLOCK, new Stats()).handle(Map.of("replace", List.of("Tierra:Terra")),
                 "audio/wav", WAV)).get("results").get("channels").get(0).get("alternatives").get(0);
         assertEquals("hello tierra", alt.get("transcript").asString());
         assertEquals("tierra", alt.get("words").get(1).get("word").asString());
@@ -88,14 +90,14 @@ class PrerecordedTest {
     @Test
     void saysTheDetectedLanguageWhenAsked() {
         FakeVoiceEngines e = engines();
-        JsonNode channel = json(new Prerecorded(e, null, CLOCK).handle(Map.of("detect_language", List.of("true"),
+        JsonNode channel = json(new Prerecorded(e, null, CLOCK, new Stats()).handle(Map.of("detect_language", List.of("true"),
                 "language", List.of("fr")), "audio/wav", WAV)).get("results").get("channels").get(0);
         assertEquals("en", channel.get("detected_language").asString());
     }
 
     @Test
     void readsRawLinear16() {
-        Reply r = new Prerecorded(engines(), null, CLOCK).handle(Map.of("encoding", List.of("linear16"),
+        Reply r = new Prerecorded(engines(), null, CLOCK, new Stats()).handle(Map.of("encoding", List.of("linear16"),
                 "sample_rate", List.of("16000")), "application/octet-stream", new byte[32000]);
         assertEquals(200, r.status());
         assertEquals(1.0, json(r).get("metadata").get("duration").asDouble(), 1e-9);
@@ -104,7 +106,7 @@ class PrerecordedTest {
     @Test
     void aWavIsReadByItsHeaderEvenWithAnEncodingNamed() {
         // Clients written for the streaming API often send encoding and sample_rate along with a WAV.
-        Reply r = new Prerecorded(engines(), null, CLOCK).handle(Map.of("encoding", List.of("linear16"),
+        Reply r = new Prerecorded(engines(), null, CLOCK, new Stats()).handle(Map.of("encoding", List.of("linear16"),
                 "sample_rate", List.of("16000")), "audio/wav", WAV);
         assertEquals(1.0, json(r).get("metadata").get("duration").asDouble(), 1e-9);
     }
@@ -112,13 +114,13 @@ class PrerecordedTest {
     @Test
     void aConfiguredModelThatIsntThereIsTheServersFault() {
         // The client asked for nova-3; a typo in MAUNA_LISTEN_MODEL is not theirs to fix.
-        assertEquals(500, new Prerecorded(engines(), "whsiper", CLOCK).handle(Map.of("model", List.of("nova-3")),
+        assertEquals(500, new Prerecorded(engines(), "whsiper", CLOCK, new Stats()).handle(Map.of("model", List.of("nova-3")),
                 "audio/wav", WAV).status());
     }
 
     @Test
     void refusesWhatItCantUse() {
-        Prerecorded p = new Prerecorded(engines(), null, CLOCK);
+        Prerecorded p = new Prerecorded(engines(), null, CLOCK, new Stats());
         assertEquals(400, p.handle(Map.of(), "application/json", "{\"url\":\"http://x\"}".getBytes()).status());
         assertEquals(400, p.handle(Map.of(), "audio/wav", new byte[0]).status());
         assertEquals(400, p.handle(Map.of(), "audio/mpeg", "ID3...".getBytes()).status());
@@ -139,13 +141,34 @@ class PrerecordedTest {
             FakeVoiceEngines e = engines().transcribing(s -> {
                 throw new EngineException((EngineException.Reason) c.get(0), "no", null);
             });
-            assertEquals(c.get(1), new Prerecorded(e, null, CLOCK).handle(Map.of(), "audio/wav", WAV).status());
+            assertEquals(c.get(1), new Prerecorded(e, null, CLOCK, new Stats()).handle(Map.of(), "audio/wav", WAV).status());
         }
+    }
+
+    @Test
+    void eachTranscriptionIsTimedFailuresToo() {
+        Stats stats = new Stats();
+        assertEquals(200, new Prerecorded(engines(), null, CLOCK, stats).handle(Map.of(), "audio/wav", WAV).status());
+        FakeVoiceEngines busy = engines().transcribing(s -> {
+            throw new EngineException(EngineException.Reason.NO_ROOM, "no", null);
+        });
+        assertEquals(503, new Prerecorded(busy, null, CLOCK, stats).handle(Map.of(), "audio/wav", WAV).status());
+        FakeVoiceEngines broken = engines().transcribing(s -> {
+            throw new IllegalStateException("bug");
+        });
+        Prerecorded p = new Prerecorded(broken, null, CLOCK, stats);
+        assertThrows(IllegalStateException.class, () -> p.handle(Map.of(), "audio/wav", WAV));
+        // Audio Mauna can't read never reached a model, so it says nothing of one's speed.
+        assertEquals(400, p.handle(Map.of(), "audio/mpeg", "ID3...".getBytes()).status());
+        JsonNode whisper = stats.snapshot().get("stats").get(0);
+        assertEquals(3, whisper.get("requests").asLong());
+        assertEquals(2, whisper.get("failed").asLong());
+        assertEquals(1.0, whisper.get("audio_seconds").asDouble(), 1e-9);
     }
 
     @Test
     void noModelThatTranscribesIsABadRequest() {
         FakeVoiceEngines none = new FakeVoiceEngines(List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)));
-        assertEquals(400, new Prerecorded(none, null, CLOCK).handle(Map.of(), "audio/wav", WAV).status());
+        assertEquals(400, new Prerecorded(none, null, CLOCK, new Stats()).handle(Map.of(), "audio/wav", WAV).status());
     }
 }

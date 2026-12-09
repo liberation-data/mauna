@@ -91,6 +91,31 @@ class AuthRouteTest {
     }
 
     @Test
+    void statsAreForTheMasterKeyNotATokenAndCountRequests() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines())) {
+            assertEquals(200, listen(m, "Token sekrit").statusCode());
+            HttpResponse<String> r = send(m, "GET", "/v1/stats", Map.of("Authorization", "Token sekrit"), null);
+            assertEquals(200, r.statusCode(), r.body());
+            JsonNode stats = Reply.JSON.readTree(r.body()).get("stats").get(0);
+            assertEquals("unknown", Reply.JSON.readTree(r.body()).get("engine").asString());   // the fake's
+            assertEquals("listen", stats.get("kind").asString());
+            assertEquals("whisper", stats.get("model").asString());
+            assertEquals(1, stats.get("requests").asLong());
+            String token = Reply.JSON.readTree(grant(m, "Token sekrit", null).body()).get("access_token").asString();
+            assertEquals(403, send(m, "GET", "/v1/stats", Map.of("Authorization", "Bearer " + token), null).statusCode());
+            assertEquals(401, send(m, "GET", "/v1/stats", Map.of(), null).statusCode());
+            assertEquals(405, send(m, "POST", "/v1/stats", Map.of("Authorization", "Token sekrit"), null).statusCode());
+        }
+    }
+
+    @Test
+    void withNoKeyLocalCallersSeeStats() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines())) {
+            assertEquals(200, send(m, "GET", "/v1/stats", Map.of(), null).statusCode());
+        }
+    }
+
+    @Test
     void grantIsPostOnly() throws Exception {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines())) {
             HttpResponse<String> r = send(m, "GET", "/v1/auth/grant", Map.of("Authorization", "Token sekrit"), null);

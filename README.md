@@ -78,6 +78,13 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 | `MAUNA_LISTEN_MODEL` | the first loaded | The local model that transcribes for clients that name one of Deepgram's (`nova-3`). |
 | `MAUNA_ALLOWED_ORIGINS` | none | Web origins whose pages may call, comma-separated (`http://localhost:5173`), or `*`. Mauna refuses any other page, since a page you visit could otherwise reach a server on your own machine. On loopback it also refuses a request addressed to any name but `localhost` or a loopback address. |
 
+## Performance
+
+Each transcription logs its timing: audio length, time to answer, and real-time factor (model time over audio time).
+`GET /v1/stats` gives counts and recent p50/p95 per model to the master key, or to anyone on a keyless loopback Mauna;
+never to a short-lived token. `bench/run.sh` times a fixed set of clips against a running Mauna and adds the numbers to
+[`bench/results.md`](bench/results.md), newest first, so a change that slows Mauna shows.
+
 ## Licence
 
 Apache License 2.0. See [LICENSE](LICENSE).

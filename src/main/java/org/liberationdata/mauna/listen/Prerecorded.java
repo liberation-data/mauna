@@ -1,5 +1,6 @@
 package org.liberationdata.mauna.listen;
 
+import java.time.Duration;
 import java.time.InstantSource;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
@@ -17,6 +18,8 @@ import org.liberationdata.mauna.engine.VoiceEngines;
 import org.liberationdata.mauna.engine.VoiceModel;
 import org.liberationdata.mauna.http.Hashes;
 import org.liberationdata.mauna.http.Reply;
+import org.liberationdata.mauna.stats.Stats;
+import org.liberationdata.mauna.stats.Timing;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -33,19 +36,23 @@ public final class Prerecorded {
     private final VoiceEngines engines;
     private final String configuredModel;
     private final InstantSource clock;
+    private final Stats stats;
 
     /**
      * @param configuredModel the model to answer requests that name a Deepgram model, or null for the engines' first
      *                        loaded model that transcribes
+     * @param stats           where each transcription's timing goes
      */
-    public Prerecorded(VoiceEngines engines, String configuredModel, InstantSource clock) {
+    public Prerecorded(VoiceEngines engines, String configuredModel, InstantSource clock, Stats stats) {
         this.engines = Objects.requireNonNull(engines, "engines");
         this.configuredModel = configuredModel;
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.stats = Objects.requireNonNull(stats, "stats");
     }
 
     /** Answers one request: its query (each name to its values), its Content-Type (or null), and its body. */
     public Reply handle(Map<String, List<String>> query, String contentType, byte[] body) {
+        long began = System.nanoTime();
         ListenParams params;
         Audio audio;
         try {
@@ -60,14 +67,28 @@ public final class Prerecorded {
         }
         if (audio.samples().length == 0) return Reply.badRequest("the audio holds no samples");
         String model;
-        Transcript transcript;
         try {
             model = ModelChoice.choose(params.model(), configuredModel, engines.models(), VoiceModel.Kind.TRANSCRIPTION);
-            transcript = engines.transcribe(model, audio.samples(), audio.sampleRate(), params.language());
         } catch (EngineException e) {
             return failure(e);
         }
-        return Reply.ok(response(params, model, audio, transcript, body));
+        double seconds = (double) audio.samples().length / audio.sampleRate();
+        long engineStart = System.nanoTime();
+        Transcript transcript;
+        try {
+            transcript = engines.transcribe(model, audio.samples(), audio.sampleRate(), params.language());
+        } catch (RuntimeException e) {   // EngineException, and anything unexpected, which the route answers
+            long now = System.nanoTime();
+            stats.record(new Timing("listen", model, seconds, Duration.ofNanos(now - began),
+                    Duration.ofNanos(now - engineStart), null, null, false));
+            if (e instanceof EngineException ee) return failure(ee);
+            throw e;
+        }
+        Duration engine = Duration.ofNanos(System.nanoTime() - engineStart);
+        Reply reply = Reply.ok(response(params, model, audio, transcript, body));
+        stats.record(new Timing("listen", model, seconds, Duration.ofNanos(System.nanoTime() - began), engine, null,
+                null, true));
+        return reply;
     }
 
     private static boolean isJson(String contentType) {
