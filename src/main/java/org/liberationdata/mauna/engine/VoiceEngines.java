@@ -1,0 +1,40 @@
+package org.liberationdata.mauna.engine;
+
+import java.util.List;
+
+/**
+ * The speech engines Mauna serves from: what models there are, whole-clip transcription, and speech. Thread-safe.
+ *
+ * <p>Streaming transcription and streamed speech join this interface when Fornax4j has them; until then the listen and
+ * speak sockets are built and tested on these calls and on fakes.
+ *
+ * <p>Every failure the caller can act on is an {@link EngineException} whose {@link EngineException.Reason} says which;
+ * anything else is a bug.
+ */
+public interface VoiceEngines {
+
+    /** The models that transcribe or speak, loaded or not. */
+    List<VoiceModel> models();
+
+    /**
+     * What is said in the audio.
+     *
+     * @param model      a model id from {@link #models()} that transcribes
+     * @param samples    mono samples from -1 to 1
+     * @param sampleRate their rate; the engine resamples
+     * @param language   such as {@code en}, or null to detect it
+     * @throws EngineException for an unknown model, bad audio or language, no memory to load the model, a model not
+     *                         loaded where models load only when told to, or a failure in the model or its server
+     */
+    Transcript transcribe(String model, float[] samples, int sampleRate, String language);
+
+    /**
+     * The text, spoken.
+     *
+     * @param model a model id from {@link #models()} that speaks
+     * @param voice one of the model's voices, or null for its default
+     * @param speed from 0.25 to 4 times its pace, or 0 for the model's own
+     * @throws EngineException as {@link #transcribe}, and for text the model refuses (blank, or too long)
+     */
+    Audio speak(String model, String text, String voice, float speed);
+}

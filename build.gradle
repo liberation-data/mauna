@@ -20,6 +20,10 @@ tasks.withType(JavaCompile).configureEach {
 dependencies {
     implementation platform('org.eclipse.jetty:jetty-bom:12.1.16')
     implementation 'org.eclipse.jetty:jetty-server'
+    // Fornax4j's API: provided by the Fornax4j server when Mauna runs as its plugin, and by the standalone wiring
+    // otherwise, so it's never bundled (a plugin jar carrying it is refused).
+    compileOnly "org.fornax4j:fornax-api:${fornaxVersion}"
+    testImplementation "org.fornax4j:fornax-api:${fornaxVersion}"
 
     testImplementation platform('org.junit:junit-bom:6.1.3')
     testImplementation 'org.junit.jupiter:junit-jupiter'
