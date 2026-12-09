@@ -1,6 +1,8 @@
 package org.liberationdata.mauna.engine;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /**
  * The speech engines Mauna serves from: what models there are, whole-clip transcription, and speech. Thread-safe.
@@ -40,6 +42,43 @@ public interface VoiceEngines {
      * @throws EngineException as {@link #transcribe}, and for text the model refuses (blank, or too long)
      */
     Audio speak(String model, String text, String voice, float speed);
+
+    /**
+     * Speaks {@code text}, handing its audio to {@code onChunk} as it is made, in order, on one thread. The future
+     * completes after the last chunk; cancelling it stops the speech, and no chunk comes after {@code cancel} returns.
+     * Failures complete it exceptionally with an {@link EngineException}.
+     *
+     * <p>An engine that can't stream hands the whole text's audio as one chunk, as Fornax4j's does until it streams
+     * speech: correct, only slower to the first sound.
+     */
+    default CompletableFuture<Void> speakStream(String model, String text, String voice, float speed,
+            Consumer<Audio> onChunk) {
+        Delivery delivery = new Delivery();
+        Thread.startVirtualThread(() -> {
+            try {
+                Audio audio = speak(model, text, voice, speed);
+                delivery.deliver(() -> onChunk.accept(audio));
+                delivery.complete(null);
+            } catch (Throwable e) {
+                // An Error too (a native library failing to link, say): left uncompleted, a socket would wait forever.
+                delivery.completeExceptionally(e);
+            }
+        });
+        return delivery;
+    }
+
+    /** A future whose {@code cancel} waits for a chunk being handed over, so none comes after it returns. */
+    final class Delivery extends CompletableFuture<Void> {
+        /** Hands over a chunk unless cancelled. */
+        public synchronized void deliver(Runnable handOver) {
+            if (!isDone()) handOver.run();
+        }
+
+        @Override
+        public synchronized boolean cancel(boolean mayInterruptIfRunning) {
+            return super.cancel(mayInterruptIfRunning);
+        }
+    }
 
     /**
      * Opens a live transcription; its events go to {@code onEvent}, in order, on one thread.

@@ -29,7 +29,7 @@ class ListenSessionTest {
     private static final InstantSource CLOCK = InstantSource.fixed(Instant.parse("2026-12-10T00:00:00Z"));
 
     /** What a session sent. */
-    private static final class Recorder implements ListenSession.Sink {
+    private static final class Recorder implements org.liberationdata.mauna.socket.Sink {
         final List<JsonNode> messages = new ArrayList<>();
         int closeCode = -1;
         String closeReason;

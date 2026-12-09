@@ -24,6 +24,16 @@ class MaunaConfigTest {
     }
 
     @Test
+    void readsTheSpeechModelAndVoice() {
+        MaunaConfig c = MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_MODEL", " kokoro ", "MAUNA_SPEAK_VOICE", " af_heart "));
+        assertEquals("kokoro", c.speakModel());
+        assertEquals("af_heart", c.speakVoice());
+        MaunaConfig unset = MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_MODEL", "", "MAUNA_SPEAK_VOICE", " "));
+        assertNull(unset.speakModel());
+        assertNull(unset.speakVoice());
+    }
+
+    @Test
     void emptyVariablesMeanTheDefault() {
         MaunaConfig c = MaunaConfig.fromEnvironment(Map.of("MAUNA_HOST", "", "MAUNA_PORT", " ", "MAUNA_API_KEY", ""));
         assertEquals(MaunaConfig.defaults(), c);
@@ -42,12 +52,16 @@ class MaunaConfigTest {
         assertThrows(IllegalArgumentException.class, () -> new MaunaConfig(" ", 0, null));
         assertThrows(IllegalArgumentException.class, () -> new MaunaConfig("127.0.0.1", 0, " "));
         assertThrows(IllegalArgumentException.class, () -> new MaunaConfig("127.0.0.1", 0, null, " "));
+        assertThrows(IllegalArgumentException.class,
+                () -> new MaunaConfig("127.0.0.1", 0, null, null, java.util.Set.of(), " ", null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new MaunaConfig("127.0.0.1", 0, null, null, java.util.Set.of(), null, " "));
     }
 
     @Test
     void toStringHidesTheKey() {
         String s = new MaunaConfig("127.0.0.1", 0, "secret-key").toString();
         assertFalse(s.contains("secret-key"), s);
-        assertEquals("MaunaConfig[host=127.0.0.1, port=0, masterKey=set, listenModel=null, allowedOrigins=[]]", s);
+        assertEquals("MaunaConfig[host=127.0.0.1, port=0, masterKey=set, listenModel=null, allowedOrigins=[], speakModel=null, speakVoice=null]", s);
     }
 }

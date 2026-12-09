@@ -20,6 +20,8 @@ import org.liberationdata.mauna.engine.ListenOptions;
 import org.liberationdata.mauna.engine.TranscriptionStream;
 import org.liberationdata.mauna.engine.VoiceEngines;
 import org.liberationdata.mauna.http.Reply;
+import org.liberationdata.mauna.socket.Protocol;
+import org.liberationdata.mauna.socket.Sink;
 import org.liberationdata.mauna.stats.Stats;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -38,16 +40,7 @@ import tools.jackson.databind.node.ObjectNode;
  * last word heard, with no word since. Deepgram's is the same gap in its word timings, and audio time makes it the same
  * whether the client sends in real time or faster.
  */
-public final class ListenSession {
-
-    /** Where a session's messages go: a socket, or a test. */
-    public interface Sink {
-        /** Sends one JSON text message. */
-        void text(String json);
-
-        /** Closes the socket with this code and reason. */
-        void close(int code, String reason);
-    }
+public final class ListenSession implements Protocol {
 
     /** A normal close: the stream ended as the client asked. */
     public static final int NORMAL = 1000;
@@ -383,6 +376,12 @@ public final class ListenSession {
 
     /** How many arrival times it holds now; for tests. */
     synchronized int arrivalsHeld() { return arrivals.size(); }
+
+    @Override
+    public void binary(ByteBuffer data) { audio(data); }
+
+    @Override
+    public void text(String message) { control(message); }
 
     /** The request id its messages carry. */
     public String requestId() { return requestId; }

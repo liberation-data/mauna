@@ -1,0 +1,170 @@
+package org.liberationdata.mauna;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.liberationdata.mauna.engine.Audio;
+import org.liberationdata.mauna.engine.FakeVoiceEngines;
+import org.liberationdata.mauna.engine.VoiceModel;
+import org.liberationdata.mauna.http.Reply;
+import tools.jackson.databind.JsonNode;
+
+class SpeakSocketTest {
+
+    private static final HttpClient HTTP = HttpClient.newHttpClient();
+    private static final String QUERY = "/v1/speak?model=aura-2-thalia-en&encoding=linear16&sample_rate=24000";
+
+    private final FakeVoiceEngines engines = new FakeVoiceEngines(
+            List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)))
+            .speaking(text -> new Audio(new float[2400], 24000));
+
+    /** What a client socket heard, in order: JSON types, and "audio:<bytes>". */
+    private static final class Heard implements WebSocket.Listener {
+        final LinkedBlockingQueue<String> heard = new LinkedBlockingQueue<>();
+        final CompletableFuture<Integer> closed = new CompletableFuture<>();
+        private final StringBuilder part = new StringBuilder();
+        private int bytes;
+
+        @Override
+        public CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
+            part.append(data);
+            if (last) {
+                JsonNode j = Reply.JSON.readTree(part.toString());
+                heard.add(j.get("type").asString());
+                part.setLength(0);
+            }
+            ws.request(1);
+            return null;
+        }
+
+        @Override
+        public CompletionStage<?> onBinary(WebSocket ws, ByteBuffer data, boolean last) {
+            bytes += data.remaining();
+            if (last) {
+                heard.add("audio:" + bytes);
+                bytes = 0;
+            }
+            ws.request(1);
+            return null;
+        }
+
+        @Override
+        public CompletionStage<?> onClose(WebSocket ws, int code, String reason) {
+            closed.complete(code);
+            return null;
+        }
+
+        String next() throws InterruptedException {
+            String t = heard.poll(10, TimeUnit.SECONDS);
+            if (t == null) throw new AssertionError("nothing heard");
+            return t;
+        }
+    }
+
+    @Test
+    void speaksOverASocketAuthenticatedBySubprotocol() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines)) {
+            Heard heard = new Heard();
+            WebSocket ws = HTTP.newWebSocketBuilder().subprotocols("token", "sekrit")
+                    .buildAsync(URI.create(m.url().replace("http", "ws") + QUERY), heard).join();
+            assertEquals("token", ws.getSubprotocol());
+            assertEquals("Metadata", heard.next());
+            ws.sendText("{\"type\":\"Speak\",\"text\":\"Hello.\"}", true).join();
+            ws.sendText("{\"type\":\"Flush\"}", true).join();
+            assertEquals("audio:4800", heard.next());
+            assertEquals("Flushed", heard.next());
+            ws.sendText("{\"type\":\"Close\"}", true).join();
+            assertEquals(1000, heard.closed.get(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void aGrantedTokenMaySpeak() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines)) {
+            HttpResponse<String> g = HTTP.send(HttpRequest.newBuilder(URI.create(m.url() + "/v1/auth/grant"))
+                    .header("Authorization", "Token sekrit").POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            String token = Reply.JSON.readTree(g.body()).get("access_token").asString();
+            Heard heard = new Heard();
+            WebSocket ws = HTTP.newWebSocketBuilder().header("Authorization", "Bearer " + token)
+                    .buildAsync(URI.create(m.url().replace("http", "ws") + QUERY), heard).join();
+            assertEquals("Metadata", heard.next());
+            ws.sendClose(1000, "").join();
+        }
+    }
+
+    @Test
+    void parametersMaunaCantServeAreAnHttpRefusal() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            var failed = HTTP.newWebSocketBuilder()
+                    .buildAsync(URI.create(m.url().replace("http", "ws") + "/v1/speak?encoding=mp3"), new Heard());
+            var e = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CompletionException.class,
+                    failed::join);
+            assertEquals(400, ((java.net.http.WebSocketHandshakeException) e.getCause()).getResponse().statusCode());
+        }
+    }
+
+    @Test
+    void subprotocolsAreNoKeyForAPlainRequestToTheSpeakRoute() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines)) {
+            HttpResponse<String> r = HTTP.send(HttpRequest.newBuilder(URI.create(m.url() + "/v1/speak"))
+                    .header("Sec-WebSocket-Protocol", "token, sekrit").GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(401, r.statusCode());
+        }
+    }
+
+    @Test
+    void theConfiguredVoiceIsOnlyForTheConfiguredModel() throws Exception {
+        FakeVoiceEngines two = new FakeVoiceEngines(List.of(
+                new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true),
+                new VoiceModel("piper", Set.of(VoiceModel.Kind.SPEECH), true)))
+                .speaking(text -> new Audio(new float[2400], 24000));
+        MaunaConfig config = new MaunaConfig("127.0.0.1", 0, null, null, Set.of(), "kokoro", "af_heart");
+        try (Mauna m = Mauna.start(config, two)) {
+            for (String model : List.of("aura-2-thalia-en", "kokoro", "piper")) {
+                Heard heard = new Heard();
+                WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws")
+                        + "/v1/speak?model=" + model), heard).join();
+                assertEquals("Metadata", heard.next());
+                ws.sendText("{\"type\":\"Speak\",\"text\":\"Hi.\"}", true).join();
+                ws.sendText("{\"type\":\"Flush\"}", true).join();
+                assertEquals("audio:4800", heard.next());
+                ws.sendClose(1000, "").join();
+            }
+        }
+        // piper has no af_heart: a client naming it gets its own default voice.
+        assertEquals(java.util.Arrays.asList("af_heart", "af_heart", null), two.voices());
+    }
+
+    @Test
+    void theConfiguredVoiceIsTheDefaultModelsWhenNoModelIsConfigured() throws Exception {
+        MaunaConfig config = new MaunaConfig("127.0.0.1", 0, null, null, Set.of(), null, "bf_emma");
+        try (Mauna m = Mauna.start(config, engines)) {
+            for (String model : List.of("aura-2-thalia-en", "kokoro")) {
+                Heard heard = new Heard();
+                WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws")
+                        + "/v1/speak?model=" + model), heard).join();
+                assertEquals("Metadata", heard.next());
+                ws.sendText("{\"type\":\"Speak\",\"text\":\"Hi.\"}", true).join();
+                ws.sendText("{\"type\":\"Flush\"}", true).join();
+                assertEquals("audio:4800", heard.next());
+                ws.sendClose(1000, "").join();
+            }
+        }
+        // kokoro, named by its id, is the model the voice is configured for: the first loaded.
+        assertEquals(List.of("bf_emma", "bf_emma"), engines.voices());
+    }
+}

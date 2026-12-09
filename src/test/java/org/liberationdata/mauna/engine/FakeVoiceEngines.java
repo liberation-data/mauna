@@ -37,6 +37,11 @@ public final class FakeVoiceEngines implements VoiceEngines {
 
     public List<Call> calls() { return new ArrayList<>(calls); }
 
+    private final List<String> voices = new CopyOnWriteArrayList<>();
+
+    /** The voice each whole-text speech call asked for, null for the model's default, in order. */
+    public List<String> voices() { return new ArrayList<>(voices); }
+
     /** A live stream a test drives: it records what it's fed, and the test sends its events. */
     public static final class FakeStream implements TranscriptionStream {
         public final ListenOptions options;
@@ -98,6 +103,54 @@ public final class FakeVoiceEngines implements VoiceEngines {
         return this;
     }
 
+    /** One streamed speech call a test drives: it sends chunks and completes it. */
+    public static final class FakeSpeech {
+        public final String text;
+        public final VoiceEngines.Delivery future = new VoiceEngines.Delivery();
+        private final Consumer<Audio> onChunk;
+
+        FakeSpeech(String text, Consumer<Audio> onChunk) {
+            this.text = text;
+            this.onChunk = onChunk;
+        }
+
+        /** Hands over a chunk, as the engine would, unless cancelled. */
+        public void chunk(Audio a) { future.deliver(() -> onChunk.accept(a)); }
+
+        public void done() { future.complete(null); }
+    }
+
+    private final List<FakeSpeech> speeches = new CopyOnWriteArrayList<>();
+    private volatile boolean scriptedSpeech;
+    private volatile Throwable speakStreamFailure;
+
+    /** Makes {@link #speakStream} throw this, unchecked, before it returns a future: an engine's bug, say. */
+    public FakeVoiceEngines failingToStartSpeech(Throwable failure) {
+        this.speakStreamFailure = failure;
+        return this;
+    }
+
+    /** Makes {@link #speakStream} hand each call to the test ({@link #speeches()}) instead of speaking at once. */
+    public FakeVoiceEngines scriptingSpeech() {
+        this.scriptedSpeech = true;
+        return this;
+    }
+
+    /** The streamed speech calls made, in order. */
+    public List<FakeSpeech> speeches() { return List.copyOf(speeches); }
+
+    @Override
+    public CompletableFuture<Void> speakStream(String model, String text, String voice, float speed,
+            Consumer<Audio> onChunk) {
+        if (speakStreamFailure instanceof RuntimeException e) throw e;
+        if (speakStreamFailure instanceof Error e) throw e;
+        if (!scriptedSpeech) return VoiceEngines.super.speakStream(model, text, voice, speed, onChunk);
+        calls.add(new Call("speakStream", model, text));
+        FakeSpeech s = new FakeSpeech(text, onChunk);
+        speeches.add(s);
+        return s.future;
+    }
+
     /** The streams opened, in order. */
     public List<FakeStream> streams() { return List.copyOf(streams); }
 
@@ -124,6 +177,7 @@ public final class FakeVoiceEngines implements VoiceEngines {
     @Override
     public Audio speak(String model, String text, String voice, float speed) {
         calls.add(new Call("speak", model, text));
+        voices.add(voice);
         known(model, VoiceModel.Kind.SPEECH);
         return speak.apply(text);
     }
