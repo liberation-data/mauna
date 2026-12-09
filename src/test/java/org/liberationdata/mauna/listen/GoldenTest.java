@@ -22,6 +22,7 @@ import org.liberationdata.mauna.engine.FakeVoiceEngines;
 import org.liberationdata.mauna.engine.Transcript;
 import org.liberationdata.mauna.engine.VoiceModel;
 import org.liberationdata.mauna.http.Reply;
+import org.liberationdata.mauna.stats.Stats;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -55,7 +56,7 @@ class GoldenTest {
         FakeVoiceEngines engines = new FakeVoiceEngines(
                 List.of(new VoiceModel("whisper", Set.of(VoiceModel.Kind.TRANSCRIPTION), true)))
                 .transcribing(s -> new Transcript(model.get("transcript").asString(), "en", words));
-        Prerecorded prerecorded = new Prerecorded(engines, null, InstantSource.fixed(Instant.EPOCH));
+        Prerecorded prerecorded = new Prerecorded(engines, null, InstantSource.fixed(Instant.EPOCH), new Stats());
 
         JsonNode mauna = Reply.JSON.readTree(prerecorded.handle(query(name), "audio/wav",
                 Wavs.pcm16(16000, 1, new float[16000])).json());

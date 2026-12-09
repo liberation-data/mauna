@@ -48,6 +48,12 @@ public final class FornaxVoiceEngines implements VoiceEngines {
     }
 
     @Override
+    public String describe() {
+        String v = Fornax.class.getPackage().getImplementationVersion();
+        return "Fornax4j " + (v == null ? "dev" : v);
+    }
+
+    @Override
     public List<VoiceModel> models() {
         return call(() -> models.get().stream()
                 .map(FornaxVoiceEngines::voiceModel)

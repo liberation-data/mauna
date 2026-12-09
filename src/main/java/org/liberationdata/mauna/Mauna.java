@@ -35,6 +35,7 @@ import org.liberationdata.mauna.auth.Scope;
 import org.liberationdata.mauna.engine.VoiceEngines;
 import org.liberationdata.mauna.http.Reply;
 import org.liberationdata.mauna.listen.Prerecorded;
+import org.liberationdata.mauna.stats.Stats;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -147,8 +148,9 @@ public final class Mauna implements AutoCloseable {
     }
 
     /**
-     * The routes: {@code GET /health}, {@code POST /v1/auth/grant} for a short-lived token, and {@code POST /v1/listen}
-     * for a whole recording. Every request passes the Host and Origin guard first; {@code /v1} ones then need a
+     * The routes: {@code GET /health}, {@code POST /v1/auth/grant} for a short-lived token, {@code POST /v1/listen}
+     * for a whole recording, and {@code GET /v1/stats} for recent timings (the master key, or anyone on a keyless
+     * loopback Mauna; never a token). Every request passes the Host and Origin guard first; {@code /v1} ones then need a
      * credential, when Mauna has keys, and the scope for what they ask. Not {@code NonBlocking}: transcription blocks,
      * and each request has a virtual thread of its own to block on.
      */
@@ -160,12 +162,15 @@ public final class Mauna implements AutoCloseable {
         /** A grant request's body: {@code {"ttl_seconds": 60}} at most. */
         static final int MAX_GRANT_BYTES = 4096;
 
+        private final Stats stats = new Stats();
+        private final VoiceEngines engines;
         private final Prerecorded prerecorded;
         private final Authenticator auth;
         private final OriginGuard guard;
 
         Routes(MaunaConfig config, VoiceEngines engines, Authenticator auth, OriginGuard guard) {
-            this.prerecorded = new Prerecorded(engines, config.listenModel(), InstantSource.system());
+            this.engines = engines;
+            this.prerecorded = new Prerecorded(engines, config.listenModel(), InstantSource.system(), stats);
             this.auth = auth;
             this.guard = guard;
         }
@@ -197,6 +202,14 @@ public final class Mauna implements AutoCloseable {
                 Optional<Principal> who = auth.authenticate(Credential.fromHeader(headers.get(HttpHeader.AUTHORIZATION)));
                 if (who.isEmpty()) return send(response, callback, Reply.error(401, "INVALID_AUTH", "Invalid credentials."));
                 caller = who.get();
+            }
+            if (path.equals("/v1/stats")) {
+                if (!method.equals("GET") && !method.equals("HEAD")) return notAllowed(response, callback, "GET, HEAD");
+                if (!caller.may(Scope.ADMIN)) return send(response, callback, forbidden());
+                ObjectNode snapshot = stats.snapshot();
+                snapshot.put("mauna", version());
+                snapshot.put("engine", engines.describe());
+                return send(response, callback, Reply.ok(snapshot));
             }
             if (path.equals("/v1/auth/grant")) {
                 if (!method.equals("POST")) return notAllowed(response, callback, "POST");
