@@ -1,10 +1,12 @@
 package org.liberationdata.mauna.keys;
 
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -17,6 +19,7 @@ import java.util.function.Consumer;
 import org.liberationdata.mauna.auth.Principal;
 import org.liberationdata.mauna.auth.Scope;
 import org.liberationdata.mauna.http.Reply;
+import org.liberationdata.mauna.usage.Usage;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -37,9 +40,14 @@ public final class KeyRoutes {
 
     private final KeyStore store;
     private final Consumer<Set<String>> stopped;
+    private final Usage usage;
 
     /** @param stopped told which keys stopped working, so their open sockets can be shut */
-    public KeyRoutes(KeyStore store, Consumer<Set<String>> stopped) {
+    public KeyRoutes(KeyStore store, Consumer<Set<String>> stopped) { this(store, stopped, null); }
+
+    /** @param usage what was used, for Deepgram's usage breakdown, or null for none */
+    public KeyRoutes(KeyStore store, Consumer<Set<String>> stopped, Usage usage) {
+        this.usage = usage;
         this.store = Objects.requireNonNull(store, "store");
         this.stopped = Objects.requireNonNull(stopped, "stopped");
     }
@@ -55,7 +63,9 @@ public final class KeyRoutes {
      * @param path one of these routes
      */
     public static String allowed(String path) {
-        return switch (parts(path).length) {
+        String[] parts = parts(path);
+        if (parts.length > 2 && parts[2].equals("usage")) return "GET";
+        return switch (parts.length) {
             case 1, 2 -> "GET";
             case 3 -> "GET, POST";
             default -> "GET, DELETE";
@@ -78,6 +88,10 @@ public final class KeyRoutes {
         String project = parts[1];
         if (!project.equals(store.projectId())) return notFound("no such project");
         if (parts.length == 2) return method.equals("GET") ? project() : notAllowed(allow);
+        if (parts[2].equals("usage") && usage != null) {
+            if (parts.length != 4 || !parts[3].equals("breakdown")) return notFound("no such route");
+            return method.equals("GET") ? breakdown(query) : notAllowed(allow);
+        }
         if (!parts[2].equals("keys")) return notFound("no such route");
         if (parts.length == 3) {
             return switch (method) {
@@ -274,6 +288,36 @@ public final class KeyRoutes {
     /** A 405, as Mauna's other routes answer one; the caller adds the {@code Allow} header ({@link #allowed}). */
     private static Reply notAllowed(String allowed) {
         return Reply.error(405, "Method Not Allowed", "use " + allowed.replace(", ", " or "));
+    }
+
+    /**
+     * {@code GET .../usage/breakdown}, as Deepgram's: {@code start} and {@code end} days (UTC, both included; by
+     * default the 30 days to today), {@code grouping} by {@code accessor} or {@code endpoint}, and filters
+     * {@code accessor} and {@code endpoint}. Mauna counts requests, hours of audio heard and characters spoken; the
+     * other filters Deepgram takes describe features Mauna doesn't meter, so they are refused rather than ignored.
+     */
+    private Reply breakdown(Map<String, List<String>> query) {
+        for (String name : query.keySet())
+            if (!Set.of("start", "end", "grouping", "accessor", "endpoint").contains(name))
+                return Reply.badRequest("Mauna's usage takes start, end, grouping, accessor and endpoint, not " + name);
+        LocalDate end, start;
+        try {
+            String e = first(query, "end"), s = first(query, "start");
+            end = e == null ? LocalDate.now(ZoneOffset.UTC) : LocalDate.parse(e);
+            start = s == null ? end.minusDays(29) : LocalDate.parse(s);
+        } catch (DateTimeException e) {   // unparsed, or a default start before the first day there is
+            return Reply.badRequest("start and end are days, such as 2026-12-10");
+        }
+        if (start.isAfter(end)) return Reply.badRequest("start is after end");
+        if (ChronoUnit.DAYS.between(start, end) >= Usage.KEEP_DAYS)
+            return Reply.badRequest("a report covers at most " + Usage.KEEP_DAYS + " days: what Mauna keeps");
+        String grouping = first(query, "grouping");
+        if (grouping != null && !grouping.equals("accessor") && !grouping.equals("endpoint"))
+            return Reply.badRequest("Mauna groups usage by accessor or endpoint");
+        String endpoint = first(query, "endpoint");
+        if (endpoint != null && !endpoint.equals("listen") && !endpoint.equals("speak"))
+            return Reply.badRequest("endpoint is listen or speak");
+        return Reply.ok(usage.breakdown(start, end, grouping, first(query, "accessor"), endpoint));
     }
 
     private static String first(Map<String, List<String>> query, String name) {

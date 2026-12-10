@@ -23,6 +23,7 @@ import org.liberationdata.mauna.http.Reply;
 import org.liberationdata.mauna.socket.Protocol;
 import org.liberationdata.mauna.socket.Sink;
 import org.liberationdata.mauna.stats.Stats;
+import org.liberationdata.mauna.usage.Usage;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -71,6 +72,7 @@ public final class ListenSession implements Protocol {
     private TranscriptionStream stream;
     private byte[] leftover = new byte[0];
     private long samples;
+    private final Usage.Meter meter;
     private double lastWordEnd = -1;
     private boolean wordsSinceUtteranceEnd;
     /** Finishes under way (Finalize or CloseStream): the finals they bring carry {@code from_finalize}. */
@@ -85,12 +87,28 @@ public final class ListenSession implements Protocol {
      */
     public ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock,
             Stats stats, LongSupplier nanos) {
-        this(engines, model, params, sink, clock, stats, nanos, Thread::startVirtualThread);
+        this(engines, model, params, sink, clock, stats, nanos, Usage.Meter.NONE);
+    }
+
+    /**
+     * As above, metered: served once its stream opens (not if the engine refuses it), and the audio it hears counted
+     * once, when it ends.
+     */
+    public ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock,
+            Stats stats, LongSupplier nanos, Usage.Meter meter) {
+        this(engines, model, params, sink, clock, stats, nanos, Thread::startVirtualThread, meter);
     }
 
     /** As above, with what runs a CloseStream's completion: tests run it at once. */
     ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock, Stats stats,
             LongSupplier nanos, Executor completions) {
+        this(engines, model, params, sink, clock, stats, nanos, completions, Usage.Meter.NONE);
+    }
+
+    /** As above, with a meter too. */
+    ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock,
+            Stats stats, LongSupplier nanos, Executor completions, Usage.Meter meter) {
+        this.meter = Objects.requireNonNull(meter, "meter");
         this.completions = Objects.requireNonNull(completions, "completions");
         this.engines = Objects.requireNonNull(engines, "engines");
         this.model = Objects.requireNonNull(model, "model");
@@ -123,7 +141,10 @@ public final class ListenSession implements Protocol {
         boolean late;
         synchronized (this) {
             late = ended;
-            if (!late) stream = opened;
+            if (!late) {
+                stream = opened;
+                meter.served();
+            }
         }
         if (late) opened.close();   // the client left while it opened
     }
@@ -285,8 +306,9 @@ public final class ListenSession implements Protocol {
         }
     }
 
-    /** The stream's summary, for the log: numbers only. */
+    /** Logs the stream (numbers only), and counts its audio: called once, as it ends. */
     private void summarise() {
+        meter.heard((double) samples / params.common().sampleRate());
         stats.log(String.format("listen.stream %s: %.1f s of audio over %d ms, %d finals", model,
                 (double) samples / params.common().sampleRate(), (nanos.getAsLong() - opened) / 1_000_000, finals));
     }

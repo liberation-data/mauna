@@ -18,6 +18,7 @@ import org.liberationdata.mauna.engine.Transcript;
 import org.liberationdata.mauna.engine.VoiceModel;
 import org.liberationdata.mauna.http.Reply;
 import org.liberationdata.mauna.stats.Stats;
+import org.liberationdata.mauna.usage.Usage;
 import tools.jackson.databind.JsonNode;
 
 class PrerecordedTest {
@@ -170,5 +171,37 @@ class PrerecordedTest {
     void noModelThatTranscribesIsABadRequest() {
         FakeVoiceEngines none = new FakeVoiceEngines(List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)));
         assertEquals(400, new Prerecorded(none, null, CLOCK, new Stats()).handle(Map.of(), "audio/wav", WAV).status());
+    }
+
+    /** What a meter was told. */
+    private static final class Counted implements Usage.Meter {
+        int served;
+        double heard;
+
+        @Override public void served() { served++; }
+        @Override public void heard(double seconds) { heard += seconds; }
+        @Override public void spoke(long characters) { throw new AssertionError("a transcription speaks nothing"); }
+    }
+
+    @Test
+    void onlyARequestServedIsMeteredAsDeepgramBillsWhatItTranscribes() {
+        Counted ok = new Counted();
+        assertEquals(200, new Prerecorded(engines(), null, CLOCK, new Stats()).handle(Map.of(), "audio/wav", WAV, ok)
+                .status());
+        assertEquals(1, ok.served);
+        assertEquals(1.0, ok.heard, 1e-9);
+        Counted badAudio = new Counted();
+        assertEquals(400, new Prerecorded(engines(), null, CLOCK, new Stats()).handle(Map.of(), "audio/wav",
+                new byte[] {1, 2, 3}, badAudio).status());
+        FakeVoiceEngines failing = engines().transcribing(samples -> {
+            throw new EngineException(EngineException.Reason.FAILED, "out of memory", null);
+        });
+        Counted failed = new Counted();
+        assertEquals(500, new Prerecorded(failing, null, CLOCK, new Stats()).handle(Map.of(), "audio/wav", WAV, failed)
+                .status());
+        for (Counted refused : List.of(badAudio, failed)) {
+            assertEquals(0, refused.served);
+            assertEquals(0, refused.heard);
+        }
     }
 }

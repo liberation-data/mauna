@@ -81,7 +81,7 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 | `MAUNA_SPEAK_MODEL` | the first loaded | The local model that speaks for clients that name one of Deepgram's voices (`aura-2-thalia-en`). |
 | `MAUNA_SPEAK_VOICE` | the model's default | The voice it speaks in (`af_heart` for Kokoro). A client naming another local model gets that model's default. |
 | `MAUNA_ALLOWED_ORIGINS` | none | Web origins whose pages may call, comma-separated (`http://localhost:5173`), or `*`. Mauna refuses any other page, since a page you visit could otherwise reach a server on your own machine. On loopback it also refuses a request addressed to any name but `localhost` or a loopback address. |
-| `MAUNA_DATA_DIR` | `$XDG_DATA_HOME/mauna`, else `~/.local/share/mauna` (Linux), `~/Library/Application Support/Mauna` (macOS), `%LOCALAPPDATA%\Mauna` (Windows) | Where Mauna keeps per-user keys. |
+| `MAUNA_DATA_DIR` | `$XDG_DATA_HOME/mauna`, else `~/.local/share/mauna` (Linux), `~/Library/Application Support/Mauna` (macOS), `%LOCALAPPDATA%\Mauna` (Windows) | Where Mauna keeps per-user keys and usage. |
 
 ## Keys
 
@@ -96,6 +96,16 @@ mauna keys revoke <id>
 Tools written for Deepgram's Manage API work too: `GET /v1/projects`, then `GET` and `POST /v1/projects/{id}/keys`, and `GET` and `DELETE /v1/projects/{id}/keys/{key_id}`, called with the master key or an `admin` key. A user key can mint short-lived tokens (`/v1/auth/grant`) with its `listen` and `speak` scopes: a token never manages keys. Revoking a key, or its expiry, shuts it out within a second, along with its tokens and any socket it opened.
 
 Once a key has been made, Mauna asks every caller for one, even after the last is revoked or `keys.json` is deleted while it runs, and per-user keys alone let it bind beyond loopback. Deleting `keys.json` while Mauna is stopped makes it keyless again.
+
+## Usage
+
+Mauna counts each key's use per day: requests, hours of audio transcribed, and characters spoken. As Deepgram bills what it serves, a request counts once it is served: a transcript answered, or a socket opened. One refused (audio it can't read, a body too large, a model that fails) counts nothing. It reports them as Deepgram's usage breakdown does, to the master key or an `admin` key:
+
+```
+GET /v1/projects/{id}/usage/breakdown?start=2026-12-01&end=2026-12-31&grouping=accessor
+```
+
+`grouping` is `accessor` (a key's id, or `master` or `anonymous`) or `endpoint` (`listen` or `speak`). `accessor` and `endpoint` also filter. Counts go to `usage.json` in the data folder every minute and when Mauna stops, and are kept for 400 days, so a report spans at most 400 days (by default, the 30 to today). A `usage.json` that isn't a usage file is moved aside to `usage.json.unreadable-<UTC time>` and a fresh one started; one in a newer format, written by a newer Mauna, is left alone, and this one keeps its counts in memory until it stops.
 
 ## Performance
 
