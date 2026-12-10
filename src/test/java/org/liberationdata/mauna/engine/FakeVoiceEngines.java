@@ -45,6 +45,8 @@ public final class FakeVoiceEngines implements VoiceEngines {
 
     private final List<Integer> rates = new CopyOnWriteArrayList<>();
 
+    private final List<Float> speeds = new CopyOnWriteArrayList<>();
+
     /** The voice each speech call asked for, null for the model's default, in order. */
     public List<String> voices() { return new ArrayList<>(voices); }
 
@@ -173,6 +175,7 @@ public final class FakeVoiceEngines implements VoiceEngines {
         calls.add(new Call("speakStream", model, text));
         voices.add(voice);
         rates.add(sampleRate);
+        speeds.add(speed);
         FakeSpeech s = new FakeSpeech(text, onChunk);
         speeches.add(s);
         return s.future;
@@ -207,6 +210,7 @@ public final class FakeVoiceEngines implements VoiceEngines {
         calls.add(new Call("speak", model, text));
         voices.add(voice);
         rates.add(sampleRate);
+        speeds.add(speed);
         known(model, VoiceModel.Kind.SPEECH);
         Audio own = speak.apply(text);
         // Resampled as Fornax4j does it, through Speaker's own default, so the audio comes at the rate asked, as an
@@ -222,6 +226,9 @@ public final class FakeVoiceEngines implements VoiceEngines {
 
     /** The sample rate each speak call asked for, in order: 0 for the model's own. */
     public List<Integer> rates() { return new ArrayList<>(rates); }
+
+    /** The speed each speak call asked for, in order: 0 for the model's own pace. */
+    public List<Float> speeds() { return new ArrayList<>(speeds); }
 
     private void known(String model, VoiceModel.Kind kind) {
         if (models.stream().noneMatch(m -> m.id().equals(model) && m.kinds().contains(kind))) {
