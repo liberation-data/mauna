@@ -150,7 +150,7 @@ public final class SpeakSession implements Protocol {
         this.sink = Objects.requireNonNull(sink, "sink");
         this.stats = Objects.requireNonNull(stats, "stats");
         this.nanos = Objects.requireNonNull(nanos, "nanos");
-        this.events = new Serial(Objects.requireNonNull(events, "events"));
+        this.events = new Serial(Objects.requireNonNull(events, "events"), this::failed);
     }
 
     /** Sends the opening {@code Metadata}, as Deepgram does, and meters the session as served. */
@@ -265,7 +265,7 @@ public final class SpeakSession implements Protocol {
                 state = State.WRITING;
                 if (awaited != lastWrite) {
                     awaited = lastWrite;
-                    lastWrite.whenComplete((ok, x) -> post(this::written));
+                    lastWrite.whenComplete((ok, x) -> events.post(this::written));
                 }
                 return;
             }
@@ -293,13 +293,14 @@ public final class SpeakSession implements Protocol {
         state = State.SPEAKING;
         CompletableFuture<Void> c;
         try {
-            c = engines.speakStream(model, text, voice, params.speed(), audio -> post(() -> audio(number, audio)));
+            c = engines.speakStream(model, text, voice, params.speed(),
+                    audio -> events.post(() -> audio(number, audio)));
         } catch (Throwable e) {
             // An Error too: it fails this piece like any other failure.
             c = CompletableFuture.failedFuture(e);
         }
         call = c;
-        c.whenComplete((ok, failure) -> post(() -> spoken(number, failure)));
+        c.whenComplete((ok, failure) -> events.post(() -> spoken(number, failure)));
     }
 
     /** Audio from the engine, sent on as linear16 at the asked rate. */
@@ -385,15 +386,9 @@ public final class SpeakSession implements Protocol {
         sink.text(Reply.JSON.writeValueAsString(m));
     }
 
-    /** Posts an event from the engine or a write; one that throws closes the socket rather than leave it stuck. */
-    private void post(Runnable event) {
-        events.post(() -> {
-            try {
-                event.run();
-            } catch (Throwable t) {
-                if (state != State.ENDED) fail("speech failed; the server's log says why", t);
-            }
-        });
+    /** An event from the engine or a write threw: closes the socket rather than leave it stuck. */
+    private void failed(Throwable t) {
+        if (state != State.ENDED) fail("speech failed; the server's log says why", t);
     }
 
     /** Text cut into calls the engine can take, at sentence ends where it can be, else at spaces, else anywhere. */

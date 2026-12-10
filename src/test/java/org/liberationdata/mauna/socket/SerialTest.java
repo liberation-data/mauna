@@ -44,6 +44,34 @@ class SerialTest {
     }
 
     @Test
+    void aPostedEventThatThrowsGoesToTheFailureHandlerBeforeTheNextEventButACalledOneToItsCaller() {
+        List<String> ran = new ArrayList<>();
+        Serial serial = new Serial(Runnable::run, t -> ran.add("failed: " + t.getMessage()));
+        serial.post(() -> {
+            serial.post(() -> ran.add("next"));
+            throw new IllegalStateException("a bug");
+        });
+        assertEquals(List.of("failed: a bug", "next"), ran);
+        assertThrows(IllegalStateException.class, () -> serial.call(() -> {
+            throw new IllegalStateException("the client's");
+        }));
+        assertEquals(2, ran.size());
+    }
+
+    @Test
+    void aFailureHandlerThatThrowsDoesNotStopTheDrain() {
+        List<String> ran = new ArrayList<>();
+        Serial serial = new Serial(Runnable::run, t -> {
+            throw new IllegalStateException("the handler's bug");
+        });
+        serial.post(() -> {
+            throw new IllegalStateException("a bug");
+        });
+        serial.post(() -> ran.add("later"));
+        assertEquals(List.of("later"), ran);
+    }
+
+    @Test
     void callWaitsForItsEventAndThrowsWhatItThrew() throws Exception {
         Serial serial = new Serial(Thread::startVirtualThread);
         CountDownLatch blocking = new CountDownLatch(1);

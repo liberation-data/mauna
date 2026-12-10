@@ -21,6 +21,7 @@ import org.liberationdata.mauna.engine.TranscriptionStream;
 import org.liberationdata.mauna.engine.VoiceEngines;
 import org.liberationdata.mauna.http.Reply;
 import org.liberationdata.mauna.socket.Protocol;
+import org.liberationdata.mauna.socket.Serial;
 import org.liberationdata.mauna.socket.Sink;
 import org.liberationdata.mauna.stats.Stats;
 import org.liberationdata.mauna.usage.Usage;
@@ -32,16 +33,21 @@ import tools.jackson.databind.node.ObjectNode;
  * {@code SpeechStarted}, {@code UtteranceEnd} and a closing {@code Metadata} out. Knows nothing of the socket itself:
  * what it sends goes to a {@link Sink}.
  *
- * <p>Client messages arrive on the socket's thread and engine events on the engine's, so state and sending are under
- * this session's lock, and what it sends goes out in order. The stream's {@code finish} and {@code close} are called
- * outside it: the engine may hold its own delivery lock while it waits on this one to deliver an event, and the other
- * order would deadlock.
+ * <p>Client messages arrive on the socket's thread and engine events on the engine's. Both run as events on one
+ * {@link Serial} queue, one at a time and in order, so its state needs no lock and what it sends goes out in order.
+ * A client's message is {@linkplain Serial#call called}: the socket's thread waits for it, which holds back a client
+ * that sends faster than it is heard, and lets Jetty reuse the message's buffer once it returns. The engine's events and
+ * a finish's completion are {@linkplain Serial#post posted}: the engine never waits on this session, so the session may
+ * feed, finish and close the stream from an event without the two waiting on each other. A posted event that throws
+ * closes the socket with 1011.
  *
  * <p>{@code UtteranceEnd} is timed in audio, not on a clock: once the audio fed runs {@code utterance_end_ms} past the
  * last word heard, with no word since. Deepgram's is the same gap in its word timings, and audio time makes it the same
  * whether the client sends in real time or faster.
  */
 public final class ListenSession implements Protocol {
+
+    private static final System.Logger LOG = System.getLogger(ListenSession.class.getName());
 
     /** A normal close: the stream ended as the client asked. */
     public static final int NORMAL = 1000;
@@ -61,7 +67,7 @@ public final class ListenSession implements Protocol {
     private final int frameBytes;
     private final Stats stats;
     private final LongSupplier nanos;
-    private final Executor completions;
+    private final Serial events;
     private final long opened;
     /** When each fed stretch of audio arrived: its end, in samples, and the time; to time events against it. */
     private final ArrayDeque<long[]> arrivals = new ArrayDeque<>();
@@ -77,8 +83,19 @@ public final class ListenSession implements Protocol {
     private boolean wordsSinceUtteranceEnd;
     /** Finishes under way (Finalize or CloseStream): the finals they bring carry {@code from_finalize}. */
     private int finalizing;
-    private boolean closing;
-    private boolean ended;
+    private State state = State.OPENING;
+
+    /** Where the session is: each event moves it on, or leaves it as it is. */
+    private enum State {
+        /** The engine's stream is opening: nothing to feed yet. */
+        OPENING,
+        /** Audio in, results out. */
+        LISTENING,
+        /** The client sent CloseStream: no audio after it; waiting for the stream to finish, then the Metadata. */
+        CLOSING,
+        /** Nothing more goes out. */
+        ENDED
+    }
 
     /**
      * @param stats where its latencies go: how far partials and finals trail the audio they cover, and how soon the
@@ -99,17 +116,17 @@ public final class ListenSession implements Protocol {
         this(engines, model, params, sink, clock, stats, nanos, Thread::startVirtualThread, meter);
     }
 
-    /** As above, with what runs a CloseStream's completion: tests run it at once. */
+    /** @param events runs the queue: {@code Runnable::run} makes a test step by step */
     ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock, Stats stats,
-            LongSupplier nanos, Executor completions) {
-        this(engines, model, params, sink, clock, stats, nanos, completions, Usage.Meter.NONE);
+            LongSupplier nanos, Executor events) {
+        this(engines, model, params, sink, clock, stats, nanos, events, Usage.Meter.NONE);
     }
 
     /** As above, with a meter too. */
     ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock,
-            Stats stats, LongSupplier nanos, Executor completions, Usage.Meter meter) {
+            Stats stats, LongSupplier nanos, Executor events, Usage.Meter meter) {
         this.meter = Objects.requireNonNull(meter, "meter");
-        this.completions = Objects.requireNonNull(completions, "completions");
+        this.events = new Serial(Objects.requireNonNull(events, "events"), this::failed);
         this.engines = Objects.requireNonNull(engines, "engines");
         this.model = Objects.requireNonNull(model, "model");
         this.params = Objects.requireNonNull(params, "params");
@@ -127,39 +144,45 @@ public final class ListenSession implements Protocol {
         }
     }
 
-    /** Opens the engine's stream. A failure closes the socket with its reason. */
-    public void open() {
+    /**
+     * Opens the engine's stream. A failure closes the socket with its reason. The socket's thread waits, so no audio
+     * comes before the stream is there to take it.
+     */
+    @Override
+    public void open() { events.call(this::onOpen); }
+
+    /** A binary message: audio. An empty one ends the stream, as {@code CloseStream} does. */
+    @Override
+    public void binary(ByteBuffer data) { events.call(() -> onAudio(data)); }
+
+    /** A text message: {@code KeepAlive}, {@code Finalize} or {@code CloseStream}. */
+    @Override
+    public void text(String message) { events.call(() -> onControl(message)); }
+
+    /** The client went away: stop transcribing. */
+    @Override
+    public void closed() { events.post(() -> end(null, null)); }
+
+    private void onOpen() {
+        if (state != State.OPENING) return;
         ListenParams common = params.common();
-        TranscriptionStream opened;
         try {
-            opened = engines.listen(model, new ListenOptions(common.sampleRate(), common.language(), common.keyterms(),
-                    params.endpointingMs(), params.interim()), this::event);
+            stream = engines.listen(model, new ListenOptions(common.sampleRate(), common.language(), common.keyterms(),
+                    params.endpointingMs(), params.interim()), e -> events.post(() -> event(e)));
         } catch (EngineException e) {
             end(SERVER_ERROR, e.getMessage());
             return;
         }
-        boolean late;
-        synchronized (this) {
-            late = ended;
-            if (!late) {
-                stream = opened;
-                meter.served();
-            }
-        }
-        if (late) opened.close();   // the client left while it opened
+        state = State.LISTENING;
+        meter.served();
     }
 
-    /** A binary message: audio. An empty one ends the stream, as {@code CloseStream} does. */
-    public void audio(ByteBuffer data) {
+    private void onAudio(ByteBuffer data) {
         if (!data.hasRemaining()) {
             closeStream();
             return;
         }
-        feed(data);
-    }
-
-    private synchronized void feed(ByteBuffer data) {
-        if (ended || closing || stream == null) return;
+        if (state != State.LISTENING) return;
         byte[] bytes = new byte[leftover.length + data.remaining()];
         System.arraycopy(leftover, 0, bytes, 0, leftover.length);
         data.get(bytes, leftover.length, data.remaining());
@@ -177,91 +200,54 @@ public final class ListenSession implements Protocol {
         // A client sending tiny messages would otherwise add one per message: the oldest go first.
         while (arrivals.size() > MAX_ARRIVALS) arrivals.removeFirst();
         stream.feed(mono);
-        utteranceEndIfDue();
+        // Posted, after any event the engine sent within feed: words in this audio close the gap it would report.
+        events.post(this::utteranceEndIfDue);
     }
 
-    /** A text message: {@code KeepAlive}, {@code Finalize} or {@code CloseStream}. */
-    public void control(String text) {
-        synchronized (this) {
-            if (ended || stream == null) return;
-        }
+    private void onControl(String text) {
+        if (state == State.OPENING || state == State.ENDED) return;
         String type;
         try {
             JsonNode message = Reply.JSON.readTree(text);
             type = message.path("type").asString("");
         } catch (RuntimeException e) {
-            synchronized (this) {
-                schemaError("a text message must be JSON with a type");
-            }
+            schemaError("a text message must be JSON with a type");
             return;
         }
         switch (type) {
             case "KeepAlive" -> { }
             case "Finalize" -> finalizeNow();
             case "CloseStream" -> closeStream();
-            default -> {
-                synchronized (this) {
-                    schemaError("unknown message type \"" + abbreviate(type) + "\": send KeepAlive, Finalize or CloseStream");
-                }
-            }
+            default -> schemaError("unknown message type \"" + abbreviate(type)
+                    + "\": send KeepAlive, Finalize or CloseStream");
         }
-    }
-
-    /** The client went away: stop transcribing. */
-    public void closed() {
-        TranscriptionStream toClose;
-        synchronized (this) {
-            if (!ended) summarise();
-            ended = true;
-            toClose = stream;
-        }
-        if (toClose != null) toClose.close();
     }
 
     private void finalizeNow() {
-        TranscriptionStream s;
-        synchronized (this) {
-            if (ended || stream == null) return;
-            finalizing++;
-            s = stream;
-        }
-        // On the thread that completes it, before the engine's next event: run later, a final after this finish would
-        // still be counted as its own. Only this session's lock, which the engine's events take too.
-        s.finish().whenComplete((ok, failure) -> {
-            synchronized (this) {
-                finalizing--;
-            }
-        });
+        if (state == State.OPENING || state == State.ENDED) return;
+        finalizing++;
+        // Posted from the thread that completes it, before the engine posts its next event: a final after this finish
+        // then isn't counted as its own.
+        stream.finish().whenComplete((ok, failure) -> events.post(() -> finalizing--));
     }
 
     private void closeStream() {
-        TranscriptionStream s;
-        synchronized (this) {
-            if (ended || closing || stream == null) return;
-            closing = true;   // no audio after this
-            finalizing++;
-            s = stream;
-        }
-        // Not on the thread that completes finish(), which may be the engine's own: closing the stream from there could
-        // wait on itself.
-        s.finish().whenCompleteAsync((ok, failure) -> {
+        if (state != State.LISTENING) return;
+        state = State.CLOSING;   // no audio after this
+        finalizing++;
+        stream.finish().whenComplete((ok, failure) -> events.post(() -> {
             if (failure != null) {
                 end(SERVER_ERROR, "the stream failed to finish");
                 return;
             }
-            synchronized (this) {
-                if (ended) return;
-                sink.text(Reply.JSON.writeValueAsString(metadata()));
-                summarise();
-                ended = true;   // nothing after the Metadata
-            }
-            s.close();
-            sink.close(NORMAL, "");
-        }, completions);
+            if (state == State.ENDED) return;
+            sink.text(Reply.JSON.writeValueAsString(metadata()));   // nothing after the Metadata
+            end(NORMAL, "");
+        }));
     }
 
-    private synchronized void event(ListenEvent event) {
-        if (ended) return;
+    private void event(ListenEvent event) {
+        if (state == State.ENDED) return;
         switch (event) {
             case ListenEvent.SpeechStarted s -> {
                 awaitingFirstPartial = true;
@@ -320,7 +306,7 @@ public final class ListenSession implements Protocol {
     }
 
     private void utteranceEndIfDue() {
-        if (params.utteranceEndMs() == null || !wordsSinceUtteranceEnd) return;
+        if (state == State.ENDED || params.utteranceEndMs() == null || !wordsSinceUtteranceEnd) return;
         double now = (double) samples / params.common().sampleRate();
         if (now - lastWordEnd < params.utteranceEndMs() / 1000.0) return;
         wordsSinceUtteranceEnd = false;
@@ -365,7 +351,7 @@ public final class ListenSession implements Protocol {
     }
 
     private void schemaError(String description) {
-        if (ended) return;   // the Metadata may have gone while the message was read
+        if (state == State.ENDED) return;   // the Metadata may have gone
         ObjectNode m = Reply.JSON.createObjectNode();
         m.put("type", "Error");
         m.put("variant", "SchemaError");
@@ -373,17 +359,34 @@ public final class ListenSession implements Protocol {
         sink.text(Reply.JSON.writeValueAsString(m));
     }
 
-    /** Ends the session once: no more messages, the stream closed (outside the lock), then the socket. */
-    private void end(int code, String reason) {
-        TranscriptionStream toClose;
-        synchronized (this) {
-            if (ended) return;
+    /**
+     * Ends the session once: no more messages, the audio metered, the stream closed, then the socket, even if metering
+     * or the stream's close fails: a client would otherwise wait on an open socket that sends nothing more. Ended
+     * first, so a failure here, handled by {@link #failed}, doesn't end it again and meter its audio twice.
+     *
+     * @param reason why, or null when the client went: its socket is gone already
+     */
+    private void end(Integer code, String reason) {
+        if (state == State.ENDED) return;
+        state = State.ENDED;
+        try {
             summarise();
-            ended = true;
-            toClose = stream;
+        } finally {
+            try {
+                if (stream != null) stream.close();
+            } finally {
+                if (code != null) sink.close(code, reason);
+            }
         }
-        if (toClose != null) toClose.close();
-        sink.close(code, reason);
+    }
+
+    /**
+     * An event from the engine or a finish threw: closes the socket rather than leave it stuck. A client's message
+     * needs no such care: what it throws reaches the socket, which closes.
+     */
+    private void failed(Throwable t) {
+        LOG.log(System.Logger.Level.ERROR, "transcription failed", t);
+        end(SERVER_ERROR, "transcription failed; the server's log says why");
     }
 
     /**
@@ -396,14 +399,8 @@ public final class ListenSession implements Protocol {
         return s.substring(0, end) + "…";
     }
 
-    /** How many arrival times it holds now; for tests. */
-    synchronized int arrivalsHeld() { return arrivals.size(); }
-
-    @Override
-    public void binary(ByteBuffer data) { audio(data); }
-
-    @Override
-    public void text(String message) { control(message); }
+    /** How many arrival times it holds now; for tests, between events. */
+    int arrivalsHeld() { return arrivals.size(); }
 
     /** The request id its messages carry. */
     public String requestId() { return requestId; }

@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 
 /**
  * Runs a session's events one at a time, in the order they came, on whatever thread {@code base} gives: a client's
@@ -12,22 +13,34 @@ import java.util.concurrent.Executor;
  *
  * <p>Events the client sends are {@linkplain #call called}: the socket's thread waits for its event to run, so a
  * client that sends faster than its messages are handled is held back rather than queued without limit. Events from
- * the engine and from writes are {@linkplain #post posted}.
+ * the engine and from writes are {@linkplain #post posted}, and one that throws goes to the session's failure handler,
+ * which closes its socket: no one waits on a posted event to hear what it threw.
  */
 public final class Serial {
 
     private static final System.Logger LOG = System.getLogger(Serial.class.getName());
 
     private final Executor base;
+    private final Consumer<Throwable> failed;
     private final ArrayDeque<Runnable> events = new ArrayDeque<>();
     private boolean draining;
     /** The thread draining, so a {@link #call} from an event fails instead of waiting for itself. */
     private volatile Thread drainer;
 
-    /** @param base starts a drain: {@code Thread::startVirtualThread}, or {@code Runnable::run} in tests */
-    public Serial(Executor base) { this.base = base; }
+    /** As below, with what a posted event throws only logged. */
+    public Serial(Executor base) { this(base, t -> LOG.log(System.Logger.Level.ERROR, "a socket event failed", t)); }
 
-    /** Queues an event to run after those before it. One that throws is logged; it should catch its own. */
+    /**
+     * @param base   starts a drain: {@code Thread::startVirtualThread}, or {@code Runnable::run} in tests
+     * @param failed told what a posted event threw, before the next event runs: a session ends with it rather than
+     *               leave its client on a socket that sends nothing more. What it throws in turn is logged.
+     */
+    public Serial(Executor base, Consumer<Throwable> failed) {
+        this.base = base;
+        this.failed = failed;
+    }
+
+    /** Queues an event to run after those before it. One that throws goes to the failure handler. */
     public void post(Runnable event) {
         synchronized (this) {
             events.addLast(event);
@@ -79,7 +92,12 @@ public final class Serial {
                 next.run();
             } catch (Throwable t) {
                 // Thrown on, it would end the drain with draining still set, and no event would run again.
-                LOG.log(System.Logger.Level.ERROR, "a socket event failed", t);
+                try {
+                    failed.accept(t);
+                } catch (Throwable u) {
+                    u.addSuppressed(t);
+                    LOG.log(System.Logger.Level.ERROR, "a socket event failed, and so did handling it", u);
+                }
             }
         }
     }
