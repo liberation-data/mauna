@@ -691,6 +691,9 @@ public final class Mauna implements AutoCloseable {
         }
 
         private static boolean send(Response response, Callback callback, Reply reply) {
+            // A reply before the whole body is read (a refusal): Jetty closes the connection after it, and adds the
+            // close header itself once consumeAvailable has run (it never blocks); we set it too so the intent is plain.
+            if (!response.getRequest().consumeAvailable()) response.getHeaders().put(HttpHeader.CONNECTION, "close");
             response.setStatus(reply.status());
             response.getHeaders().put(HttpHeader.CONTENT_TYPE, "application/json");
             response.write(true, ByteBuffer.wrap(reply.json().getBytes(StandardCharsets.UTF_8)), callback);

@@ -178,6 +178,49 @@ class AuthRouteTest {
     }
 
     @Test
+    void aRefusalSentBeforeTheBodyArrivesSaysItClosesTheConnection() throws Exception {
+        // Mauna refuses before reading the body, and Jetty then drops a connection whose body is still due. Without
+        // "Connection: close" a client reuses it and its next request fails with no response (issue #75).
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines());
+                Socket s = new Socket("127.0.0.1", m.port())) {
+            s.setSoTimeout(10_000);
+            s.getOutputStream().write(("POST /v1/listen HTTP/1.1\r\nHost: 127.0.0.1:" + m.port()
+                    + "\r\nAuthorization: Token wrong\r\nContent-Type: audio/wav\r\nContent-Length: " + WAV.length
+                    + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));   // the body not sent yet
+            BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII));
+            String status = in.readLine();
+            assertTrue(status.startsWith("HTTP/1.1 401 "), status);
+            List<String> headers = new java.util.ArrayList<>();
+            for (String line = in.readLine(); line != null && !line.isEmpty(); line = in.readLine()) headers.add(line);
+            assertTrue(headers.stream().anyMatch(h -> h.equalsIgnoreCase("Connection: close")), headers.toString());
+        }
+    }
+
+    @Test
+    void anAnswerAfterTheWholeBodyIsReadKeepsTheConnection() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines());
+                Socket s = new Socket("127.0.0.1", m.port())) {
+            s.setSoTimeout(10_000);
+            BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII));
+            for (int i = 0; i < 2; i++) {   // the second on the same connection
+                s.getOutputStream().write(("POST /v1/listen HTTP/1.1\r\nHost: 127.0.0.1:" + m.port()
+                        + "\r\nAuthorization: Token sekrit\r\nContent-Type: audio/wav\r\nContent-Length: " + WAV.length
+                        + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                s.getOutputStream().write(WAV);
+                String status = in.readLine();
+                assertTrue(status != null && status.startsWith("HTTP/1.1 200 "), status);
+                List<String> headers = new java.util.ArrayList<>();
+                for (String line = in.readLine(); line != null && !line.isEmpty(); line = in.readLine()) headers.add(line);
+                assertFalse(headers.stream().anyMatch(h -> h.toLowerCase(java.util.Locale.ROOT).startsWith("connection:")),
+                        headers.toString());
+                int length = headers.stream().filter(h -> h.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:"))
+                        .map(h -> Integer.parseInt(h.substring(h.indexOf(':') + 1).trim())).findFirst().orElseThrow();
+                assertEquals(length, in.skip(length));   // the JSON is ASCII: a char per byte
+            }
+        }
+    }
+
+    @Test
     void allowedOriginsComeFromTheEnvironment() {
         MaunaConfig c = MaunaConfig.fromEnvironment(Map.of("MAUNA_ALLOWED_ORIGINS", " http://localhost:5173, ,https://a.example "));
         assertEquals(Set.of("http://localhost:5173", "https://a.example"), c.allowedOrigins());
