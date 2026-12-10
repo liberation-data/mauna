@@ -127,7 +127,7 @@ class ListenSessionTest {
         assertEquals("Hello, Tierra.", fin.get("channel").get("alternatives").get(0).get("transcript").asString());
         assertEquals("whisper", fin.get("metadata").get("model_info").get("name").asString());
         assertTrue(sink.messages.get(2).get("speech_final").asBoolean());
-        assertFalse(fin.has("from_finalize"));
+        assertFalse(fin.get("from_finalize").asBoolean());
     }
 
     @Test
@@ -176,7 +176,7 @@ class ListenSessionTest {
         s.text("{\"type\":\"Finalize\"}");
         assertTrue(sink.messages.get(0).get("from_finalize").asBoolean());
         stream().emit(new ListenEvent.Final(text("Later.", 1, 1.3), 1, 1.3, true));
-        assertFalse(sink.messages.get(1).has("from_finalize"));
+        assertFalse(sink.messages.get(1).get("from_finalize").asBoolean());
         assertEquals(-1, sink.closeCode);
     }
 
@@ -294,6 +294,37 @@ class ListenSessionTest {
     }
 
     @Test
+    void aSchemaErrorEchoesTheMessageCutShort() {
+        ListenSession s = open(CLIENT);
+        s.text("not json");
+        s.text("{\"type\":\"" + "x".repeat(100) + "\"}");
+        assertEquals("not json", sink.messages.get(0).get("message").asString());
+        assertEquals("{\"type\":\"" + "x".repeat(23) + "…", sink.messages.get(1).get("message").asString());
+    }
+
+    @Test
+    void theMetadataNamesTheModelOnceAudioWasHeardAsTheResultsDo() {
+        ListenSession s = open(CLIENT);
+        s.binary(seconds(0.5));
+        stream().onFinish(() -> stream().emit(new ListenEvent.Final(text("Done.", 0, 0.4), 0, 0.4, false)));
+        s.text("{\"type\":\"CloseStream\"}");
+        JsonNode meta = sink.messages.get(1);
+        String uuid = meta.get("models").get(0).asString();
+        assertEquals(1, meta.get("models").size());
+        assertEquals(sink.messages.get(0).get("metadata").get("model_uuid").asString(), uuid);
+        assertEquals("whisper", meta.get("model_info").get(uuid).get("name").asString());
+        assertEquals(1, meta.get("model_info").size());
+    }
+
+    @Test
+    void theMetadataOfASessionThatHeardNothingNamesNoModel() {
+        ListenSession s = open(CLIENT);
+        s.text("{\"type\":\"CloseStream\"}");
+        assertFalse(sink.messages.get(0).has("models"));
+        assertFalse(sink.messages.get(0).has("model_info"));
+    }
+
+    @Test
     void aSchemaErrorCutsTheClientsTypeBetweenCharactersNotInsideOne() {
         ListenSession s = open(CLIENT);
         s.text("{\"type\":\"a" + "\uD834\uDD1E".repeat(20) + "\"}");   // a clef: two chars each
@@ -368,7 +399,7 @@ class ListenSessionTest {
         assertTrue(sink.messages.get(0).get("from_finalize").asBoolean());
         second.complete(null);
         stream().emit(new ListenEvent.Final(text("Later.", 1, 1.3), 1, 1.3, false));
-        assertFalse(sink.messages.get(1).has("from_finalize"));
+        assertFalse(sink.messages.get(1).get("from_finalize").asBoolean());
     }
 
     @Test
@@ -388,7 +419,7 @@ class ListenSessionTest {
         ListenSession s = open(CLIENT);
         s.text("{\"type\":\"Finalize\"}");   // finishes at once
         stream().emit(new ListenEvent.Final(text("Later.", 1, 1.3), 1, 1.3, false));
-        assertFalse(sink.messages.get(0).has("from_finalize"));
+        assertFalse(sink.messages.get(0).get("from_finalize").asBoolean());
     }
 
     @Test

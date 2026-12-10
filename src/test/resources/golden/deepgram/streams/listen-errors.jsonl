@@ -1,0 +1,4 @@
+{"description": "Could not deserialize last text message: expected ident at line 1 column 2", "message": "not json", "type": "Error", "variant": "SchemaError"}
+{"description": "Could not deserialize last text message: unknown variant `Shout`, expected one of `CloseStream`, `Configure`, `Sync`, `KeepAlive`, `Finalize` at line 1 column 16", "message": "{\"type\": \"Shout\"}", "type": "Error", "variant": "SchemaError"}
+{"channels": 0, "created": "2026-12-10T02:32:36.264Z", "duration": 0.0, "request_id": "01a25dcb-a292-7419-ab4f-9cbcc50a7b97", "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "transaction_key": "deprecated", "type": "Metadata"}
+{"code": 1000, "reason": "", "type": "(closed)"}

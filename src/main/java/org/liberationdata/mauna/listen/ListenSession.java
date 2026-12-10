@@ -1,7 +1,6 @@
 package org.liberationdata.mauna.listen;
 
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
@@ -132,7 +131,7 @@ public final class ListenSession implements Protocol {
         this.params = Objects.requireNonNull(params, "params");
         this.sink = Objects.requireNonNull(sink, "sink");
         this.created = clock.instant().toString();
-        this.modelUuid = UUID.nameUUIDFromBytes(model.getBytes(StandardCharsets.UTF_8)).toString();
+        this.modelUuid = ModelInfo.uuid(model);
         this.frameBytes = 2 * params.common().channels();
         this.stats = Objects.requireNonNull(stats, "stats");
         this.nanos = Objects.requireNonNull(nanos, "nanos");
@@ -211,7 +210,7 @@ public final class ListenSession implements Protocol {
             JsonNode message = Reply.JSON.readTree(text);
             type = message.path("type").asString("");
         } catch (RuntimeException e) {
-            schemaError("a text message must be JSON with a type");
+            schemaError("a text message must be JSON with a type", text);
             return;
         }
         switch (type) {
@@ -219,7 +218,7 @@ public final class ListenSession implements Protocol {
             case "Finalize" -> finalizeNow();
             case "CloseStream" -> closeStream();
             default -> schemaError("unknown message type \"" + abbreviate(type)
-                    + "\": send KeepAlive, Finalize or CloseStream");
+                    + "\": send KeepAlive, Finalize or CloseStream", text);
         }
     }
 
@@ -326,14 +325,11 @@ public final class ListenSession implements Protocol {
         m.put("start", start);
         m.put("is_final", isFinal);
         m.put("speech_final", speechFinal);
-        if (isFinal && finalizing > 0) m.put("from_finalize", true);
+        m.put("from_finalize", isFinal && finalizing > 0);   // on every Results, as Deepgram's: false but for those
         Alternatives.write(m.putObject("channel").putArray("alternatives").addObject(), text, words, params.common());
         ObjectNode meta = m.putObject("metadata");
         meta.put("request_id", requestId);
-        ObjectNode info = meta.putObject("model_info");
-        info.put("name", model);
-        info.put("version", "");
-        info.put("arch", "fornax4j");
+        ModelInfo.describe(meta.putObject("model_info"), model);
         meta.put("model_uuid", modelUuid);
         return Reply.JSON.writeValueAsString(m);
     }
@@ -347,15 +343,18 @@ public final class ListenSession implements Protocol {
         m.put("created", created);
         m.put("duration", (double) samples / params.common().sampleRate());
         m.put("channels", params.common().channels());
+        if (samples > 0) ModelInfo.list(m, model);   // as Deepgram's: the model, once it has heard some audio
         return m;
     }
 
-    private void schemaError(String description) {
+    /** A message it can't read: told, as Deepgram tells it, with the message (cut short) it couldn't. */
+    private void schemaError(String description, String message) {
         if (state == State.ENDED) return;   // the Metadata may have gone
         ObjectNode m = Reply.JSON.createObjectNode();
         m.put("type", "Error");
         m.put("variant", "SchemaError");
         m.put("description", description);
+        m.put("message", abbreviate(message));
         sink.text(Reply.JSON.writeValueAsString(m));
     }
 

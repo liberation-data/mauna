@@ -1,0 +1,5 @@
+{"additional_model_uuids": ["0ec06c9b-0aa0-44d0-a001-3ec57d32229e", "2e5096c7-7bf1-435e-bbdd-f673f88d0ebd"], "model_name": "aura-2-thalia-en", "model_uuid": "245b8e7b-d1ae-4de5-92bc-570f6fec666b", "model_version": "2025-04-15.4", "request_id": "01a25dcb-ad14-748d-b169-3a223d41d8b9", "type": "Metadata"}
+{"bytes": 40320, "type": "(audio)"}
+{"sequence_id": 0, "type": "Flushed"}
+{"sequence_id": 0, "type": "Cleared"}
+{"code": 1008, "reason": "DATA-0000", "type": "(closed)"}

@@ -2,7 +2,6 @@ package org.liberationdata.mauna.listen;
 
 import java.time.Duration;
 import java.time.InstantSource;
-import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -136,13 +135,7 @@ public final class Prerecorded {
         metadata.put("created", clock.instant().toString());
         metadata.put("duration", (double) audio.samples().length / audio.sampleRate());
         metadata.put("channels", 1);
-        // Deepgram names a model by a UUID, and keeps its name in model_info under it.
-        String uuid = UUID.nameUUIDFromBytes(model.getBytes(StandardCharsets.UTF_8)).toString();
-        metadata.putArray("models").add(uuid);
-        ObjectNode info = metadata.putObject("model_info").putObject(uuid);
-        info.put("name", model);
-        info.put("version", "");
-        info.put("arch", "fornax4j");
+        ModelInfo.list(metadata, model);
 
         ObjectNode channel = root.putObject("results").putArray("channels").addObject();
         if (params.detectLanguage() && transcript.language() != null)

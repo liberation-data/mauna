@@ -3,7 +3,6 @@ package org.liberationdata.mauna.listen;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -13,7 +12,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -23,6 +21,7 @@ import org.liberationdata.mauna.engine.Transcript;
 import org.liberationdata.mauna.engine.VoiceModel;
 import org.liberationdata.mauna.http.Reply;
 import org.liberationdata.mauna.stats.Stats;
+import org.liberationdata.mauna.golden.Golden;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -32,14 +31,13 @@ import tools.jackson.databind.JsonNode;
  */
 class GoldenTest {
 
-    private static final String DIR = "/golden/deepgram/";
     /** Fields of Deepgram's answer Mauna doesn't give, and why. */
     private static final Set<String> NOT_GIVEN = Set.of(
             "results.channels[].language_confidence");   // the engines say which language, not how sure
 
     static Stream<String> requests() throws IOException {
         List<String> names = new ArrayList<>();
-        for (String line : read("requests.txt").split("\n"))
+        for (String line : Golden.read("requests.txt").split("\n"))
             if (!line.isBlank() && !line.startsWith("#")) names.add(line.substring(0, line.indexOf('|')));
         return names.stream();
     }
@@ -47,8 +45,8 @@ class GoldenTest {
     @ParameterizedTest
     @MethodSource("requests")
     void answersAsDeepgramDoes(String name) throws IOException {
-        JsonNode deepgram = Reply.JSON.readTree(read(name + ".json"));
-        JsonNode model = Reply.JSON.readTree(read("punctuate.json")).at("/results/channels/0/alternatives/0");
+        JsonNode deepgram = Reply.JSON.readTree(Golden.read(name + ".json"));
+        JsonNode model = Reply.JSON.readTree(Golden.read("punctuate.json")).at("/results/channels/0/alternatives/0");
         List<Transcript.Word> words = new ArrayList<>();
         for (JsonNode w : model.get("words"))
             words.add(new Transcript.Word(w.get("punctuated_word").asString(), w.get("start").asDouble(),
@@ -75,9 +73,9 @@ class GoldenTest {
         // Sentences as Deepgram's; where its paragraphs break is its model's call, so only their shape compares.
         assertEquals(sentences(d), sentences(m), name + ": sentences");
         assertEquals(flat(d), flat(m), name + ": paragraphs' transcript");
-        Set<String> expected = paths(deepgram, "");
+        Set<String> expected = Golden.paths(deepgram);
         expected.removeAll(NOT_GIVEN);
-        assertEquals(expected, paths(mauna, ""), name + ": the answer's fields");
+        assertEquals(expected, Golden.paths(mauna), name + ": the answer's fields");
     }
 
     private static List<String> sentences(JsonNode alternative) {
@@ -98,7 +96,7 @@ class GoldenTest {
     }
 
     private static Map<String, List<String>> query(String name) throws IOException {
-        for (String line : read("requests.txt").split("\n")) {
+        for (String line : Golden.read("requests.txt").split("\n")) {
             if (!line.startsWith(name + "|")) continue;
             Map<String, List<String>> q = new LinkedHashMap<>();
             for (String pair : line.substring(name.length() + 1).split("&")) {
@@ -109,28 +107,5 @@ class GoldenTest {
             return q;
         }
         throw new IllegalArgumentException(name);
-    }
-
-    /** Every field's path, arrays as {@code []} and model ids as {@code *}, so shapes compare and values don't. */
-    private static Set<String> paths(JsonNode node, String at) {
-        Set<String> out = new TreeSet<>();
-        if (node.isObject()) {
-            for (Map.Entry<String, JsonNode> e : node.properties()) {
-                String key = at.equals("metadata.model_info") ? "*" : e.getKey();
-                String p = at.isEmpty() ? key : at + "." + key;
-                out.add(p);
-                out.addAll(paths(e.getValue(), p));
-            }
-        } else if (node.isArray()) {
-            for (JsonNode e : node) out.addAll(paths(e, at + "[]"));
-        }
-        return out;
-    }
-
-    private static String read(String file) throws IOException {
-        try (InputStream in = GoldenTest.class.getResourceAsStream(DIR + file)) {
-            if (in == null) throw new IOException("no " + DIR + file);
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        }
     }
 }

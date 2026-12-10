@@ -8,6 +8,7 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 
 - **Deepgram's SDKs.** `./gradlew compatTest` runs Deepgram's Python SDK (`compat/python`) and JavaScript SDK (`compat/js`), at pinned versions, against a Mauna on a scripted engine. Each script uses the SDK as a Deepgram client would and checks every answer's fields, since both SDKs read answers leniently and skip a socket message they can't read. It needs [uv](https://docs.astral.sh/uv/) and Node, and fetches the SDKs the first time.
 - **Deepgram's answers.** `scripts/record-golden.sh` recorded Deepgram's own answers to pre-recorded requests once, into `src/test/resources/golden/deepgram`. `GoldenTest` compares Mauna's transcript, words and their timings, sentences and fields with them.
+- **Deepgram's socket messages.** `scripts/record-golden-streams.py` recorded what Deepgram sends on its listen and speak sockets once, into `golden/deepgram/streams`: a session with speech, a pause, a `Finalize` and a `CloseStream`; one with messages it can't read; and a speak session with a `Flush` and a `Clear`. `ListenGoldenTest` and `SpeakGoldenTest` check that every message Mauna sends has the fields Deepgram's of its kind has, no fewer and no more.
 
 | SDK | Version tested |
 |---|---|
@@ -47,6 +48,12 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 - **Counts:** requests, hours of audio transcribed, and characters spoken.
 
 Parameters Deepgram takes that Mauna doesn't act on are accepted and ignored, as Deepgram ignores ones it doesn't know. The usage breakdown is the exception: there Mauna refuses any parameter but its own five, rather than answer as if it had applied a filter.
+
+## Known differences
+
+- **An unknown message on the speak socket.** Deepgram closes the socket (1008, `DATA-0000`). Mauna answers with a `Warning` and carries on: no client sends one on purpose, and a warning is easier to find the cause of.
+- **The words of an interim `Results`.** Deepgram's carry each word and its timing. Mauna's carry the transcript with an empty `words`: its engines' interim results are text alone.
+- **The `message` of a listen socket's `Error`.** Deepgram echoes the whole message it couldn't read. Mauna echoes the first 32 characters, so an error can't be made to carry much of a client's text back.
 
 ## Not supported yet
 
