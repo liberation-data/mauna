@@ -17,7 +17,7 @@ class AlternativesTest {
     private static ListenParams params(boolean punctuate, String... replacements) {
         List<ListenParams.Replacement> r = new ArrayList<>();
         for (int i = 0; i < replacements.length; i += 2) r.add(new ListenParams.Replacement(replacements[i], replacements[i + 1]));
-        return new ListenParams(null, null, false, punctuate, false, r, List.of(), null, 0, 1);
+        return new ListenParams(null, null, false, true, punctuate, false, r, List.of(), null, 0, 1);
     }
 
     /** A model's text with no words: one word a second. */
@@ -86,7 +86,7 @@ class AlternativesTest {
                 new Transcript.Word("There?", 0.6, 1, null), new Transcript.Word("Later", 2.5, 3, null),
                 new Transcript.Word("on", 3, 3.2, null));
         ObjectNode alt = Reply.JSON.createObjectNode();
-        Alternatives.write(alt, "", words, new ListenParams(null, null, false, true, true, List.of(), List.of(), null, 0, 1));
+        Alternatives.write(alt, "", words, new ListenParams(null, null, false, true, true, true, List.of(), List.of(), null, 0, 1));
         JsonNode p = alt.get("paragraphs");
         assertEquals("\nHi. There?\n\nLater on", p.get("transcript").asString());
         assertEquals(2, p.get("paragraphs").size());

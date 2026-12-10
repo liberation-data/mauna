@@ -98,7 +98,7 @@ streaming route. Mauna runs them in-process.
 | Deepgram | Mauna |
 |---|---|
 | Binary audio frames (`encoding=linear16`, `sample_rate`, `channels=1`) | Decoded to float samples, `feed` |
-| `language=<code>` | `ListenOptions.language`; absent means detect |
+| `language=<code>` | `ListenOptions.language`; absent means English for a Deepgram model name or none, detect for a local model named by its id; `multi` and `detect_language=true` detect |
 | `interim_results=true` | `ListenOptions.interim` |
 | `endpointing=<ms>` | `ListenOptions.endpointingMs` |
 | `keyterm=<term>` | `ListenOptions.vocabulary` |

@@ -42,6 +42,12 @@ public final class ModelChoice {
                                 + " (fetch one with fornax pull)", null));
     }
 
+    /**
+     * Whether the client named {@code chosen}, a local model, by its id, rather than a Deepgram name or none: by
+     * {@link #choose}'s rule, which answers with the name asked for only when it is a local model's id.
+     */
+    static boolean namedLocal(String asked, String chosen) { return asked != null && asked.equals(chosen); }
+
     /** The model that speaks and its voice: null for the model's own default. */
     public record Speaker(String model, String voice) {}
 
@@ -79,7 +85,7 @@ public final class ModelChoice {
             if (!asked.startsWith(DEEPGRAM_VOICE)) throw unknown(asked, able);
         }
         String model = choose(asked, configuredModel, models, VoiceModel.Kind.SPEECH);
-        if (!model.equals(asked)) return new Speaker(model, configuredVoice);
+        if (!namedLocal(asked, model)) return new Speaker(model, configuredVoice);
         // A local model the client named: the default only if it is the one configured, or else the one chosen. Not
         // choosing the default as choose(null, ...) would: a configured model that isn't there fails it, as it doesn't
         // fail a named one.

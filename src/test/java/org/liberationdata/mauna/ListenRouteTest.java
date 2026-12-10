@@ -13,6 +13,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.liberationdata.mauna.audio.Wavs;
@@ -44,6 +45,19 @@ class ListenRouteTest {
             assertEquals(200, r.statusCode());
             assertEquals("application/json", r.headers().firstValue("Content-Type").orElseThrow());
             assertTrue(r.body().contains("\"transcript\":\"Hi.\""), r.body());
+        }
+    }
+
+    @Test
+    void noLanguageIsEnglishUnlessALocalModelIsNamed() throws Exception {
+        FakeVoiceEngines e = engines();
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), e)) {
+            assertEquals(200, post(m, "/v1/listen?model=nova-3", null, WAV).statusCode());
+            assertEquals(200, post(m, "/v1/listen?model=whisper", null, WAV).statusCode());
+            assertEquals(200, post(m, "/v1/listen?model=nova-3&detect_language=true", null, WAV).statusCode());
+            assertEquals(200, post(m, "/v1/listen?model=whisper&language=fr", null, WAV).statusCode());
+            assertEquals(List.of(Optional.of("en"), Optional.empty(), Optional.empty(), Optional.of("fr")),
+                    e.languages());
         }
     }
 

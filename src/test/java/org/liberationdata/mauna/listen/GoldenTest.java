@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -76,6 +77,9 @@ class GoldenTest {
         Set<String> expected = Golden.paths(deepgram);
         expected.removeAll(NOT_GIVEN);
         assertEquals(expected, Golden.paths(mauna), name + ": the answer's fields");
+        // Deepgram heard each in English: asked for it, or by its models' default; detected only when asked to.
+        assertEquals(List.of(query(name).containsKey("detect_language") ? Optional.empty() : Optional.of("en")),
+                engines.languages(), name + ": the language the engine was asked for");
     }
 
     private static List<String> sentences(JsonNode alternative) {

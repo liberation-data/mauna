@@ -217,8 +217,8 @@ public final class ListenSession implements Protocol {
         if (state != State.OPENING) return;
         ListenParams common = params.common();
         try {
-            stream = engines.listen(model, new ListenOptions(common.sampleRate(), common.language(), common.keyterms(),
-                    params.endpointingMs(), params.interim()), e -> events.post(() -> event(e)));
+            stream = engines.listen(model, new ListenOptions(common.sampleRate(), common.languageFor(model),
+                    common.keyterms(), params.endpointingMs(), params.interim()), e -> events.post(() -> event(e)));
         } catch (EngineException e) {
             end(SERVER_ERROR, e.getMessage());
             return;

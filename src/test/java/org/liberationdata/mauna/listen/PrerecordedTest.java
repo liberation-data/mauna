@@ -2,6 +2,7 @@ package org.liberationdata.mauna.listen;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -9,6 +10,7 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.liberationdata.mauna.audio.Wavs;
@@ -251,5 +253,57 @@ class PrerecordedTest {
         Reply r = p.handle(Map.of(), "audio/wav", org.liberationdata.mauna.audio.Wavs.wav(7, 8000, 1, 8, new byte[8]));
         assertEquals(415, r.status(), r.json());
         assertTrue(r.json().contains("WAV holding mu-law isn't read"), r.json());
+    }
+
+    /** The language the engine was asked for, null to detect, when a client sends this query. */
+    private static String languageAsked(Map<String, List<String>> query) {
+        FakeVoiceEngines e = engines();
+        assertEquals(200, new Prerecorded(e, null, CLOCK, new Stats()).handle(query, "audio/wav", WAV).status());
+        return e.languages().get(0).orElse(null);
+    }
+
+    @Test
+    void noLanguageIsEnglishForADeepgramModelOrNone() {
+        // As Deepgram: English is its models' default; detecting could hear English as another language.
+        assertEquals("en", languageAsked(Map.of("model", List.of("nova-3"))));
+        assertEquals("en", languageAsked(Map.of()));
+        assertEquals("en", languageAsked(Map.of("model", List.of("nova-3"), "detect_language", List.of("false"))));
+    }
+
+    @Test
+    void aLocalModelNamedByItsIdKeepsItsOwnDefault() {
+        assertNull(languageAsked(Map.of("model", List.of("whisper"))));
+    }
+
+    @Test
+    void detectLanguageDetects() {
+        assertNull(languageAsked(Map.of("model", List.of("nova-3"), "detect_language", List.of("true"))));
+        assertNull(languageAsked(Map.of("language", List.of("multi"))));
+    }
+
+    @Test
+    void anExplicitLanguageIsAskedFor() {
+        assertEquals("fr", languageAsked(Map.of("model", List.of("nova-3"), "language", List.of("fr-FR"))));
+        assertEquals("fr", languageAsked(Map.of("model", List.of("whisper"), "language", List.of("fr"))));
+    }
+
+    @Test
+    void theConfiguredModelGetsEnglishForADeepgramNameButNotForItsOwnId() {
+        FakeVoiceEngines e = new FakeVoiceEngines(List.of(
+                new VoiceModel("whisper", Set.of(VoiceModel.Kind.TRANSCRIPTION), true),
+                new VoiceModel("parakeet", Set.of(VoiceModel.Kind.TRANSCRIPTION), true)));
+        Prerecorded p = new Prerecorded(e, "parakeet", CLOCK, new Stats());
+        assertEquals(200, p.handle(Map.of("model", List.of("nova-3")), "audio/wav", WAV).status());
+        assertEquals(200, p.handle(Map.of("model", List.of("parakeet")), "audio/wav", WAV).status());
+        assertEquals(List.of(Optional.of("en"), Optional.empty()), e.languages());
+        assertEquals(List.of("parakeet", "parakeet"), e.calls().stream().map(FakeVoiceEngines.Call::model).toList());
+    }
+
+    @Test
+    void englishByDefaultIsntSaidToBeDetected() {
+        // Deepgram's answer names detected_language only when asked to detect (golden plain.json has none).
+        JsonNode channel = json(new Prerecorded(engines(), null, CLOCK, new Stats()).handle(Map.of(), "audio/wav", WAV))
+                .get("results").get("channels").get(0);
+        assertFalse(channel.has("detected_language"));
     }
 }
