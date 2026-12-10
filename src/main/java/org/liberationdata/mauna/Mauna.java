@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpStatus;
@@ -42,6 +44,7 @@ import org.liberationdata.mauna.listen.ListenSession;
 import org.liberationdata.mauna.listen.ModelChoice;
 import org.liberationdata.mauna.listen.Prerecorded;
 import org.liberationdata.mauna.listen.StreamParams;
+import org.liberationdata.mauna.data.DataFile;
 import org.liberationdata.mauna.keys.KeyRoutes;
 import org.liberationdata.mauna.keys.KeyStore;
 import org.liberationdata.mauna.socket.Connections;
@@ -49,6 +52,7 @@ import org.liberationdata.mauna.socket.Protocol;
 import org.liberationdata.mauna.socket.Sink;
 import org.liberationdata.mauna.speak.SpeakParams;
 import org.liberationdata.mauna.speak.SpeakSession;
+import org.liberationdata.mauna.usage.Usage;
 import org.liberationdata.mauna.stats.Stats;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -66,14 +70,19 @@ public final class Mauna implements AutoCloseable {
     private final Server server;
     private final ServerConnector connector;
     private final VoiceEngines engines;
-    private final Thread watcher;
+    private final Ticker watcher;
+    private final Usage usage;
 
-    private Mauna(Server server, ServerConnector connector, VoiceEngines engines, Thread watcher) {
+    private Mauna(Server server, ServerConnector connector, VoiceEngines engines, Ticker watcher, Usage usage) {
         this.server = server;
         this.connector = connector;
         this.engines = engines;
         this.watcher = watcher;
+        this.usage = usage;
     }
+
+    /** How often usage counted in memory is added to the usage file. */
+    static final Duration USAGE_FLUSH = Duration.ofMinutes(1);
 
     /** How often the key file is checked for changes made elsewhere, and keys for expiry. */
     static final Duration KEY_CHECK = Duration.ofSeconds(1);
@@ -81,23 +90,52 @@ public final class Mauna implements AutoCloseable {
     /**
      * Watches the key file, so a key revoked by {@code mauna keys revoke}, or one that expires, shuts its sockets
      * within {@link #KEY_CHECK}, not when its holder hangs up. A file gone bad is logged and the keys last read kept:
-     * dropping them would open a keyed Mauna to anyone.
+     * dropping them would open a keyed Mauna to anyone. Adds usage to its file every {@link #USAGE_FLUSH} too.
      */
-    private static Thread watch(KeyStore store, Connections connections) {
-        return Thread.ofVirtual().name("mauna-keys").start(() -> {
-            while (!Thread.currentThread().isInterrupted()) {
-                try {
-                    Thread.sleep(KEY_CHECK);
-                } catch (InterruptedException e) {
-                    return;
-                }
-                try {
-                    connections.close(store.refresh());
-                } catch (RuntimeException e) {
-                    LOG.log(System.Logger.Level.ERROR, "couldn't check the key file", e);
-                }
+    private static Ticker watch(KeyStore store, Connections connections, Usage usage) {
+        long flushEvery = USAGE_FLUSH.toMillis() / KEY_CHECK.toMillis();
+        long[] tick = {0};
+        return new Ticker("mauna-keys", KEY_CHECK, () -> {
+            try {
+                connections.close(store.refresh());
+            } catch (RuntimeException e) {
+                LOG.log(System.Logger.Level.ERROR, "couldn't check the key file", e);
             }
+            if (++tick[0] % flushEvery == 0) usage.flush();
         });
+    }
+
+    /**
+     * A thread that does {@code work} every {@code every} until stopped. Stopped by a latch, not an interrupt: an
+     * interrupt fails a file write under way ({@code ClosedByInterruptException}), so a usage flush as Mauna stops
+     * would log a spurious error, and close's own flush would race it.
+     */
+    static final class Ticker {
+        /** How long {@link #stop} waits for a tick under way: a flush takes far less. */
+        static final Duration STOP_WAIT = Duration.ofSeconds(5);
+
+        private final CountDownLatch stopped = new CountDownLatch(1);
+        private final Thread thread;
+
+        Ticker(String name, Duration every, Runnable work) {
+            thread = Thread.ofVirtual().name(name).start(() -> {
+                try {
+                    while (!stopped.await(every.toNanos(), TimeUnit.NANOSECONDS)) work.run();
+                } catch (InterruptedException e) {
+                    // Nothing here interrupts it, but a thread interrupted should end.
+                }
+            });
+        }
+
+        /** Stops it, waiting up to {@link #STOP_WAIT} for a tick under way to finish. Safe to call more than once. */
+        void stop() {
+            stopped.countDown();
+            try {
+                thread.join(STOP_WAIT);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     /**
@@ -133,6 +171,9 @@ public final class Mauna implements AutoCloseable {
                     + "Without one, anyone who can reach it could use it");
         }
         Connections connections = store == null ? Connections.none() : new Connections(store::live);
+        // Without a data folder there is nowhere to keep it and no route to report it: not counted.
+        Usage usage = config.dataDir() == null ? null
+                : new Usage(new DataFile(config.dataDir().resolve("usage.json")), java.time.Clock.systemUTC());
         VirtualThreadPool threads = new VirtualThreadPool();
         threads.setName("mauna");
         Server server = new Server(threads);
@@ -148,7 +189,7 @@ public final class Mauna implements AutoCloseable {
         sockets.setMaxBinaryMessageSize(1 << 20);
         sockets.setMaxTextMessageSize(64 << 10);
         server.setHandler(new Routes(config, engines, new Authenticator(keys, new AccessTokens(InstantSource.system()),
-                store), origins, sockets, store, connections));
+                store), origins, sockets, store, connections, usage));
         server.setStopAtShutdown(false);
         try {
             server.start();
@@ -159,7 +200,8 @@ public final class Mauna implements AutoCloseable {
             stopQuietly(server);
             throw new IOException("Mauna could not start on " + config.host() + ":" + config.port() + ": " + e.getMessage(), e);
         }
-        Mauna mauna = new Mauna(server, connector, engines, store == null ? null : watch(store, connections));
+        Mauna mauna = new Mauna(server, connector, engines, store == null ? null : watch(store, connections, usage),
+                usage);
         LOG.log(System.Logger.Level.INFO, "Mauna {0} listening on {1}", version(), mauna.url());
         return mauna;
     }
@@ -179,8 +221,9 @@ public final class Mauna implements AutoCloseable {
     /** Stops serving. Safe to call more than once. */
     @Override
     public void close() {
-        if (watcher != null) watcher.interrupt();
+        if (watcher != null) watcher.stop();   // first, so no flush of its own runs beside close's
         stopQuietly(server);
+        if (usage != null) usage.close();   // after the server, so nothing counted while it stops is lost
     }
 
     private static InetAddress resolve(String host) {
@@ -233,11 +276,13 @@ public final class Mauna implements AutoCloseable {
         private final String speakVoice;
         private final KeyRoutes keyRoutes;
         private final Connections connections;
+        private final Usage usage;
 
         Routes(MaunaConfig config, VoiceEngines engines, Authenticator auth, OriginGuard guard,
-                ServerWebSocketContainer sockets, KeyStore store, Connections connections) {
+                ServerWebSocketContainer sockets, KeyStore store, Connections connections, Usage usage) {
             this.sockets = sockets;
-            this.keyRoutes = store == null ? null : new KeyRoutes(store, connections::close);
+            this.usage = usage;
+            this.keyRoutes = store == null ? null : new KeyRoutes(store, connections::close, usage);
             this.connections = connections;
             this.listenModel = config.listenModel();
             this.speakModel = config.speakModel();
@@ -325,7 +370,8 @@ public final class Mauna implements AutoCloseable {
                 Map<String, List<String>> query = query(request);
                 Reply reply;
                 try {
-                    reply = prerecorded.handle(query, request.getHeaders().get(HttpHeader.CONTENT_TYPE), body);
+                    reply = prerecorded.handle(query, request.getHeaders().get(HttpHeader.CONTENT_TYPE), body,
+                            meter(caller, "listen"));
                 } catch (RuntimeException e) {
                     // Jetty's error page would show the client the message, which may name paths on this machine.
                     LOG.log(System.Logger.Level.ERROR, "a listen request failed", e);
@@ -372,6 +418,16 @@ public final class Mauna implements AutoCloseable {
             out.put("access_token", auth.grant(caller, Duration.ofSeconds(ttl)));
             out.put("expires_in", ttl);
             return Reply.ok(out);
+        }
+
+        /**
+         * Meters a request against who called: its per-user key, for a key's holder and the tokens it minted, or else
+         * {@code master} or {@code anonymous}, as Deepgram's usage reports name an accessor. Nothing is counted without
+         * a data folder.
+         */
+        private Usage.Meter meter(Principal caller, String endpoint) {
+            if (usage == null) return Usage.Meter.NONE;
+            return usage.start(caller.keyId() != null ? caller.keyId() : caller.name(), endpoint);
         }
 
         /** The routes that open a WebSocket: the only ones that take a credential as a subprotocol. */
@@ -422,7 +478,8 @@ public final class Mauna implements AutoCloseable {
                 return refuse(response, callback, e, "the listen socket");
             }
             return openSocket(request, response, callback, sink -> new ListenSession(engines, model, params, sink,
-                    InstantSource.system(), stats, System::nanoTime), "transcription failed", caller);
+                    InstantSource.system(), stats, System::nanoTime, meter(caller, "listen")),
+                    "transcription failed", caller);
         }
 
         /** {@code GET /v1/speak} as a WebSocket, checked as the listen socket is. */
@@ -436,7 +493,8 @@ public final class Mauna implements AutoCloseable {
                 return refuse(response, callback, e, "the speak socket");
             }
             return openSocket(request, response, callback, sink -> new SpeakSession(engines, speaker.model(),
-                    speaker.voice(), params, sink, stats, System::nanoTime), "speech failed", caller);
+                    speaker.voice(), params, sink, stats, System::nanoTime, meter(caller, "speak")),
+                    "speech failed", caller);
         }
 
         /**

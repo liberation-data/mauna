@@ -347,4 +347,46 @@ class KeysRouteTest {
                     .size());
         }
     }
+
+    @Test
+    void usageIsCountedPerKeyAndReportedAsDeepgramsBreakdown() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            String secret = json(send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"comment\":\"a\",\"scopes\":[\"listen\"]}")).get("key").asString();
+            String id = json(send(m, "GET", "/v1/projects/" + p + "/keys", "Token sekrit", null)).get("api_keys")
+                    .get(0).get("api_key").get("api_key_id").asString();
+            assertEquals(200, listen(m, "Token " + secret));
+            assertEquals(200, listen(m, "Token sekrit"));
+            // Refused, so not served: not counted, as Deepgram bills only what it transcribes.
+            assertEquals(400, HTTP.send(HttpRequest.newBuilder(URI.create(m.url() + "/v1/listen"))
+                    .POST(HttpRequest.BodyPublishers.ofString("not audio")).header("Content-Type", "audio/wav")
+                    .header("Authorization", "Token " + secret).build(), HttpResponse.BodyHandlers.ofString())
+                    .statusCode());
+            JsonNode r = json(send(m, "GET", "/v1/projects/" + p + "/usage/breakdown?grouping=accessor", "Token sekrit",
+                    null));
+            JsonNode rows = r.get("results");
+            assertEquals(2, rows.size(), r.toString());
+            JsonNode mine = rows.get(0).get("grouping").get("accessor").asString().equals(id) ? rows.get(0) : rows.get(1);
+            assertEquals(id, mine.get("grouping").get("accessor").asString());
+            assertEquals(1, mine.get("requests").asLong());
+            assertEquals(0.1 / 3600, mine.get("hours").asDouble(), 1e-9);   // 1600 samples at 16 kHz
+            assertEquals(400, send(m, "GET", "/v1/projects/" + p + "/usage/breakdown?grouping=models", "Token sekrit",
+                    null).statusCode());
+            assertEquals(400, send(m, "GET", "/v1/projects/" + p + "/usage/breakdown?start=yesterday", "Token sekrit",
+                    null).statusCode());
+            assertEquals(400, send(m, "GET", "/v1/projects/" + p + "/usage/breakdown?diarize=true", "Token sekrit",
+                    null).statusCode());
+            assertEquals(405, send(m, "POST", "/v1/projects/" + p + "/usage/breakdown", "Token sekrit", "{}")
+                    .statusCode());
+            assertEquals(403, send(m, "GET", "/v1/projects/" + p + "/usage/breakdown", "Token " + secret, null)
+                    .statusCode());
+        }
+        // Kept across a restart.
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            assertEquals(2, json(send(m, "GET", "/v1/projects/" + p + "/usage/breakdown", "Token sekrit", null))
+                    .get("results").get(0).get("requests").asLong());
+        }
+    }
 }

@@ -1,17 +1,7 @@
 package org.liberationdata.mauna.keys;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.InstantSource;
@@ -28,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.liberationdata.mauna.auth.Scope;
+import org.liberationdata.mauna.data.DataFile;
 import org.liberationdata.mauna.http.Hashes;
 import org.liberationdata.mauna.http.Reply;
 import tools.jackson.databind.JsonNode;
@@ -52,14 +43,7 @@ public final class KeyStore {
     private static final HexFormat HEX = HexFormat.of();
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    /**
-     * Held around the file lock: a second thread of one JVM asking for a lock its JVM holds is refused, not queued.
-     * Changes are rare, so one for every store costs nothing.
-     */
-    private static final Object CHANGES = new Object();
-
-    private final Path file;
-    private final Path lock;
+    private final DataFile data;
     private final InstantSource clock;
     private final String derived;
 
@@ -93,8 +77,7 @@ public final class KeyStore {
      * @param folder Mauna's data folder; made, readable by its owner only, when a key is first made
      */
     public KeyStore(Path folder, InstantSource clock) {
-        this.file = folder.resolve("keys.json");
-        this.lock = folder.resolve("keys.json.lock");
+        this.data = new DataFile(folder.resolve("keys.json"));
         this.clock = Objects.requireNonNull(clock, "clock");
         this.derived = UUID.nameUUIDFromBytes(("mauna:" + folder.toAbsolutePath().normalize())
                 .getBytes(StandardCharsets.UTF_8)).toString();
@@ -246,48 +229,21 @@ public final class KeyStore {
 
     /** A change made under the lock, to what is on disk now, then written back. */
     private void change(java.util.function.Consumer<Map<String, ApiKey>> edit) {
-        synchronized (CHANGES) {
-            changeLocked(edit);
+        data.update(text -> {
+            Snapshot current = parse(text);
+            Map<String, ApiKey> keys = new HashMap<>(current.byId());
+            edit.accept(keys);
+            return serialize(current.projectId() != null ? current.projectId() : derived, keys);
+        });
+        synchronized (this) {
+            snapshot = read();
+            used |= snapshot.projectId() != null;
+            // Live now, so the refresh after it is revoked says it stopped.
+            lastLive.addAll(liveIds(snapshot));
         }
     }
 
-    private void changeLocked(java.util.function.Consumer<Map<String, ApiKey>> edit) {
-        try {
-            createFolder();
-            try (FileChannel ch = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
-                ch.lock();   // released when the channel closes
-                Snapshot current = read();
-                Map<String, ApiKey> keys = new HashMap<>(current.byId());
-                edit.accept(keys);
-                String project = current.projectId() != null ? current.projectId() : derived;
-                write(project, keys);
-                synchronized (this) {
-                    snapshot = read();
-                    used |= snapshot.projectId() != null;
-                    // Live now, so the refresh after it is revoked says it stopped.
-                    lastLive.addAll(liveIds(snapshot));
-                }
-            }
-        } catch (IOException e) {
-            throw new UncheckedIOException("couldn't write " + file + ": " + e, e);
-        }
-    }
-
-    private void createFolder() throws IOException {
-        Path folder = file.getParent();
-        if (Files.isDirectory(folder)) return;
-        try {
-            if (posix()) Files.createDirectories(folder, PosixFilePermissions.asFileAttribute(
-                    PosixFilePermissions.fromString("rwx------")));
-            else Files.createDirectories(folder);
-        } catch (FileAlreadyExistsException e) {
-            // made meanwhile
-        }
-    }
-
-    private boolean posix() { return file.getFileSystem().supportedFileAttributeViews().contains("posix"); }
-
-    private void write(String project, Map<String, ApiKey> keys) throws IOException {
+    private static String serialize(String project, Map<String, ApiKey> keys) {
         ObjectNode root = Reply.JSON.createObjectNode();
         root.put("version", VERSION);
         root.put("project_id", project);
@@ -304,18 +260,7 @@ public final class KeyStore {
             if (k.expires() != null) o.put("expires", k.expires().toString());
             o.put("sha256", k.sha256());
         });
-        Path temp = Files.createTempFile(file.getParent(), "keys", ".tmp");
-        try {
-            if (posix()) Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString("rw-------"));
-            Files.writeString(temp, Reply.JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root));
-            try {
-                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temp);
-        }
+        return Reply.JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root);
     }
 
     /**
@@ -327,15 +272,7 @@ public final class KeyStore {
     private Snapshot read() { return parse(text()); }
 
     /** The file's text, or null if there is none. */
-    private String text() {
-        try {
-            return Files.readString(file, StandardCharsets.UTF_8);
-        } catch (NoSuchFileException e) {
-            return null;
-        } catch (IOException e) {
-            throw new IllegalStateException("couldn't read " + file + ": " + e, e);
-        }
-    }
+    private String text() { return data.read(); }
 
     private Snapshot parse(String text) {
         if (text == null) return Snapshot.EMPTY;
@@ -343,7 +280,7 @@ public final class KeyStore {
             JsonNode root = Reply.JSON.readTree(text);
             int version = root.path("version").asInt(0);
             if (version != VERSION)
-                throw new IllegalStateException(file + " is format " + version + "; this Mauna reads " + VERSION);
+                throw new IllegalStateException(data.path() + " is format " + version + "; this Mauna reads " + VERSION);
             Map<String, ApiKey> byId = new HashMap<>(), byHash = new HashMap<>();
             for (JsonNode o : root.path("keys")) {
                 Set<Scope> scopes = EnumSet.noneOf(Scope.class);
@@ -358,12 +295,12 @@ public final class KeyStore {
                 byHash.put(k.sha256(), k);
             }
             String project = root.path("project_id").asString(null);
-            if (project == null) throw new IllegalStateException(file + " has no project_id");
+            if (project == null) throw new IllegalStateException(data.path() + " has no project_id");
             return new Snapshot(project, Map.copyOf(byId), Map.copyOf(byHash), text);
         } catch (IllegalStateException e) {
             throw e;
         } catch (RuntimeException e) {
-            throw new IllegalStateException(file + " isn't a key file Mauna can read: " + e.getMessage(), e);
+            throw new IllegalStateException(data.path() + " isn't a key file Mauna can read: " + e.getMessage(), e);
         }
     }
 

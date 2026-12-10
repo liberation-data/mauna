@@ -195,6 +195,59 @@ class ListenSessionTest {
         assertEquals(1, stream().fed().size());
     }
 
+    /** What a meter was told. */
+    private static final class Counted implements org.liberationdata.mauna.usage.Usage.Meter {
+        final List<Double> heard = new ArrayList<>();
+        final List<Long> spoke = new ArrayList<>();
+        int served;
+
+        @Override public synchronized void served() { served++; }
+        @Override public synchronized void heard(double seconds) { heard.add(seconds); }
+        @Override public synchronized void spoke(long characters) { spoke.add(characters); }
+    }
+
+    @Test
+    void theAudioHeardIsMeteredOnceWhenTheStreamEndsThoughTheClientThenLeaves() {
+        Counted meter = new Counted();
+        ListenSession s = new ListenSession(engines, "whisper", StreamParams.of(CLIENT), sink, CLOCK, stats,
+                clockNanos::get, Runnable::run, meter);
+        s.open();
+        s.audio(seconds(0.5));
+        s.audio(seconds(0.25));
+        s.control("{\"type\":\"CloseStream\"}");
+        s.closed();
+        assertEquals(List.of(0.75), meter.heard);
+        assertEquals(List.of(), meter.spoke);
+    }
+
+    @Test
+    void aStreamIsServedOnceWhenItOpensAndNotWhenTheEngineRefusesIt() {
+        Counted meter = new Counted();
+        ListenSession s = new ListenSession(engines, "whisper", StreamParams.of(CLIENT), sink, CLOCK, stats,
+                clockNanos::get, Runnable::run, meter);
+        s.open();
+        s.audio(seconds(0.5));
+        s.closed();
+        assertEquals(1, meter.served);
+        engines.failingToListen(new EngineException(EngineException.Reason.NO_ROOM, "no room", null));
+        Counted refused = new Counted();
+        new ListenSession(engines, "whisper", StreamParams.of(CLIENT), sink, CLOCK, stats, clockNanos::get,
+                Runnable::run, refused).open();
+        assertEquals(0, refused.served);
+    }
+
+    @Test
+    void aClientThatLeavesWithoutCloseStreamIsMeteredToo() {
+        Counted meter = new Counted();
+        ListenSession s = new ListenSession(engines, "whisper", StreamParams.of(CLIENT), sink, CLOCK, stats,
+                clockNanos::get, Runnable::run, meter);
+        s.open();
+        s.audio(seconds(1));
+        s.closed();
+        s.closed();
+        assertEquals(List.of(1.0), meter.heard);
+    }
+
     @Test
     void anEmptyBinaryMessageClosesTheStreamToo() {
         ListenSession s = open(CLIENT);

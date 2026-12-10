@@ -314,6 +314,47 @@ class SpeakSessionTest {
         assertEquals(2, ((JsonNode) sink.sent.get(2)).get("sequence_id").asInt());
     }
 
+    /** Characters a meter was told were spoken. */
+    private static final class Counted implements org.liberationdata.mauna.usage.Usage.Meter {
+        final List<Long> spoke = new ArrayList<>();
+        int served;
+
+        @Override public synchronized void served() { served++; }
+        @Override public void heard(double seconds) { throw new AssertionError("a speak session hears nothing"); }
+        @Override public synchronized void spoke(long characters) { spoke.add(characters); }
+    }
+
+    private SpeakSession open(Counted meter) {
+        SpeakSession s = new SpeakSession(engines, "kokoro", "af_heart",
+                SpeakParams.of(Map.of("encoding", List.of("linear16"), "sample_rate", List.of("24000"))), sink, stats,
+                nanos::get, Runnable::run, meter);
+        s.open();
+        return s;
+    }
+
+    @Test
+    void eachFlushSpokenIsMeteredButOneClearedOrClosedIsnt() throws Exception {
+        Counted meter = new Counted();
+        SpeakSession s = open(meter);
+        s.text(speak("Hello."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).done();
+        sink.await(2);
+        assertEquals(List.of(6L), meter.spoke);
+        s.text(speak("Cleared before it ends."));
+        s.text("{\"type\":\"Flush\"}");
+        FakeSpeech cleared = speech(1);
+        s.text("{\"type\":\"Clear\"}");
+        cleared.done();
+        s.text(speak("Closed before it ends."));
+        s.text("{\"type\":\"Flush\"}");
+        FakeSpeech closed = speech(2);
+        s.closed();
+        closed.done();
+        assertEquals(List.of(6L), meter.spoke);
+        assertEquals(1, meter.served, "served once, as it opened");
+    }
+
     @Test
     void closeStopsSpeakingAndCloses() throws Exception {
         SpeakSession s = open();

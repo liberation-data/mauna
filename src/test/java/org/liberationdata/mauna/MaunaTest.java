@@ -12,7 +12,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.liberationdata.mauna.engine.FakeVoiceEngines;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -136,6 +139,31 @@ class MaunaTest {
         mauna.close();
         mauna.close();
         assertFalse(mauna.url().isEmpty());
+    }
+
+    @Test
+    void stoppingTheWatcherLetsATickUnderWayFinishUninterruptedAndWaitsForIt() throws Exception {
+        // A flush interrupted mid-write fails (ClosedByInterruptException), and close's own flush would race it.
+        CountDownLatch ticking = new CountDownLatch(1), release = new CountDownLatch(1);
+        AtomicBoolean interrupted = new AtomicBoolean(), finished = new AtomicBoolean();
+        Mauna.Ticker ticker = new Mauna.Ticker("test", Duration.ofMillis(1), () -> {
+            ticking.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                interrupted.set(true);
+                return;
+            }
+            finished.set(true);
+        });
+        ticking.await();
+        Thread stopper = Thread.ofVirtual().start(ticker::stop);
+        stopper.join(Duration.ofMillis(200));
+        assertTrue(stopper.isAlive(), "stop waits for the tick under way");
+        release.countDown();
+        stopper.join();
+        assertFalse(interrupted.get());
+        assertTrue(finished.get());
     }
 
     @Test

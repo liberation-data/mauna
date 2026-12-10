@@ -23,6 +23,7 @@ import org.liberationdata.mauna.socket.Serial;
 import org.liberationdata.mauna.socket.Sink;
 import org.liberationdata.mauna.stats.Stats;
 import org.liberationdata.mauna.stats.Timing;
+import org.liberationdata.mauna.usage.Usage;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -76,6 +77,7 @@ public final class SpeakSession implements Protocol {
     private final Stats stats;
     private final LongSupplier nanos;
     private final Serial events;
+    private final Usage.Meter meter;
     private final String requestId = UUID.randomUUID().toString();
 
     private State state = State.IDLE;
@@ -99,6 +101,8 @@ public final class SpeakSession implements Protocol {
     private static final class Flush {
         final int sequence;
         final ArrayDeque<String> pieces;
+        /** Its text's length, counted as spoken once it all is. */
+        final long characters;
         long started, firstAudio = -1;
         long samples;
         /**
@@ -110,6 +114,7 @@ public final class SpeakSession implements Protocol {
         Flush(int sequence, List<String> pieces) {
             this.sequence = sequence;
             this.pieces = new ArrayDeque<>(pieces);
+            this.characters = pieces.stream().mapToLong(String::length).sum();
         }
     }
 
@@ -120,12 +125,24 @@ public final class SpeakSession implements Protocol {
      */
     public SpeakSession(VoiceEngines engines, String model, String voice, SpeakParams params, Sink sink, Stats stats,
             LongSupplier nanos) {
-        this(engines, model, voice, params, sink, stats, nanos, Thread::startVirtualThread);
+        this(engines, model, voice, params, sink, stats, nanos, Usage.Meter.NONE);
+    }
+
+    /** As above, metered: served once it opens, and the characters of each flush counted once it is all spoken. */
+    public SpeakSession(VoiceEngines engines, String model, String voice, SpeakParams params, Sink sink, Stats stats,
+            LongSupplier nanos, Usage.Meter meter) {
+        this(engines, model, voice, params, sink, stats, nanos, Thread::startVirtualThread, meter);
     }
 
     /** @param events runs the queue: {@code Runnable::run} makes a test step by step */
     SpeakSession(VoiceEngines engines, String model, String voice, SpeakParams params, Sink sink, Stats stats,
             LongSupplier nanos, Executor events) {
+        this(engines, model, voice, params, sink, stats, nanos, events, Usage.Meter.NONE);
+    }
+
+    SpeakSession(VoiceEngines engines, String model, String voice, SpeakParams params, Sink sink, Stats stats,
+            LongSupplier nanos, Executor events, Usage.Meter meter) {
+        this.meter = Objects.requireNonNull(meter, "meter");
         this.engines = Objects.requireNonNull(engines, "engines");
         this.model = Objects.requireNonNull(model, "model");
         this.voice = voice;
@@ -136,10 +153,11 @@ public final class SpeakSession implements Protocol {
         this.events = new Serial(Objects.requireNonNull(events, "events"));
     }
 
-    /** Sends the opening {@code Metadata}, as Deepgram does. */
+    /** Sends the opening {@code Metadata}, as Deepgram does, and meters the session as served. */
     @Override
     public void open() {
         events.call(() -> {
+            meter.served();
             ObjectNode m = Reply.JSON.createObjectNode();
             m.put("type", "Metadata");
             m.put("request_id", requestId);
@@ -346,6 +364,7 @@ public final class SpeakSession implements Protocol {
 
     /** Answers a flush whose speech is all written. */
     private void flushed(Flush f) {
+        meter.spoke(f.characters);
         if (f.firstAudio >= 0) {
             long now = nanos.getAsLong();
             stats.record(new Timing("speak", model, (double) f.samples / params.sampleRate(),

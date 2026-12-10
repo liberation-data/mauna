@@ -20,6 +20,7 @@ import org.liberationdata.mauna.http.Hashes;
 import org.liberationdata.mauna.http.Reply;
 import org.liberationdata.mauna.stats.Stats;
 import org.liberationdata.mauna.stats.Timing;
+import org.liberationdata.mauna.usage.Usage;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -52,6 +53,11 @@ public final class Prerecorded {
 
     /** Answers one request: its query (each name to its values), its Content-Type (or null), and its body. */
     public Reply handle(Map<String, List<String>> query, String contentType, byte[] body) {
+        return handle(query, contentType, body, Usage.Meter.NONE);
+    }
+
+    /** Answers one request, counting it and the audio it transcribes against {@code meter} if it is answered. */
+    public Reply handle(Map<String, List<String>> query, String contentType, byte[] body, Usage.Meter meter) {
         long began = System.nanoTime();
         ListenParams params;
         Audio audio;
@@ -86,6 +92,8 @@ public final class Prerecorded {
         }
         Duration engine = Duration.ofNanos(System.nanoTime() - engineStart);
         Reply reply = Reply.ok(response(params, model, audio, transcript, body));
+        meter.served();
+        meter.heard(seconds);
         stats.record(new Timing("listen", model, seconds, Duration.ofNanos(System.nanoTime() - began), engine, null,
                 null, true));
         return reply;
