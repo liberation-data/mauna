@@ -49,4 +49,11 @@ class StreamParamsTest {
         assertThrows(IllegalArgumentException.class, () -> StreamParams.of(raw("endpointing", "-1")));
         assertThrows(IllegalArgumentException.class, () -> StreamParams.of(raw("utterance_end_ms", "soon")));
     }
+
+    @Test
+    void millisecondsWrittenAsAFloatAreReadAndAFractionIsNot() {
+        assertEquals(500, StreamParams.of(raw("endpointing", "500.0")).endpointingMs());
+        assertThrows(IllegalArgumentException.class, () -> StreamParams.of(raw("utterance_end_ms", "1000.5")));
+        assertThrows(IllegalArgumentException.class, () -> StreamParams.of(raw("endpointing", "-1.0")));
+    }
 }

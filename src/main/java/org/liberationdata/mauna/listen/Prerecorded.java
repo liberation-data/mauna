@@ -82,7 +82,7 @@ public final class Prerecorded {
         Transcript transcript;
         try {
             transcript = engines.transcribe(model, audio.samples(), audio.sampleRate(), params.language());
-        } catch (RuntimeException e) {   // EngineException, and anything unexpected, which the route answers
+        } catch (RuntimeException | Error e) {   // EngineException, and anything unexpected, which the route answers
             long now = System.nanoTime();
             stats.record(new Timing("listen", model, seconds, Duration.ofNanos(now - began),
                     Duration.ofNanos(now - engineStart), null, null, false));

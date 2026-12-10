@@ -1,5 +1,6 @@
 package org.liberationdata.mauna.speak;
 
+import org.liberationdata.mauna.http.Numbers;
 import java.util.List;
 import java.util.Map;
 
@@ -50,7 +51,7 @@ public record SpeakParams(String model, int sampleRate, float speed, boolean wav
         String rate = first(query, "sample_rate");
         int sampleRate;
         try {
-            sampleRate = rate == null ? DEFAULT_SAMPLE_RATE : Integer.parseInt(rate);
+            sampleRate = rate == null ? DEFAULT_SAMPLE_RATE : Numbers.whole(rate);
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("sample_rate must be a number of hertz, not \"" + rate + "\"");
         }

@@ -100,6 +100,19 @@ class ListenRouteTest {
     }
 
     @Test
+    void anEngineThatDiesOfAnErrorIsA500ThatNamesNoPath() throws Exception {
+        FakeVoiceEngines dying = new FakeVoiceEngines(
+                List.of(new VoiceModel("whisper", Set.of(VoiceModel.Kind.TRANSCRIPTION), true)))
+                .transcribing(s -> { throw new UnsatisfiedLinkError("/opt/private/libwhisper.so"); });
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), dying)) {
+            HttpResponse<String> r = post(m, "/v1/listen", null, WAV);
+            assertEquals(500, r.statusCode());
+            assertEquals("application/json", r.headers().firstValue("Content-Type").orElseThrow());
+            assertFalse(r.body().contains("/opt/private"), r.body());
+        }
+    }
+
+    @Test
     void listenIsPostOnly() throws Exception {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines())) {
             HttpResponse<String> r = HTTP.send(HttpRequest.newBuilder(URI.create(m.url() + "/v1/listen")).build(),
