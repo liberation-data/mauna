@@ -31,6 +31,7 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 - **Audio in:** `linear16` audio frames.
 - **Messages in:** `KeepAlive`, `Finalize` and `CloseStream`.
 - **Messages out:** `Results` (interim and final, with `is_final`, `speech_final` and `from_finalize`), `SpeechStarted` (with `vad_events`), `UtteranceEnd` (with `utterance_end_ms`), an `Error` for a message it can't read, and a closing `Metadata`.
+- **An idle socket:** one that sends no audio and no message for 10 seconds is closed with 1011 and Deepgram's own reason, as Deepgram closes it. Send `KeepAlive` to hold it open.
 - **Parameters:** those of pre-recorded transcription, plus `keyterm`, `interim_results`, `endpointing`, `utterance_end_ms` and `vad_events`.
 
 **Streamed speech: the `/v1/speak` WebSocket.**

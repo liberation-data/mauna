@@ -15,6 +15,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.Test;
@@ -542,5 +545,97 @@ class ListenSessionTest {
         s.binary(seconds(0.9));   // 1.9 s: 1.1 s past the word, an UtteranceEnd were the session still open
         assertEquals(List.of("Results"), sink.types());
         assertEquals(ListenSession.SERVER_ERROR, sink.closeCode);
+    }
+
+    @Test
+    void aSocketSilentForTenSecondsIsClosedAsDeepgramClosesOne() {
+        ListenSession s = open(CLIENT);
+        clockNanos.addAndGet(Duration.ofSeconds(9).toNanos());
+        s.checkIdle();
+        assertEquals(-1, sink.closeCode, "nine seconds is not idle");
+        s.text("{\"type\":\"KeepAlive\"}");   // any message counts, as audio does
+        clockNanos.addAndGet(Duration.ofSeconds(9).toNanos());
+        s.checkIdle();
+        assertEquals(-1, sink.closeCode, "a KeepAlive starts the ten seconds again");
+        s.binary(seconds(0.1));
+        clockNanos.addAndGet(Duration.ofSeconds(10).toNanos());
+        s.checkIdle();
+        assertEquals(ListenSession.SERVER_ERROR, sink.closeCode);
+        assertEquals("Deepgram did not receive audio data or a text message within the timeout window. "
+                + "See https://dpgr.am/net0001", sink.closeReason);   // Deepgram's own, recorded 2026-12-10
+    }
+
+    @Test
+    void afterCloseStreamItWaitsOnTheEngineNotTheClient() {
+        ListenSession s = open(CLIENT);
+        s.text("{\"type\":\"CloseStream\"}");
+        clockNanos.addAndGet(Duration.ofSeconds(60).toNanos());
+        s.checkIdle();
+        assertTrue(sink.closeCode != ListenSession.SERVER_ERROR, "the client is owed the rest of its stream");
+    }
+
+    @Test
+    void aClientWaitingOnASlowEngineIsntIdle() {
+        ListenSession s = open(CLIENT);
+        stream().onFeed(() -> clockNanos.addAndGet(Duration.ofSeconds(11).toNanos()));
+        s.binary(seconds(0.1));
+        s.checkIdle();
+        assertEquals(-1, sink.closeCode, "the client can't send its next message until this one is handled");
+    }
+
+    @Test
+    void aStreamSlowToOpenLeavesTheClientItsTenSeconds() {
+        engines.onListen(() -> clockNanos.addAndGet(Duration.ofSeconds(11).toNanos()));
+        ListenSession s = open(CLIENT);
+        s.checkIdle();
+        assertEquals(-1, sink.closeCode, "the client waits on the open before it sends");
+    }
+
+    @Test
+    void theIdleChecksItSchedulesCloseASilentSocket() {
+        Runnable[] check = new Runnable[1];
+        long[] every = new long[1];
+        ScheduledThreadPoolExecutor idleClock = new ScheduledThreadPoolExecutor(1) {
+            @Override
+            public ScheduledFuture<?> scheduleWithFixedDelay(Runnable r, long first, long delay, TimeUnit unit) {
+                check[0] = r;   // run by hand, on the test's clock
+                every[0] = unit.toMillis(delay);
+                return super.scheduleWithFixedDelay(() -> { }, 1, 1, TimeUnit.HOURS);
+            }
+        };
+        try {
+            ListenSession s = new ListenSession(engines, "whisper", StreamParams.of(CLIENT), sink, CLOCK, stats,
+                    clockNanos::get, Runnable::run, idleClock);
+            s.open();
+            assertEquals(1000, every[0], "checked each second, so closed within a second of the ten");
+            clockNanos.addAndGet(Duration.ofSeconds(10).toNanos());
+            check[0].run();
+            assertEquals(ListenSession.SERVER_ERROR, sink.closeCode);
+            assertTrue(stream().closed());
+        } finally {
+            idleClock.shutdownNow();
+        }
+    }
+
+    @Test
+    void aClientGoneAsTheIdleChecksStartLeavesNoneRunning() {
+        ListenSession[] s = new ListenSession[1];
+        ScheduledFuture<?>[] checks = new ScheduledFuture<?>[1];
+        ScheduledThreadPoolExecutor idleClock = new ScheduledThreadPoolExecutor(1) {
+            @Override
+            public ScheduledFuture<?> scheduleWithFixedDelay(Runnable r, long first, long every, TimeUnit unit) {
+                s[0].closed();   // as Jetty may, from another thread, while the socket's thread opens the session
+                return checks[0] = super.scheduleWithFixedDelay(r, first, every, unit);
+            }
+        };
+        try {
+            s[0] = new ListenSession(engines, "whisper", StreamParams.of(CLIENT), sink, CLOCK, stats, clockNanos::get,
+                    Runnable::run, idleClock);
+            s[0].open();
+            assertTrue(stream().closed());
+            assertTrue(checks[0].isCancelled(), "a check every second for a session that has gone, for ever");
+        } finally {
+            idleClock.shutdownNow();
+        }
     }
 }

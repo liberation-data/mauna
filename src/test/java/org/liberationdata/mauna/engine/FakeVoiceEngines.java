@@ -110,6 +110,13 @@ public final class FakeVoiceEngines implements VoiceEngines {
 
     private final List<FakeStream> streams = new CopyOnWriteArrayList<>();
     private volatile RuntimeException listenFailure;
+    private volatile Runnable onListen = () -> {};
+
+    /** Runs this as each stream opens: a slow engine's open, say. */
+    public FakeVoiceEngines onListen(Runnable action) {
+        this.onListen = action;
+        return this;
+    }
 
     /** Makes {@link #listen} throw this: an {@link EngineException}, or anything else as an engine's bug would. */
     public FakeVoiceEngines failingToListen(RuntimeException failure) {
@@ -172,6 +179,7 @@ public final class FakeVoiceEngines implements VoiceEngines {
     @Override
     public TranscriptionStream listen(String model, ListenOptions options, Consumer<ListenEvent> onEvent) {
         calls.add(new Call("listen", model, options));
+        onListen.run();
         if (listenFailure != null) throw listenFailure;
         known(model, VoiceModel.Kind.TRANSCRIPTION);
         FakeStream s = new FakeStream(options, onEvent);
