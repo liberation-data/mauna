@@ -40,7 +40,8 @@ public final class Main {
             fornax = Fornax.open();
             mauna = Standalone.start(config, fornax);
         } catch (IllegalArgumentException | IllegalStateException e) {
-            // IllegalStateException: a key file this Mauna can't read, which the operator must fix.
+            // IllegalStateException: a key file this Mauna can't read, or a data folder another Mauna is using,
+            // which the operator must fix.
             closeQuietly(fornax);
             System.err.println("mauna: " + e.getMessage());
             System.exit(2);

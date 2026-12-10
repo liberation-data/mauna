@@ -66,7 +66,7 @@ public final class DataFile {
     public String update(UnaryOperator<String> edit) {
         synchronized (CHANGES) {
             try {
-                createFolder();
+                createFolder(file.getParent());
                 try (FileChannel ch = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
                     ch.lock();   // released when the channel closes
                     String now = read();
@@ -81,11 +81,11 @@ public final class DataFile {
         }
     }
 
-    private void createFolder() throws IOException {
-        Path folder = file.getParent();
+    /** Makes Mauna's data folder, readable by its owner only, unless it is there already. */
+    static void createFolder(Path folder) throws IOException {
         if (Files.isDirectory(folder)) return;
         try {
-            if (posix()) Files.createDirectories(folder, PosixFilePermissions.asFileAttribute(
+            if (posix(folder)) Files.createDirectories(folder, PosixFilePermissions.asFileAttribute(
                     PosixFilePermissions.fromString("rwx------")));
             else Files.createDirectories(folder);
         } catch (FileAlreadyExistsException e) {
@@ -93,12 +93,14 @@ public final class DataFile {
         }
     }
 
-    private boolean posix() { return file.getFileSystem().supportedFileAttributeViews().contains("posix"); }
+    private static boolean posix(Path path) {
+        return path.getFileSystem().supportedFileAttributeViews().contains("posix");
+    }
 
     private void write(String text) throws IOException {
         Path temp = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".tmp");
         try {
-            if (posix()) Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString("rw-------"));
+            if (posix(file)) Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString("rw-------"));
             Files.writeString(temp, text);
             try {
                 Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
