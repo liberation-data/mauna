@@ -7,7 +7,6 @@ import java.time.Duration;
 import java.time.InstantSource;
 import java.util.ArrayDeque;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -26,6 +25,7 @@ import org.liberationdata.mauna.http.Reply;
 import org.liberationdata.mauna.socket.Protocol;
 import org.liberationdata.mauna.socket.Serial;
 import org.liberationdata.mauna.socket.Sink;
+import org.liberationdata.mauna.socket.Timers;
 import org.liberationdata.mauna.stats.Stats;
 import org.liberationdata.mauna.usage.Usage;
 import tools.jackson.databind.JsonNode;
@@ -64,12 +64,6 @@ public final class ListenSession implements Protocol {
     static final String IDLE_REASON = "Deepgram did not receive audio data or a text message within the timeout window. "
             + "See https://dpgr.am/net0001";
 
-    /** Checks each open session for idleness once a second: one daemon thread for all of them. */
-    private static final ScheduledExecutorService IDLE_CHECKS = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "mauna-listen-idle");
-        t.setDaemon(true);
-        return t;
-    });
     /** The most arrival times it keeps. */
     static final int MAX_ARRIVALS = 4096;
 
@@ -88,7 +82,7 @@ public final class ListenSession implements Protocol {
     private final long opened;
     /** When the client's last message was handled, or the stream opened: the client could send from then. */
     private long lastHeard;
-    /** Where its idle checks are scheduled: {@link #IDLE_CHECKS}, but for a test. */
+    /** Where its idle checks are scheduled: {@link Timers#SHARED}, but for a test. */
     private final ScheduledExecutorService idleClock;
     private ScheduledFuture<?> idleChecks;
     /** When each fed stretch of audio arrived: its end, in samples, and the time; to time events against it. */
@@ -141,7 +135,7 @@ public final class ListenSession implements Protocol {
     /** @param events runs the queue: {@code Runnable::run} makes a test step by step */
     ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock, Stats stats,
             LongSupplier nanos, Executor events) {
-        this(engines, model, params, sink, clock, stats, nanos, events, IDLE_CHECKS);
+        this(engines, model, params, sink, clock, stats, nanos, events, Timers.SHARED);
     }
 
     /** @param idleClock where its idle checks are scheduled */
@@ -153,7 +147,7 @@ public final class ListenSession implements Protocol {
     /** As above, with a meter too. */
     ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock,
             Stats stats, LongSupplier nanos, Executor events, Usage.Meter meter) {
-        this(engines, model, params, sink, clock, stats, nanos, events, meter, IDLE_CHECKS);
+        this(engines, model, params, sink, clock, stats, nanos, events, meter, Timers.SHARED);
     }
 
     private ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock,
