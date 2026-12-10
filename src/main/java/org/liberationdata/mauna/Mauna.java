@@ -185,8 +185,9 @@ public final class Mauna implements AutoCloseable {
         OriginGuard origins = guard != null ? guard
                 : new LocalOriginGuard(address.isLoopbackAddress(), connector::getLocalPort, config.allowedOrigins());
         ServerWebSocketContainer sockets = ServerWebSocketContainer.ensure(server);
-        // Deepgram closes a listen socket that has had no audio or KeepAlive for about ten seconds.
-        sockets.setIdleTimeout(Duration.ofSeconds(10));
+        // A backstop: a listen session closes its idle socket itself, at 10 s and with Deepgram's 1011 (ListenSession.IDLE).
+        // The speak socket has no check of its own yet, so this is its idle limit; Deepgram's is longer (#53).
+        sockets.setIdleTimeout(Duration.ofSeconds(15));
         sockets.setMaxBinaryMessageSize(1 << 20);
         sockets.setMaxTextMessageSize(64 << 10);
         server.setHandler(new Routes(config, engines, new Authenticator(keys, new AccessTokens(InstantSource.system()),

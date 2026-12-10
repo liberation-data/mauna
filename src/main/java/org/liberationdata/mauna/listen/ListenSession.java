@@ -7,6 +7,10 @@ import java.time.Duration;
 import java.time.InstantSource;
 import java.util.ArrayDeque;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 import java.util.HexFormat;
 import java.util.List;
@@ -52,6 +56,20 @@ public final class ListenSession implements Protocol {
     public static final int NORMAL = 1000;
     /** The server couldn't go on: the engine failed. */
     public static final int SERVER_ERROR = 1011;
+
+    /** How long a socket may go with no audio and no message before it is closed, as Deepgram closes one. */
+    static final Duration IDLE = Duration.ofSeconds(10);
+
+    /** Deepgram's reason for closing an idle socket (NET-0001), word for word. */
+    static final String IDLE_REASON = "Deepgram did not receive audio data or a text message within the timeout window. "
+            + "See https://dpgr.am/net0001";
+
+    /** Checks each open session for idleness once a second: one daemon thread for all of them. */
+    private static final ScheduledExecutorService IDLE_CHECKS = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "mauna-listen-idle");
+        t.setDaemon(true);
+        return t;
+    });
     /** The most arrival times it keeps. */
     static final int MAX_ARRIVALS = 4096;
 
@@ -68,6 +86,11 @@ public final class ListenSession implements Protocol {
     private final LongSupplier nanos;
     private final Serial events;
     private final long opened;
+    /** When the client's last message was handled, or the stream opened: the client could send from then. */
+    private long lastHeard;
+    /** Where its idle checks are scheduled: {@link #IDLE_CHECKS}, but for a test. */
+    private final ScheduledExecutorService idleClock;
+    private ScheduledFuture<?> idleChecks;
     /** When each fed stretch of audio arrived: its end, in samples, and the time; to time events against it. */
     private final ArrayDeque<long[]> arrivals = new ArrayDeque<>();
     private boolean awaitingFirstPartial;
@@ -118,12 +141,24 @@ public final class ListenSession implements Protocol {
     /** @param events runs the queue: {@code Runnable::run} makes a test step by step */
     ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock, Stats stats,
             LongSupplier nanos, Executor events) {
-        this(engines, model, params, sink, clock, stats, nanos, events, Usage.Meter.NONE);
+        this(engines, model, params, sink, clock, stats, nanos, events, IDLE_CHECKS);
+    }
+
+    /** @param idleClock where its idle checks are scheduled */
+    ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock, Stats stats,
+            LongSupplier nanos, Executor events, ScheduledExecutorService idleClock) {
+        this(engines, model, params, sink, clock, stats, nanos, events, Usage.Meter.NONE, idleClock);
     }
 
     /** As above, with a meter too. */
     ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock,
             Stats stats, LongSupplier nanos, Executor events, Usage.Meter meter) {
+        this(engines, model, params, sink, clock, stats, nanos, events, meter, IDLE_CHECKS);
+    }
+
+    private ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock,
+            Stats stats, LongSupplier nanos, Executor events, Usage.Meter meter, ScheduledExecutorService idleClock) {
+        this.idleClock = Objects.requireNonNull(idleClock, "idleClock");
         this.meter = Objects.requireNonNull(meter, "meter");
         this.events = new Serial(Objects.requireNonNull(events, "events"), this::failed);
         this.engines = Objects.requireNonNull(engines, "engines");
@@ -152,11 +187,33 @@ public final class ListenSession implements Protocol {
 
     /** A binary message: audio. An empty one ends the stream, as {@code CloseStream} does. */
     @Override
-    public void binary(ByteBuffer data) { events.call(() -> onAudio(data)); }
+    public void binary(ByteBuffer data) { fromClient(() -> onAudio(data)); }
 
     /** A text message: {@code KeepAlive}, {@code Finalize} or {@code CloseStream}. */
     @Override
-    public void text(String message) { events.call(() -> onControl(message)); }
+    public void text(String message) { fromClient(() -> onControl(message)); }
+
+    /**
+     * Handles a client's message, then starts its idle time again: from when it was handled, not when it came, as the
+     * client can't send its next one while an engine slow to take audio holds this one.
+     */
+    private void fromClient(Runnable message) {
+        events.call(() -> {
+            try {
+                message.run();
+            } finally {
+                lastHeard = nanos.getAsLong();
+            }
+        });
+    }
+
+    /**
+     * Closes the socket with 1011, as Deepgram does, once the client has sent nothing for {@link #IDLE} while it
+     * listens. Not while the stream opens (the client waits on it) nor after {@code CloseStream} (Mauna owes the rest).
+     */
+    void checkIdle() {
+        if (state == State.LISTENING && nanos.getAsLong() - lastHeard >= IDLE.toNanos()) end(SERVER_ERROR, IDLE_REASON);
+    }
 
     /** The client went away: stop transcribing. */
     @Override
@@ -174,6 +231,10 @@ public final class ListenSession implements Protocol {
         }
         state = State.LISTENING;
         meter.served();
+        // Scheduled here, in turn with end(), so an end that comes as the checks start still cancels them. Timed from
+        // now: the client waits on the open before it sends.
+        lastHeard = nanos.getAsLong();
+        idleChecks = idleClock.scheduleWithFixedDelay(() -> events.post(this::checkIdle), 1, 1, TimeUnit.SECONDS);
     }
 
     private void onAudio(ByteBuffer data) {
@@ -368,6 +429,8 @@ public final class ListenSession implements Protocol {
     private void end(Integer code, String reason) {
         if (state == State.ENDED) return;
         state = State.ENDED;
+        ScheduledFuture<?> checks = idleChecks;
+        if (checks != null) checks.cancel(false);
         try {
             summarise();
         } finally {
