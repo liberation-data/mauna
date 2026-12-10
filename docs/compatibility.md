@@ -61,6 +61,7 @@ Parameters Deepgram takes that Mauna doesn't act on are accepted and ignored, as
 - **An unknown message on the speak socket.** Deepgram closes the socket (1008, `DATA-0000`). Mauna answers with a `Warning` and carries on: no client sends one on purpose, and a warning is easier to find the cause of.
 - **The words of an interim `Results`.** Deepgram's carry each word and its timing. Mauna's carry the transcript with an empty `words`: its engines' interim results are text alone.
 - **Speech over REST with no `encoding`.** Deepgram answers in MP3. Mauna doesn't make MP3: it answers `linear16` in a WAV file, whose `Content-Type` says so. Ask for `encoding=linear16` to get the same from both.
+- **A client that stops reading its socket.** Mauna drops it, with no close frame, once 4 MiB of messages wait to be written to it (thousands of `Results`), rather than hold them without limit. A client that sends all its audio before it reads anything may meet this on a long stream: read as you send.
 - **The `message` of a listen socket's `Error`.** Deepgram echoes the whole message it couldn't read. Mauna echoes the first 32 characters, so an error can't be made to carry much of a client's text back.
 
 ## Not supported yet

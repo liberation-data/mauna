@@ -5,6 +5,8 @@ import java.nio.charset.StandardCharsets;
 import org.eclipse.jetty.websocket.api.Callback;
 import org.eclipse.jetty.websocket.api.Session;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import org.liberationdata.mauna.socket.Connections;
 import org.liberationdata.mauna.socket.Protocol;
@@ -29,10 +31,20 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
     /** Close code 1008: the key it opened with was revoked or has expired. */
     private static final int POLICY = 1008;
 
+    /**
+     * The most text, in bytes, sent and not yet written to a client before its socket is closed. Replies are small
+     * (a Warning, a Flushed, a Results), so a client that reads never comes near it; one that keeps sending and never
+     * reads would otherwise grow the server's queue without limit. Audio is bounded apart: a speak session speaks no
+     * more until the audio it sent is written, so it holds at most one piece's audio for a client.
+     */
+    static final long MAX_UNWRITTEN_BYTES = 4 << 20;
+
     private final Function<Sink, Protocol> protocols;
     private final String failure;
     private final String keyId;
     private final Connections connections;
+    private final AtomicLong unwritten = new AtomicLong();
+    private final AtomicBoolean overflowed = new AtomicBoolean();
     private volatile Runnable unregister = () -> {};
     private Protocol protocol;
     private Session session;
@@ -63,7 +75,15 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
         try {
             protocol = protocols.apply(new Sink() {
                 @Override
-                public void text(String json) { session.sendText(json, Callback.NOOP); }
+                public void text(String json) {
+                    if (overflowed.get()) return;
+                    long n = json.getBytes(StandardCharsets.UTF_8).length;
+                    if (unwritten.addAndGet(n) > MAX_UNWRITTEN_BYTES) {
+                        stopReading();
+                        return;
+                    }
+                    session.sendText(json, Callback.from(() -> unwritten.addAndGet(-n), x -> unwritten.addAndGet(-n)));
+                }
 
                 @Override
                 public CompletableFuture<Void> binary(ByteBuffer data) {
@@ -103,6 +123,15 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
         } catch (RuntimeException e) {
             failed(e);
         }
+    }
+
+    /** The client stopped reading what it is sent: dropped, once, rather than queued for without limit. */
+    private void stopReading() {
+        if (!overflowed.compareAndSet(false, true)) return;
+        LOG.log(System.Logger.Level.WARNING, "a client stopped reading its socket; closed it");
+        if (protocol != null) protocol.closed();
+        // Not a close frame: it would wait behind everything the client hasn't read.
+        session.disconnect();
     }
 
     /**
