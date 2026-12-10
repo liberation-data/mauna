@@ -18,7 +18,7 @@ class FakeVoiceEnginesTest {
         engines.transcribing(samples -> new Transcript("heard " + samples.length, null, List.of()));
         float[] audio = {0f, 0f};
         assertEquals("heard 2", engines.transcribe("whisper", audio, 16000, null).text());
-        assertEquals(24000, engines.speak("kokoro", "hi", null, 0).sampleRate());
+        assertEquals(24000, engines.speak("kokoro", "hi", null, 0, 0).sampleRate());
         assertEquals(List.of(new FakeVoiceEngines.Call("transcribe", "whisper", audio),
                 new FakeVoiceEngines.Call("speak", "kokoro", "hi")), engines.calls());
     }
@@ -28,7 +28,7 @@ class FakeVoiceEnginesTest {
         for (Runnable call : List.<Runnable>of(
                 () -> engines.transcribe("nova-3", new float[] {0f}, 16000, null),
                 () -> engines.transcribe("kokoro", new float[] {0f}, 16000, null),
-                () -> engines.speak("whisper", "hi", null, 0))) {
+                () -> engines.speak("whisper", "hi", null, 0, 0))) {
             assertEquals(EngineException.Reason.UNKNOWN_MODEL,
                     assertThrows(EngineException.class, call::run).reason());
         }

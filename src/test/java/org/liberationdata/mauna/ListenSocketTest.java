@@ -210,8 +210,8 @@ class ListenSocketTest {
             @Override public Transcript transcribe(String model, float[] samples, int rate, String language) {
                 return engines.transcribe(model, samples, rate, language);
             }
-            @Override public Audio speak(String model, String text, String voice, float speed) {
-                return engines.speak(model, text, voice, speed);
+            @Override public Audio speak(String model, String text, String voice, float speed, int sampleRate) {
+                return engines.speak(model, text, voice, speed, sampleRate);
             }
             @Override public TranscriptionStream listen(String model, ListenOptions options,
                     Consumer<ListenEvent> onEvent) {

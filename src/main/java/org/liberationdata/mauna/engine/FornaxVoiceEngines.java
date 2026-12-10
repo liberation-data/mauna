@@ -79,10 +79,12 @@ public final class FornaxVoiceEngines implements VoiceEngines {
     }
 
     @Override
-    public Audio speak(String model, String text, String voice, float speed) {
+    public Audio speak(String model, String text, String voice, float speed, int sampleRate) {
         return call(() -> {
             Speech s = speakers.apply(model).speak(text, voice, speed);
-            return new Audio(s.samples(), s.sampleRate());
+            // Fornax4j speaks at the model's own rate: the whole utterance is resampled here, which is clean, as a
+            // chunk at a time wouldn't be.
+            return Resampler.to(new Audio(s.samples(), s.sampleRate()), sampleRate);
         });
     }
 

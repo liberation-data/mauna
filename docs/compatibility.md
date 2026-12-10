@@ -34,7 +34,7 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 **Streamed speech: the `/v1/speak` WebSocket.**
 - **Messages in:** `Speak`, `Flush`, `Clear` and `Close`.
 - **Messages out:** an opening `Metadata`, `linear16` audio, `Flushed`, `Cleared` and `Warning`.
-- **Parameters:** `model`, `encoding` (`linear16`), `sample_rate` (the model's own rate: Mauna doesn't resample yet), `speed` and `container` (`none`).
+- **Parameters:** `model`, `encoding` (`linear16`), `sample_rate` (8000 to 48000: the model's speech is resampled to it), `speed` and `container` (`none`).
 - **Model choice:** a Deepgram voice name such as `aura-2-thalia-en` is spoken by the configured local model.
 
 **Projects and keys.** Every route here takes the master key or an `admin` key.
@@ -56,7 +56,6 @@ Parameters Deepgram takes that Mauna doesn't act on are accepted and ignored, as
 | Compressed audio for pre-recorded transcription (MP3, Opus, FLAC) | #16 |
 | A language hint for a model that detects the language itself | #23 |
 | Choosing any local voice through `model=` | #32 |
-| Speech at a sample rate other than the model's own | #38 |
 
 ## Not planned
 

@@ -123,12 +123,20 @@ class FornaxVoiceEnginesTest {
     void speaks() {
         float[] pcm = {0.5f, -0.5f};
         StubSpeaker s = new StubSpeaker(() -> new Speech(pcm, 24000));
-        Audio got = engines(List.of(), null, s).speak("kokoro", "Hi there.", "af_heart", 1.25f);
+        Audio got = engines(List.of(), null, s).speak("kokoro", "Hi there.", "af_heart", 1.25f, 0);
         assertArrayEquals(pcm, got.samples());
         assertEquals(24000, got.sampleRate());
         assertEquals("Hi there.", s.text);
         assertEquals("af_heart", s.voice);
         assertEquals(1.25f, s.speed);
+    }
+
+    @Test
+    void speaksAtTheRateAskedFor() {
+        StubSpeaker s = new StubSpeaker(() -> new Speech(new float[2400], 24000));
+        Audio got = engines(List.of(), null, s).speak("kokoro", "Hi there.", null, 0, 16000);
+        assertEquals(16000, got.sampleRate());
+        assertEquals(1600, got.samples().length);   // the same 0.1 s
     }
 
     static Stream<Arguments> failures() {
@@ -160,7 +168,7 @@ class FornaxVoiceEnginesTest {
         for (Runnable call : List.<Runnable>of(
                 e::models,
                 () -> e.transcribe("m", new float[] {0f}, 16000, null),
-                () -> e.speak("m", "hi", null, 0))) {
+                () -> e.speak("m", "hi", null, 0, 0))) {
             EngineException got = assertThrows(EngineException.class, call::run);
             assertEquals(reason, got.reason());
             assertSame(thrown, got.getCause());

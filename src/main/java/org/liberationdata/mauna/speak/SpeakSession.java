@@ -293,7 +293,7 @@ public final class SpeakSession implements Protocol {
         state = State.SPEAKING;
         CompletableFuture<Void> c;
         try {
-            c = engines.speakStream(model, text, voice, params.speed(),
+            c = engines.speakStream(model, text, voice, params.speed(), params.sampleRate(),
                     audio -> events.post(() -> audio(number, audio)));
         } catch (Throwable e) {
             // An Error too: it fails this piece like any other failure.
@@ -307,8 +307,8 @@ public final class SpeakSession implements Protocol {
     private void audio(long number, Audio audio) {
         if (number != piece || state != State.SPEAKING) return;
         if (audio.sampleRate() != params.sampleRate()) {
-            // Fornax4j resamples once it streams speech; until then the model's own rate is the one served.
-            fail("this model speaks at " + audio.sampleRate() + " Hz: ask for sample_rate=" + audio.sampleRate(),
+            // The engine resamples to the rate asked for: audio at another would play at the wrong pitch.
+            fail("the engine spoke at " + audio.sampleRate() + " Hz, not the " + params.sampleRate() + " Hz asked for",
                     null);
             return;
         }
