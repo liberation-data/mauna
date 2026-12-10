@@ -49,8 +49,11 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 
 **Models: `GET /v1/models`.** For any valid key or token, as the list of projects is.
 - **`stt`:** each local model that transcribes, its `name`, `canonical_name` and `architecture` all its id, which is what `model=` takes.
-- **`tts`:** each voice of each local model that speaks: `name` the voice, `canonical_name` the `<model>-<voice>` id that `model=` takes, `architecture` the model, `languages` the voice's language and `metadata.tags` `feminine` or `masculine`, where the model says. A model that doesn't list its voices has one entry, by its id.
-- Deepgram's other fields (`uuid`, `version`, `batch`, `streaming`, accents and the like) are left out rather than made up; all are optional in its schema. `include_outdated` is ignored.
+- **`tts`:** each voice of each local model that speaks: `name` the voice's id, `canonical_name` the `<model>-<voice>` id that `model=` takes, `architecture` the model, `languages` the voice's language and `metadata.tags` `feminine` or `masculine`, where the model says. A model that doesn't list its voices has one entry, by its id.
+  - **`metadata.display_name`:** the voice's readable name, for a voice picker, given where the voice id says it, as Deepgram gives it for some voices. A Kokoro-style id (a language letter, `f` or `m`, `_`, then the name in lower case, its words parted by `_`) gives its name with each word capitalised: `af_heart` is `Heart`, `bm_george` is `George`. Any other id has no `display_name`, rather than the id again. Send `canonical_name` back as `model=`, not the display name.
+  - **`metadata.accent`:** what the voice's language says, for English only: `en-US` American, `en-GB` British, `en-AU` Australian, `en-IN` Indian. Other languages, and voices with no language, have none, rather than a guessed one.
+  - `metadata`'s keys are in Deepgram's order (`accent`, `display_name`, `tags`), and a voice with none of them has no `metadata`.
+- Deepgram's other fields (`uuid`, `version`, `batch`, `streaming`, `metadata.age` and the like) are left out rather than made up; all are optional in its schema. `include_outdated` is ignored.
 
 **Projects and keys.** Every route here but the first takes the master key or an `admin` key.
 - `GET /v1/projects`: one project, the data folder's, for any valid key, as Deepgram answers it (clients check a key this way); none without a data folder.

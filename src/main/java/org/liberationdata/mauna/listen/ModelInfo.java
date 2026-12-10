@@ -2,7 +2,11 @@ package org.liberationdata.mauna.listen;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.liberationdata.mauna.engine.Voice;
 import org.liberationdata.mauna.engine.VoiceModel;
 import org.liberationdata.mauna.http.Reply;
@@ -14,6 +18,22 @@ import tools.jackson.databind.node.ObjectNode;
  * names, not UUIDs, so each name's UUID is derived from it and stays the same from one answer to the next.
  */
 public final class ModelInfo {
+
+    /**
+     * A Kokoro-style voice id: a letter for the language and {@code f} or {@code m} for the gender ({@code af},
+     * {@code bm}), then the voice's own name in lower case, its words parted by {@code _}. Only ids of this shape are
+     * made readable; any other has no display name, as nothing else says where its name starts: a Piper
+     * {@code en_US-lessac-medium} is not one.
+     */
+    private static final Pattern KOKORO_ID = Pattern.compile("[a-z][fm]_([a-z][a-z0-9]*(?:_[a-z0-9]+)*)");
+
+    /**
+     * The accent Deepgram's {@code metadata.accent} names for a language tag, lower-cased. Only English, whose regional
+     * tags each name one accent as Deepgram's own voices word it; another language's region says less of how a voice
+     * sounds, so those voices have no accent rather than a guessed one.
+     */
+    private static final Map<String, String> ACCENTS = Map.of(
+            "en-us", "American", "en-gb", "British", "en-au", "Australian", "en-in", "Indian");
 
     private ModelInfo() {}
 
@@ -38,9 +58,12 @@ public final class ModelInfo {
 
     /**
      * {@code GET /v1/models}, as Deepgram's: {@code stt} for the models that transcribe, {@code tts} for each voice of
-     * the models that speak, by the names a client asks for them by ({@code canonical_name}). Only what Mauna knows is
-     * listed; Deepgram's other fields (version, uuid, accent and the like) are optional, so they are left out rather
-     * than made up.
+     * the models that speak, by the names a client asks for them by ({@code canonical_name}). A voice's {@code name}
+     * is its id, as Deepgram's are ({@code thalia}); its {@code metadata.display_name} is the readable name its id says
+     * ({@link #readableName}), as Deepgram gives one for some voices, and its {@code metadata.accent} what its
+     * language says ({@link #accent}). The metadata keys are in Deepgram's order. Only what Mauna knows is listed;
+     * Deepgram's other fields (version, uuid, age and the like) are optional, so they are left out rather than made
+     * up.
      */
     public static ObjectNode listing(List<VoiceModel> models) {
         ObjectNode out = Reply.JSON.createObjectNode();
@@ -54,11 +77,38 @@ public final class ModelInfo {
             for (Voice v : m.voices()) {
                 ObjectNode e = entry(tts, v.id(), ModelChoice.voiceId(m, v), m.id());
                 if (v.language() != null) e.putArray("languages").add(v.language());
+                String accent = accent(v.language());
+                String displayName = readableName(v.id());
                 String tag = "female".equals(v.gender()) ? "feminine" : "male".equals(v.gender()) ? "masculine" : null;
-                if (tag != null) e.putObject("metadata").putArray("tags").add(tag);
+                if (accent == null && displayName == null && tag == null) continue;
+                ObjectNode metadata = e.putObject("metadata");
+                if (accent != null) metadata.put("accent", accent);
+                if (displayName != null) metadata.put("display_name", displayName);
+                if (tag != null) metadata.putArray("tags").add(tag);
             }
         }
         return out;
+    }
+
+    /**
+     * The name a voice picker shows for a voice: a Kokoro-style id's own name, each word capitalised ({@code af_heart}
+     * is {@code Heart}, {@code em_santa_claus} {@code Santa Claus}), so that a list of voices doesn't read as a list of
+     * codes; null for any other id. The model says no more of a voice's name than its id.
+     */
+    static String readableName(String voiceId) {
+        Matcher k = KOKORO_ID.matcher(voiceId);
+        if (!k.matches()) return null;
+        StringBuilder name = new StringBuilder();
+        for (String word : k.group(1).split("_")) {
+            if (!name.isEmpty()) name.append(' ');
+            name.append(word.substring(0, 1).toUpperCase(Locale.ROOT)).append(word.substring(1));
+        }
+        return name.toString();
+    }
+
+    /** The accent a voice's language says ({@link #ACCENTS}), or null where it says none or it has no language. */
+    static String accent(String language) {
+        return language == null ? null : ACCENTS.get(language.toLowerCase(Locale.ROOT));
     }
 
     private static ObjectNode entry(ArrayNode list, String name, String canonicalName, String architecture) {
