@@ -247,9 +247,10 @@ public final class Mauna implements AutoCloseable {
      * The routes: {@code GET /health}, {@code POST /v1/auth/grant} for a short-lived token, {@code POST /v1/listen}
      * for a whole recording, {@code GET /v1/stats} for recent timings, and Deepgram's key routes under
      * {@code /v1/projects} ({@link KeyRoutes}); the last two for the master key, an {@code admin} key, or anyone on a
-     * keyless loopback Mauna, never a token. Every request passes the Host and Origin guard first; {@code /v1} ones
-     * then need a credential, when Mauna has keys, and the scope for what they ask. Not {@code NonBlocking}:
-     * transcription blocks, and each request has a virtual thread of its own to block on.
+     * keyless loopback Mauna, never a token, but for the list of projects, which any valid key or token gets. Every
+     * request passes the Host and Origin guard first; {@code /v1} ones then need a credential, when Mauna has keys,
+     * and the scope for what they ask. Not {@code NonBlocking}: transcription blocks, and each request has a virtual
+     * thread of its own to block on.
      */
     private static final class Routes extends Handler.Abstract {
 
@@ -343,6 +344,13 @@ public final class Mauna implements AutoCloseable {
                 if (!caller.may(listen ? Scope.LISTEN : Scope.SPEAK)) return send(response, callback, forbidden());
                 return listen ? listenSocket(request, response, callback, caller)
                         : speakSocket(request, response, callback, caller);
+            }
+            if (path.equals("/v1/projects") && (method.equals("GET") || method.equals("HEAD"))) {
+                // Any valid key may list, as on Deepgram: clients check a key this way.
+                if (keyRoutes != null) return send(response, callback, keyRoutes.projects());
+                ObjectNode none = Reply.JSON.createObjectNode();
+                none.putArray("projects");   // no data folder, so no project to manage keys in
+                return send(response, callback, Reply.ok(none));
             }
             if (KeyRoutes.routes(path)) {
                 if (!caller.may(Scope.ADMIN)) return send(response, callback, forbidden());

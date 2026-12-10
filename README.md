@@ -96,7 +96,7 @@ mauna keys list
 mauna keys revoke <id>
 ```
 
-Tools written for Deepgram's Manage API work too: `GET /v1/projects`, then `GET` and `POST /v1/projects/{id}/keys`, and `GET` and `DELETE /v1/projects/{id}/keys/{key_id}`, called with the master key or an `admin` key. A user key can mint short-lived tokens (`/v1/auth/grant`) with its `listen` and `speak` scopes: a token never manages keys. Revoking a key, or its expiry, shuts it out within a second, along with its tokens and any socket it opened.
+Tools written for Deepgram's Manage API work too: `GET /v1/projects`, then `GET` and `POST /v1/projects/{id}/keys`, and `GET` and `DELETE /v1/projects/{id}/keys/{key_id}`, called with the master key or an `admin` key; any valid key or token may list the projects, as on Deepgram, where clients check a key that way. A user key can mint short-lived tokens (`/v1/auth/grant`) with its `listen` and `speak` scopes: a token never manages keys. Revoking a key, or its expiry, shuts it out within a second, along with its tokens and any socket it opened.
 
 Once a key has been made, Mauna asks every caller for one, even after the last is revoked or `keys.json` is deleted while it runs, and per-user keys alone let it bind beyond loopback. Deleting `keys.json` while Mauna is stopped makes it keyless again.
 
