@@ -22,7 +22,7 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 - **Tokens:** a short-lived token from `POST /v1/auth/grant`.
 
 **Pre-recorded transcription: `POST /v1/listen`.**
-- **The body** is the audio: a WAV file, or raw `linear16` with `encoding`, `sample_rate` and `channels`.
+- **The body** is the audio: a WAV file, or raw `linear16` with `encoding`, `sample_rate` and `channels`. Other formats (MP3, FLAC, Opus or Vorbis in Ogg, WebM, MP4/M4A, AAC, AIFF) are recognised and refused with a 415 that says what is read. So is a WAV holding anything but PCM or float (μ-law, A-law and MP3 are named), and an `encoding` other than `linear16`. Deepgram's SDKs raise their base API error for a 415, not their bad-request one: catch the base class.
 - **Parameters:** `model`, `language`, `detect_language`, `punctuate`, `smart_format`, `paragraphs` and `replace`.
 - **`language`** goes to a model that takes one. A model that detects the language itself gets none, rather than refusing a request that names one out of habit.
 - **The answer** is Deepgram's: `metadata`, and `results.channels[].alternatives[]` with `transcript`, `confidence` and `words`, plus `paragraphs` when asked for. Confidences are 1.0 for now: the local models don't report them.
@@ -69,7 +69,7 @@ Parameters Deepgram takes that Mauna doesn't act on are accepted and ignored, as
 
 | What | Issue |
 |---|---|
-| Compressed audio for pre-recorded transcription (MP3, Opus, FLAC) | #16 |
+| Compressed audio for pre-recorded transcription (MP3, Opus, FLAC) | #54 |
 | Choosing any local voice through `model=` | #32 |
 
 ## Not planned

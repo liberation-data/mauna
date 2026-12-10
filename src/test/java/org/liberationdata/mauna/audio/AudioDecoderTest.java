@@ -61,10 +61,30 @@ class AudioDecoderTest {
     @Test
     void refusesWhatItCantRead() {
         assertThrows(AudioFormatException.class, () -> AudioDecoder.wav("ID3 not a wav".getBytes()));
-        assertThrows(AudioFormatException.class, () -> AudioDecoder.wav(Wavs.wav(85, 16000, 1, 16, new byte[4])));   // MP3 in WAV
+        assertThrows(UnsupportedAudioException.class, () -> AudioDecoder.wav(Wavs.wav(85, 16000, 1, 16, new byte[4])));   // MP3 in WAV
         assertThrows(AudioFormatException.class, () -> AudioDecoder.wav(Wavs.wav(1, 16000, 1, 12, new byte[4])));
         assertThrows(AudioFormatException.class, () -> AudioDecoder.wav(Arrays.copyOf(Wavs.pcm16(16000, 1, 0f), 20)));
         assertThrows(AudioFormatException.class, () -> AudioDecoder.wav(Wavs.wav(1, 4000, 1, 16, new byte[4])));
+    }
+
+    @Test
+    void namesTheCodecAWavHolds() {
+        java.util.Map.of(6, "A-law", 7, "mu-law", 0x55, "MP3", 2, "format 2").forEach((format, name) -> {
+            String m = assertThrows(UnsupportedAudioException.class,
+                    () -> AudioDecoder.wav(Wavs.wav(format, 8000, 1, 8, new byte[4]))).getMessage();
+            assertTrue(m.startsWith("WAV holding " + name + " isn't read"), m);
+        });
+    }
+
+    @Test
+    void aFrameSyncNeedsALayerOrADTS() {
+        assertEquals("AAC", AudioDecoder.unread(new byte[] {(byte) 0xFF, (byte) 0xF9}));   // MPEG-2 ADTS
+        assertEquals("MP3", AudioDecoder.unread(new byte[] {(byte) 0xFF, (byte) 0xE3}));   // MPEG 2.5 layer III
+        assertEquals("AIFF", AudioDecoder.unread("FORM\0\0\0\0AIFC".getBytes()));
+        assertFalse(AudioDecoder.isFrameSync(new byte[] {(byte) 0xFF, (byte) 0xE0}));   // MPEG 2.5, reserved layer
+        assertFalse(AudioDecoder.isFrameSync(new byte[] {(byte) 0xFF, (byte) 0xC0}));   // only 10 bits of sync
+        assertFalse(AudioDecoder.isFrameSync(new byte[] {(byte) 0xFF}));
+        assertEquals(null, AudioDecoder.unread(new byte[] {(byte) 0xFF, (byte) 0xE0}));
     }
 
     @Test
