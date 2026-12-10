@@ -39,6 +39,44 @@ public final class AudioDecoder {
                 channels, FORMAT_PCM, 16), sampleRate);
     }
 
+    /**
+     * The format the bytes start as, of those Mauna recognises but doesn't read, by its signature: {@code MP3},
+     * {@code FLAC}, {@code Ogg} (Opus or Vorbis), {@code WebM} (or Matroska), {@code MP4} (M4A, AAC), {@code AAC}
+     * (ADTS) or {@code AIFF}; null for none of these. It names what a client sent when it is refused.
+     */
+    public static String unread(byte[] b) {
+        if (b.length >= 4 && ascii(b, 0).equals("fLaC")) return "FLAC";
+        if (b.length >= 4 && ascii(b, 0).equals("OggS")) return "Ogg";
+        if (b.length >= 4 && (b[0] & 0xFF) == 0x1A && (b[1] & 0xFF) == 0x45 && (b[2] & 0xFF) == 0xDF
+                && (b[3] & 0xFF) == 0xA3) return "WebM";
+        if (b.length >= 8 && ascii(b, 4).equals("ftyp")) return "MP4";
+        if (b.length >= 12 && ascii(b, 0).equals("FORM") && (ascii(b, 8).equals("AIFF") || ascii(b, 8).equals("AIFC")))
+            return "AIFF";
+        if (b.length >= 3 && b[0] == 'I' && b[1] == 'D' && b[2] == '3') return "MP3";   // an ID3 tag before the frames
+        if (isFrameSync(b)) return (b[1] & 0xF6) == 0xF0 ? "AAC" : "MP3";   // ADTS has layer 00, MPEG audio not
+        return null;
+    }
+
+    /**
+     * Whether the bytes start with a bare MPEG audio or ADTS frame's sync, which {@link #unread} names too. It is only
+     * 11 bits, which raw samples can start with as well, so unlike a container's signature it doesn't outweigh a
+     * client that says the audio is raw.
+     */
+    public static boolean isFrameSync(byte[] b) {
+        if (b.length < 2 || (b[0] & 0xFF) != 0xFF || (b[1] & 0xE0) != 0xE0) return false;
+        return (b[1] & 0xF6) == 0xF0 || ((b[1] >> 1) & 0x3) != 0;
+    }
+
+    /** A WAV format code's name, for a refusal: the telephone codecs and MP3 are the ones clients send. */
+    private static String formatName(int format) {
+        return switch (format) {
+            case 6 -> "A-law";
+            case 7 -> "mu-law";
+            case 0x55 -> "MP3";
+            default -> "format " + format;
+        };
+    }
+
     /** Whether the bytes start as a WAV file does. */
     public static boolean isWav(byte[] bytes) {
         return bytes.length >= 12 && ascii(bytes, 0).equals("RIFF") && ascii(bytes, 8).equals("WAVE");
@@ -47,7 +85,9 @@ public final class AudioDecoder {
     /**
      * A WAV file's audio.
      *
-     * @throws AudioFormatException for a file that isn't WAV, is cut short, or holds a format other than PCM or float
+     * @throws UnsupportedAudioException for a WAV holding a codec other than PCM or float, such as mu-law, which is
+     *                                    answered with a 415 rather than a 400
+     * @throws AudioFormatException       for a file that isn't WAV, is cut short, or is out of range
      */
     public static Audio wav(byte[] bytes) {
         if (!isWav(bytes)) throw new AudioFormatException("not a WAV file");
@@ -75,7 +115,8 @@ public final class AudioDecoder {
             } else if (id.equals("data")) {
                 if (format < 0) throw new AudioFormatException("the WAV file has no format chunk before its data");
                 if (format != FORMAT_PCM && format != FORMAT_FLOAT)
-                    throw new AudioFormatException("WAV format " + format + " isn't read: send PCM or 32-bit float");
+                    throw new UnsupportedAudioException("WAV holding " + formatName(format)
+                            + " isn't read: send PCM or 32-bit float");
                 if (format == FORMAT_FLOAT ? bits != 32 : bits != 8 && bits != 16 && bits != 24 && bits != 32)
                     throw new AudioFormatException("WAV audio of " + bits + " bits a sample isn't read");
                 if (channels < 1 || channels > 32) throw new AudioFormatException("a WAV file of " + channels + " channels isn't read");

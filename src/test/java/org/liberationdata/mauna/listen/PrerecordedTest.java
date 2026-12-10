@@ -124,12 +124,13 @@ class PrerecordedTest {
         Prerecorded p = new Prerecorded(engines(), null, CLOCK, new Stats());
         assertEquals(400, p.handle(Map.of(), "application/json", "{\"url\":\"http://x\"}".getBytes()).status());
         assertEquals(400, p.handle(Map.of(), "audio/wav", new byte[0]).status());
-        assertEquals(400, p.handle(Map.of(), "audio/mpeg", "ID3...".getBytes()).status());
-        assertEquals(400, p.handle(Map.of("encoding", List.of("opus")), null, new byte[4]).status());
+        assertEquals(415, p.handle(Map.of(), "audio/mpeg", "ID3...".getBytes()).status());
+        assertEquals(415, p.handle(Map.of("encoding", List.of("opus")), null, new byte[4]).status());
+        assertEquals(400, p.handle(Map.of(), "audio/wav", new byte[] {1, 2, 3, 4}).status());   // no known format
         assertEquals(400, p.handle(Map.of("encoding", List.of("linear16")), null, new byte[4]).status());
         assertEquals(400, p.handle(Map.of("sample_rate", List.of("x")), "audio/wav", WAV).status());
         assertEquals(400, p.handle(Map.of(), "audio/wav", Wavs.pcm16(16000, 1)).status());
-        JsonNode err = json(p.handle(Map.of(), "audio/mpeg", "ID3...".getBytes()));
+        JsonNode err = json(p.handle(Map.of(), "audio/wav", new byte[] {1, 2, 3, 4}));
         assertEquals("Bad Request", err.get("err_code").asString());
         assertTrue(err.has("err_msg") && err.has("request_id"));
     }
@@ -160,7 +161,7 @@ class PrerecordedTest {
         Prerecorded p = new Prerecorded(broken, null, CLOCK, stats);
         assertThrows(IllegalStateException.class, () -> p.handle(Map.of(), "audio/wav", WAV));
         // Audio Mauna can't read never reached a model, so it says nothing of one's speed.
-        assertEquals(400, p.handle(Map.of(), "audio/mpeg", "ID3...".getBytes()).status());
+        assertEquals(415, p.handle(Map.of(), "audio/mpeg", "ID3...".getBytes()).status());
         JsonNode whisper = stats.snapshot().get("stats").get(0);
         assertEquals(3, whisper.get("requests").asLong());
         assertEquals(2, whisper.get("failed").asLong());
@@ -215,5 +216,40 @@ class PrerecordedTest {
         org.junit.jupiter.api.Assertions.assertThrows(UnsatisfiedLinkError.class,
                 () -> new Prerecorded(dying, null, CLOCK, stats).handle(Map.of(), "audio/wav", WAV));
         assertTrue(stats.snapshot().toString().contains("\"failed\":1"), stats.snapshot().toString());
+    }
+
+    @Test
+    void compressedAudioIsA415ThatNamesItAndWhatIsRead() {
+        Prerecorded p = new Prerecorded(engines(), null, CLOCK, new Stats());
+        java.util.Map<String, byte[]> samples = new java.util.LinkedHashMap<>();
+        samples.put("MP3", new byte[] {'I', 'D', '3', 4, 0});
+        samples.put("MP3 ", new byte[] {(byte) 0xFF, (byte) 0xFB, (byte) 0x90, 0});   // a bare MPEG-1 layer III frame
+        samples.put("FLAC", "fLaC\0\0\0\"".getBytes());
+        samples.put("Ogg", "OggS\0\2".getBytes());
+        samples.put("WebM", new byte[] {0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 1});
+        samples.put("MP4", new byte[] {0, 0, 0, 0x20, 'f', 't', 'y', 'p', 'M', '4', 'A', ' '});
+        samples.put("AAC", new byte[] {(byte) 0xFF, (byte) 0xF1, 0x50, (byte) 0x80});
+        samples.put("AIFF", "FORM\0\0\0\0AIFF".getBytes());
+        samples.forEach((name, bytes) -> {
+            Reply r = p.handle(Map.of(), null, bytes);
+            assertEquals(415, r.status(), name);
+            assertTrue(r.json().contains(name.strip() + " audio isn't read") && r.json().contains("send WAV"), r.json());
+        });
+        // Raw linear16 that happens to start like a frame header is read as what the client says it is.
+        Reply raw = p.handle(Map.of("encoding", List.of("linear16"), "sample_rate", List.of("16000")), null,
+                new byte[] {(byte) 0xFF, (byte) 0xFB, 0, 0});
+        assertEquals(200, raw.status(), raw.json());
+        // A container's signature is no frame header: it wins over an encoding=linear16 sent out of habit, as WAV's does.
+        Reply flac = p.handle(Map.of("encoding", List.of("linear16"), "sample_rate", List.of("16000")), null,
+                "fLaC\0\0\0\"".getBytes());
+        assertEquals(415, flac.status(), flac.json());
+    }
+
+    @Test
+    void aWavHoldingATelephoneCodecIsA415ThatNamesIt() {
+        Prerecorded p = new Prerecorded(engines(), null, CLOCK, new Stats());
+        Reply r = p.handle(Map.of(), "audio/wav", org.liberationdata.mauna.audio.Wavs.wav(7, 8000, 1, 8, new byte[8]));
+        assertEquals(415, r.status(), r.json());
+        assertTrue(r.json().contains("WAV holding mu-law isn't read"), r.json());
     }
 }

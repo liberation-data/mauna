@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.UUID;
 import org.liberationdata.mauna.audio.AudioDecoder;
 import org.liberationdata.mauna.audio.AudioFormatException;
+import org.liberationdata.mauna.audio.UnsupportedAudioException;
 import org.liberationdata.mauna.engine.Audio;
 import org.liberationdata.mauna.engine.EngineException;
 import org.liberationdata.mauna.engine.Transcript;
@@ -67,6 +68,8 @@ public final class Prerecorded {
             }
             if (body.length == 0) return Reply.badRequest("the body is empty: send the audio as the body");
             audio = decode(params, body);
+        } catch (UnsupportedAudioException e) {
+            return Reply.error(415, "Unsupported Media Type", e.getMessage());
         } catch (IllegalArgumentException e) {
             return Reply.badRequest(e.getMessage());
         }
@@ -102,18 +105,24 @@ public final class Prerecorded {
         return contentType != null && contentType.toLowerCase(Locale.ROOT).strip().startsWith("application/json");
     }
 
+    /** What a refusal says Mauna reads. */
+    private static final String READ = "send WAV, or raw linear16 with encoding=linear16 and sample_rate";
+
     private static Audio decode(ListenParams params, byte[] body) {
         // A WAV's own header wins over encoding and sample_rate, which clients of the streaming API often send too:
         // read as raw linear16, the header would be heard as a click, or refused as part of a frame.
         if (AudioDecoder.isWav(body)) return AudioDecoder.wav(body);
+        // So does a container's signature. A bare frame's sync is weaker: raw linear16 can start like one.
+        String format = AudioDecoder.unread(body);
+        if (format != null && (!"linear16".equals(params.encoding()) || !AudioDecoder.isFrameSync(body)))
+            throw new UnsupportedAudioException(format + " audio isn't read: " + READ);
         if (params.encoding() != null) {
             if (!params.encoding().equals("linear16"))
-                throw new AudioFormatException("encoding " + params.encoding() + " isn't read: send linear16, or WAV");
+                throw new UnsupportedAudioException("encoding " + params.encoding() + " isn't read: " + READ);
             if (params.sampleRate() == 0) throw new AudioFormatException("linear16 audio needs its sample_rate");
             return AudioDecoder.linear16(body, params.sampleRate(), params.channels());
         }
-        throw new AudioFormatException("this audio isn't read: send WAV, or raw linear16 with encoding=linear16 and "
-                + "sample_rate");
+        throw new AudioFormatException("this audio isn't read: " + READ);
     }
 
     private ObjectNode response(ListenParams params, String model, Audio audio, Transcript transcript, byte[] body) {
