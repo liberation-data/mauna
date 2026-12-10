@@ -57,6 +57,7 @@ The streaming engines are Fornax4j library features, useful without Mauna. Mauna
 Mauna aims at a documented subset of Deepgram's listen, speak and pre-recorded APIs, written down in
 [docs/compatibility.md](docs/compatibility.md) and tested against Deepgram's own Python and JavaScript SDKs
 (`./gradlew compatTest`).
+Moving a client over: [docs/switching-from-deepgram.md](docs/switching-from-deepgram.md).
 Its answers are checked against Deepgram's own, recorded once by `scripts/record-golden.sh` into
 `src/test/resources/golden/deepgram`: the transcript, every word and its timing, sentences, and the answer's fields.
 Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram is a trademark of its owner.
