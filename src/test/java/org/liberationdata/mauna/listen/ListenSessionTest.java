@@ -2,6 +2,7 @@ package org.liberationdata.mauna.listen;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -82,6 +84,47 @@ class ListenSessionTest {
         return new Transcript(t, "en", words);
     }
 
+    /**
+     * The language the engine stream was opened with, null to detect, for a socket opened with this query (and a
+     * linear16 stream's own parameters): its model chosen as the socket route chooses it.
+     */
+    private static String languageAsked(Map<String, List<String>> query) {
+        FakeVoiceEngines e = new FakeVoiceEngines(List.of(
+                new VoiceModel("whisper", Set.of(VoiceModel.Kind.TRANSCRIPTION), true)));
+        Map<String, List<String>> q = new HashMap<>(query);
+        q.put("encoding", List.of("linear16"));
+        q.put("sample_rate", List.of("16000"));
+        StreamParams params = StreamParams.of(q);
+        String model = ModelChoice.choose(params.common().model(), null, e.models(), VoiceModel.Kind.TRANSCRIPTION);
+        new ListenSession(e, model, params, new Recorder(), CLOCK, new Stats(), System::nanoTime, Runnable::run).open();
+        return e.streams().get(0).options.language();
+    }
+
+    @Test
+    void noLanguageIsEnglishForADeepgramModelOrNone() {
+        // As Deepgram: English is its models' default; detecting could hear English as another language.
+        assertEquals("en", languageAsked(Map.of("model", List.of("nova-3"))));
+        assertEquals("en", languageAsked(Map.of()));
+        assertEquals("en", languageAsked(Map.of("model", List.of("nova-3"), "detect_language", List.of("false"))));
+    }
+
+    @Test
+    void aLocalModelNamedByItsIdKeepsItsOwnDefault() {
+        assertNull(languageAsked(Map.of("model", List.of("whisper"))));
+    }
+
+    @Test
+    void detectLanguageDetects() {
+        assertNull(languageAsked(Map.of("model", List.of("nova-3"), "detect_language", List.of("true"))));
+        assertNull(languageAsked(Map.of("language", List.of("multi"))));
+    }
+
+    @Test
+    void anExplicitLanguageIsAskedFor() {
+        assertEquals("fr", languageAsked(Map.of("model", List.of("nova-3"), "language", List.of("fr-FR"))));
+        assertEquals("fr", languageAsked(Map.of("model", List.of("whisper"), "language", List.of("fr"))));
+    }
+
     @Test
     void opensTheEngineStreamWithTheClientsOptions() {
         open(CLIENT);
@@ -104,7 +147,7 @@ class ListenSessionTest {
 
     @Test
     void mixesChannelsToMono() {
-        Map<String, List<String>> stereo = new java.util.HashMap<>(CLIENT);
+        Map<String, List<String>> stereo = new HashMap<>(CLIENT);
         stereo.put("channels", List.of("2"));
         ListenSession s = open(stereo);
         s.binary(ByteBuffer.wrap(new byte[8]));
@@ -135,7 +178,7 @@ class ListenSessionTest {
 
     @Test
     void withoutInterimResultsPartialsArentSent() {
-        Map<String, List<String>> q = new java.util.HashMap<>(CLIENT);
+        Map<String, List<String>> q = new HashMap<>(CLIENT);
         q.remove("interim_results");
         open(q);
         stream().emit(new ListenEvent.Partial("hello", 0, 0.5));
@@ -163,7 +206,7 @@ class ListenSessionTest {
         stream().emit(new ListenEvent.SpeechStarted(0.2));
         assertEquals(List.of(), sink.types());
         sink.messages.clear();
-        Map<String, List<String>> q = new java.util.HashMap<>(CLIENT);
+        Map<String, List<String>> q = new HashMap<>(CLIENT);
         q.put("vad_events", List.of("true"));
         FakeVoiceEngines e = new FakeVoiceEngines(List.of(new VoiceModel("whisper", Set.of(VoiceModel.Kind.TRANSCRIPTION), true)));
         new ListenSession(e, "whisper", StreamParams.of(q), sink, CLOCK, stats, clockNanos::get, Runnable::run).open();

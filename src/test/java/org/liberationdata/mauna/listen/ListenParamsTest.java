@@ -76,4 +76,19 @@ class ListenParamsTest {
         for (String bad : List.of("16000.5", "1e99", "0x10"))
             assertThrows(IllegalArgumentException.class, () -> ListenParams.of(Map.of("sample_rate", List.of(bad))), bad);
     }
+
+    @Test
+    void theEngineGetsEnglishWhenNoLanguageIsSaidUnlessALocalModelIsNamed() {
+        assertEquals("en", ListenParams.of(Map.of("model", List.of("nova-3"))).languageFor("whisper"));
+        assertEquals("en", ListenParams.of(Map.of()).languageFor("whisper"));
+        assertNull(ListenParams.of(Map.of("model", List.of("whisper"))).languageFor("whisper"));
+        assertNull(ListenParams.of(Map.of("detect_language", List.of("true"))).languageFor("whisper"));
+        assertNull(ListenParams.of(Map.of("language", List.of("multi"))).languageFor("whisper"));
+        assertEquals("de", ListenParams.of(Map.of("language", List.of("de"))).languageFor("whisper"));
+        assertEquals("fr", ListenParams.of(Map.of("detect_language", List.of("false"), "language", List.of("fr")))
+                .languageFor("whisper"));
+        // An empty language is none; of two, the first counts, as for every parameter.
+        assertEquals("en", ListenParams.of(Map.of("language", List.of(" "))).languageFor("whisper"));
+        assertEquals("fr", ListenParams.of(Map.of("language", List.of("fr", "de"))).languageFor("whisper"));
+    }
 }

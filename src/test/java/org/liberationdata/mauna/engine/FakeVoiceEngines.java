@@ -2,6 +2,7 @@ package org.liberationdata.mauna.engine;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CompletableFuture;
@@ -46,6 +47,11 @@ public final class FakeVoiceEngines implements VoiceEngines {
     private final List<Integer> rates = new CopyOnWriteArrayList<>();
 
     private final List<Float> speeds = new CopyOnWriteArrayList<>();
+
+    private final List<Optional<String>> languages = new CopyOnWriteArrayList<>();
+
+    /** The language each transcribe call asked for, in order: empty to detect it. */
+    public List<Optional<String>> languages() { return new ArrayList<>(languages); }
 
     /** The voice each speech call asked for, null for the model's default, in order. */
     public List<String> voices() { return new ArrayList<>(voices); }
@@ -201,6 +207,7 @@ public final class FakeVoiceEngines implements VoiceEngines {
     @Override
     public Transcript transcribe(String model, float[] samples, int sampleRate, String language) {
         calls.add(new Call("transcribe", model, samples));
+        languages.add(Optional.ofNullable(language));
         known(model, VoiceModel.Kind.TRANSCRIPTION);
         return transcribe.apply(samples);
     }

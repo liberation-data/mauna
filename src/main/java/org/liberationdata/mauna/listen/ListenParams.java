@@ -10,9 +10,12 @@ import java.util.Map;
  * and ignored, as Deepgram ignores ones it doesn't know.
  *
  * @param model          the model asked for: a local model's id, or a Deepgram name that Mauna maps to its default
- * @param language       the language asked for, without its region ({@code en-US} is {@code en}), or null to detect
- *                       it ({@code multi} means detect too)
+ * @param language       the language asked for, without its region ({@code en-US} is {@code en}), or null for none
+ *                       ({@code multi} and {@code detect_language} mean detect it); the engine is asked for
+ *                       {@link #languageFor}
  * @param detectLanguage whether to say which language was heard ({@code detect_language=true})
+ * @param languageUnsaid whether the client gave no {@code language} and didn't ask to detect it: the model's
+ *                       default then decides, English for Deepgram's ({@link #languageFor})
  * @param punctuate      whether the transcript keeps the model's punctuation and capitals ({@code punctuate},
  *                       {@code paragraphs} or {@code smart_format}); Deepgram gives plain lower case without them
  * @param paragraphs     whether to add {@code paragraphs} ({@code paragraphs} or {@code smart_format})
@@ -22,15 +25,30 @@ import java.util.Map;
  * @param sampleRate     the raw audio's rate, or 0 when not given
  * @param channels       the raw audio's channels (1 unless given)
  */
-public record ListenParams(String model, String language, boolean detectLanguage, boolean punctuate, boolean paragraphs,
-        List<Replacement> replacements, List<String> keyterms, String encoding, int sampleRate, int channels) {
+public record ListenParams(String model, String language, boolean detectLanguage, boolean languageUnsaid,
+        boolean punctuate, boolean paragraphs, List<Replacement> replacements, List<String> keyterms, String encoding,
+        int sampleRate, int channels) {
 
     /** One find-and-replace: whole words; a lower-case find matches any case, one with capitals only that case. */
     public record Replacement(String find, String with) {}
 
+    /** The language of Deepgram's models when a client names none, and doesn't ask to detect it. */
+    static final String DEEPGRAM_DEFAULT_LANGUAGE = "en";
+
     public ListenParams {
         replacements = List.copyOf(replacements);
         keyterms = List.copyOf(keyterms);
+    }
+
+    /**
+     * The language to ask the engine for, once {@code chosen} is the model that answers. A client that says nothing of
+     * the language gets English for a Deepgram model's name, or none, as Deepgram gives it: left to detect, the engine
+     * can hear English as another language and transcribe it so. A local model named by its id keeps its own default,
+     * which is to detect. Otherwise {@link #language}.
+     */
+    public String languageFor(String chosen) {
+        if (!languageUnsaid || ModelChoice.namedLocal(model, chosen)) return language;
+        return DEEPGRAM_DEFAULT_LANGUAGE;
     }
 
     /**
@@ -40,12 +58,14 @@ public record ListenParams(String model, String language, boolean detectLanguage
      */
     public static ListenParams of(Map<String, List<String>> query) {
         String language = first(query, "language");
+        boolean languageSaid = language != null;
         if (language != null && language.equalsIgnoreCase("multi")) language = null;
         // Deepgram takes regional tags (en-US, pt-BR); the engines know languages only, and refuse a tag they don't.
         if (language != null) language = language.split("[-_]", 2)[0].toLowerCase(Locale.ROOT);
         String detect = first(query, "detect_language");
         boolean detectLanguage = detect != null && !detect.equalsIgnoreCase("false");
         if (detectLanguage) language = null;
+        boolean languageUnsaid = !languageSaid && !detectLanguage;
         boolean punctuate = flag(query, "punctuate") || flag(query, "smart_format");
         List<Replacement> replacements = query.getOrDefault("replace", List.of()).stream()
                 .filter(r -> !r.isBlank())
@@ -59,8 +79,8 @@ public record ListenParams(String model, String language, boolean detectLanguage
         List<String> keyterms = query.getOrDefault("keyterm", List.of()).stream().filter(k -> !k.isBlank()).toList();
         String encoding = first(query, "encoding");
         boolean paragraphs = flag(query, "paragraphs") || flag(query, "smart_format");
-        return new ListenParams(first(query, "model"), language, detectLanguage, punctuate || paragraphs, paragraphs,
-                replacements, keyterms,
+        return new ListenParams(first(query, "model"), language, detectLanguage, languageUnsaid, punctuate || paragraphs,
+                paragraphs, replacements, keyterms,
                 encoding == null ? null : encoding.toLowerCase(Locale.ROOT), number(query, "sample_rate", 0),
                 number(query, "channels", 1));
     }

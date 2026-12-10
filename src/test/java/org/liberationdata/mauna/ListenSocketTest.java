@@ -104,6 +104,24 @@ class ListenSocketTest {
     }
 
     @Test
+    void noLanguageIsEnglishUnlessALocalModelIsNamed() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            List<String> extras = List.of("&model=nova-3", "&model=whisper", "&detect_language=true", "&language=fr");
+            for (int i = 0; i < extras.size(); i++) {
+                WebSocket ws = HTTP.newWebSocketBuilder()
+                        .buildAsync(URI.create(m.url().replace("http", "ws") + QUERY + extras.get(i)), new Heard())
+                        .join();
+                // One stream at a time, so they come in the order asked.
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (engines.streams().size() <= i && System.nanoTime() < deadline) Thread.sleep(20);
+                ws.sendClose(1000, "").join();
+            }
+            assertEquals(java.util.Arrays.asList("en", null, null, "fr"),
+                    engines.streams().stream().map(s -> s.options.language()).toList());
+        }
+    }
+
+    @Test
     void subprotocolsAreNoKeyForOtherRoutes() throws Exception {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines);
                 java.net.Socket s = new java.net.Socket("127.0.0.1", m.port())) {
