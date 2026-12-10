@@ -164,6 +164,7 @@ public final class SpeakSession implements Protocol {
             m.put("model_name", model);
             m.put("model_version", "");
             m.put("model_uuid", UUID.nameUUIDFromBytes(model.getBytes(StandardCharsets.UTF_8)).toString());
+            m.putArray("additional_model_uuids");   // Deepgram's, for the models a voice uses besides; none here
             sink.text(Reply.JSON.writeValueAsString(m));
         });
     }
