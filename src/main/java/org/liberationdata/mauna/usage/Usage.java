@@ -27,14 +27,16 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * Who used what: requests, audio heard and characters spoken, per day (UTC), per accessor (a per-user key's id,
  * {@code master} or {@code anonymous}) and per endpoint ({@code listen}, {@code speak}). Counted in memory and added to
- * {@code usage.json} in Mauna's data folder now and then ({@link #flush}), under the file's lock, so several Maunas on
- * one folder add up rather than overwrite each other. Without a data folder it is counted in memory only, for as long
+ * {@code usage.json} in Mauna's data folder now and then ({@link #flush}), under the file's lock, re-reading it each
+ * time, so counts are added to what is there rather than overwrite it. One Mauna uses a data folder at a time
+ * ({@link org.liberationdata.mauna.data.FolderLock}). Without a data folder it is counted in memory only, for as long
  * as Mauna runs.
  *
  * <p>A {@code usage.json} it can't use mustn't stop every flush for good, losing the counts when Mauna stops. One that
  * isn't a usage file this Mauna knows (not JSON, no version, or a version-1 file gone bad) is moved aside to
  * {@code usage.json.unreadable-<UTC time>} and a fresh one started. One in a newer format is left as it is, since a
- * newer Mauna on the same folder may be keeping it: this one counts in memory instead, for the days it would keep.
+ * newer Mauna, run on the same folder before or after this one, keeps it: this one counts in memory instead, for the
+ * days it would keep.
  */
 public final class Usage {
 

@@ -25,7 +25,8 @@ import java.util.stream.Collectors;
  * @param speakVoice the voice it speaks in ({@code af_heart} for Kokoro), or null for the model's default; a client
  *                  naming another local model gets that model's default, and one naming {@code <model>-<voice>} that
  *                  voice
- * @param dataDir   where Mauna keeps what outlives a run (per-user keys), or null to keep nothing: no per-user keys
+ * @param dataDir   where Mauna keeps what outlives a run (per-user keys, usage), or null to keep nothing: no per-user
+ *                  keys. One Mauna per data folder at a time: a second on the same folder refuses to start
  * @param maxSocketsPerKey how many sockets a per-user key, with the tokens it minted, may hold open at once, listen and
  *                  speak together; 0 for no limit
  * @param maxSocketsMaster the same for the master key and its tokens, or for anyone when Mauna has no key; 0 for none

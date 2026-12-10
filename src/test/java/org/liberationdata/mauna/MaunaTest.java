@@ -12,11 +12,18 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.liberationdata.mauna.keys.KeysCommand;
 import org.liberationdata.mauna.engine.FakeVoiceEngines;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -175,6 +182,48 @@ class MaunaTest {
     void servesFromTheEnginesItWasGiven() throws Exception {
         try (Mauna mauna = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), ENGINES)) {
             assertSame(ENGINES, mauna.engines());
+        }
+    }
+
+    private static MaunaConfig withData(Path dir, int port) {
+        return new MaunaConfig("127.0.0.1", port, null, null, Set.of(), null, null, dir);
+    }
+
+    @Test
+    void aSecondMaunaOnTheSameDataFolderIsRefused(@TempDir Path dir) throws Exception {
+        try (Mauna _ = Mauna.start(withData(dir, 0), ENGINES)) {
+            IllegalStateException e = assertThrows(IllegalStateException.class,
+                    () -> Mauna.start(withData(dir, 0), ENGINES));
+            assertTrue(e.getMessage().contains("another Mauna is using the data folder " + dir), e.getMessage());
+            assertTrue(e.getMessage().contains("MAUNA_DATA_DIR"), e.getMessage());
+        }
+    }
+
+    @Test
+    void theDataFolderIsFreeOnceClosed(@TempDir Path dir) throws Exception {
+        Mauna.start(withData(dir, 0), ENGINES).close();
+        Mauna.start(withData(dir, 0), ENGINES).close();
+    }
+
+    @Test
+    void aStartThatFailsLetsTheDataFolderGo(@TempDir Path dir) throws Exception {
+        try (ServerSocket taken = new ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+            assertThrows(IOException.class, () -> Mauna.start(withData(dir, taken.getLocalPort()), ENGINES));
+        }
+        Mauna.start(withData(dir, 0), ENGINES).close();
+    }
+
+    @Test
+    void theKeysCommandWorksOnAFolderInUse(@TempDir Path dir) throws Exception {
+        try (Mauna _ = Mauna.start(withData(dir, 0), ENGINES)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            PrintStream print = new PrintStream(out, true, StandardCharsets.UTF_8);
+            assertEquals(0, KeysCommand.run(List.of("create", "--scope", "listen", "--comment", "x"), dir, print,
+                    print));
+            String id = out.toString(StandardCharsets.UTF_8).lines().filter(l -> l.startsWith("id:")).findFirst()
+                    .orElseThrow().substring(3).strip();
+            assertEquals(0, KeysCommand.run(List.of("list"), dir, print, print));
+            assertEquals(0, KeysCommand.run(List.of("revoke", id), dir, print, print));
         }
     }
 }

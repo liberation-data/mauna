@@ -46,6 +46,7 @@ import org.liberationdata.mauna.listen.ModelInfo;
 import org.liberationdata.mauna.listen.Prerecorded;
 import org.liberationdata.mauna.listen.StreamParams;
 import org.liberationdata.mauna.data.DataFile;
+import org.liberationdata.mauna.data.FolderLock;
 import org.liberationdata.mauna.keys.KeyRoutes;
 import org.liberationdata.mauna.keys.KeyStore;
 import org.liberationdata.mauna.socket.Connections;
@@ -76,13 +77,17 @@ public final class Mauna implements AutoCloseable {
     private final VoiceEngines engines;
     private final Ticker watcher;
     private final Usage usage;
+    /** Its hold on the data folder, or null for none. */
+    private final FolderLock folder;
 
-    private Mauna(Server server, ServerConnector connector, VoiceEngines engines, Ticker watcher, Usage usage) {
+    private Mauna(Server server, ServerConnector connector, VoiceEngines engines, Ticker watcher, Usage usage,
+            FolderLock folder) {
         this.server = server;
         this.connector = connector;
         this.engines = engines;
         this.watcher = watcher;
         this.usage = usage;
+        this.folder = folder;
     }
 
     /** How often usage counted in memory is added to the usage file. */
@@ -144,9 +149,11 @@ public final class Mauna implements AutoCloseable {
 
     /**
      * Binds and starts serving from {@code engines}, guarded by the master key and the Host and Origin rules in
-     * {@code config}.
+     * {@code config}. One Mauna per data folder at a time: see {@link #start(MaunaConfig, VoiceEngines, KeyCheck,
+     * OriginGuard)}.
      *
      * @throws IllegalArgumentException for a host that doesn't resolve, or a non-loopback host with no master key
+     * @throws IllegalStateException    if another Mauna is using the data folder, or its key file can't be read
      * @throws IOException if the address can't be bound (a port in use, say)
      */
     public static Mauna start(MaunaConfig config, VoiceEngines engines) throws IOException {
@@ -157,10 +164,15 @@ public final class Mauna implements AutoCloseable {
      * Binds and starts serving, with keys and a guard from whoever runs Mauna: a Fornax4j server passes its own, so a
      * key that opens the server opens Mauna. Nothing past here depends on which started it.
      *
+     * <p>One Mauna per data folder at a time, in this process or any other: Mauna standalone and as a plugin share a
+     * default folder, and two serving one set of keys and usage would each report only part of it. It holds the folder
+     * until {@link #close}; a second refuses to start. The {@code mauna keys} command may still change keys meanwhile.
+     *
      * @param keys  who holds a key, or null for {@code config}'s master key, so a configured key is never dropped; with
      *              neither, loopback only
      * @param guard the Host and Origin rules, or null for Mauna's own ({@link LocalOriginGuard}) from {@code config}
      * @throws IllegalArgumentException for a host that doesn't resolve, or a non-loopback host with no keys
+     * @throws IllegalStateException    if another Mauna is using the data folder, or its key file can't be read
      * @throws IOException if the address can't be bound (a port in use, say)
      */
     public static Mauna start(MaunaConfig config, VoiceEngines engines, KeyCheck keys, OriginGuard guard)
@@ -168,6 +180,18 @@ public final class Mauna implements AutoCloseable {
         java.util.Objects.requireNonNull(engines, "engines");
         if (keys == null && config.masterKey() != null) keys = KeyCheck.master(config.masterKey());
         InetAddress address = resolve(config.host());
+        FolderLock folder = config.dataDir() == null ? null : FolderLock.take(config.dataDir());
+        try {
+            return start(config, engines, keys, guard, address, folder);
+        } catch (IOException | RuntimeException | Error e) {
+            if (folder != null) folder.close();   // free for the next try, once the operator has fixed what failed
+            throw e;
+        }
+    }
+
+    /** {@link #start(MaunaConfig, VoiceEngines, KeyCheck, OriginGuard)} once the data folder, if any, is held. */
+    private static Mauna start(MaunaConfig config, VoiceEngines engines, KeyCheck keys, OriginGuard guard,
+            InetAddress address, FolderLock folder) throws IOException {
         KeyStore store = config.dataDir() == null ? null : new KeyStore(config.dataDir(), InstantSource.system());
         if (!address.isLoopbackAddress() && keys == null && (store == null || !store.inUse())) {
             throw new IllegalArgumentException("Mauna binds to " + config.host() + ", which isn't a loopback address, "
@@ -206,7 +230,7 @@ public final class Mauna implements AutoCloseable {
             throw new IOException("Mauna could not start on " + config.host() + ":" + config.port() + ": " + e.getMessage(), e);
         }
         Mauna mauna = new Mauna(server, connector, engines, store == null ? null : watch(store, connections, usage),
-                usage);
+                usage, folder);
         LOG.log(System.Logger.Level.INFO, "Mauna {0} listening on {1}", version(), mauna.url());
         return mauna;
     }
@@ -229,6 +253,7 @@ public final class Mauna implements AutoCloseable {
         if (watcher != null) watcher.stop();   // first, so no flush of its own runs beside close's
         stopQuietly(server);
         if (usage != null) usage.close();   // after the server, so nothing counted while it stops is lost
+        if (folder != null) folder.close();   // last, once nothing more is written there
     }
 
     private static InetAddress resolve(String host) {
