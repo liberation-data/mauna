@@ -17,7 +17,7 @@ with no second copy on the GPU. It also runs on its own.
 > 8000 to 48000 Hz (24000 unless asked), resampled from the model's own; its audio streams sentence by sentence once Fornax4j streams speech.
 > `POST /v1/speak` answers with the whole text spoken, in a WAV file. Both take Deepgram's voices (`model=aura-2-thalia-en`)
 > or a local one (`model=kokoro-af_heart`); any other `model` is a 400 that names the voices on offer, and
-> `GET /v1/models` lists them all, with each voice's language and gender where the model says.
+> `GET /v1/models` lists them all, with each voice's language, gender, accent and readable name where the model or the voice id says.
 
 ## What it will do
 

@@ -68,12 +68,24 @@ class ModelsRouteTest {
                       {"name": "lfm-audio", "canonical_name": "lfm-audio", "architecture": "lfm-audio"}],
                      "tts": [
                       {"name": "af_heart", "canonical_name": "kokoro-af_heart", "architecture": "kokoro",
-                       "languages": ["en-US"], "metadata": {"tags": ["feminine"]}},
+                       "languages": ["en-US"],
+                       "metadata": {"accent": "American", "display_name": "Heart", "tags": ["feminine"]}},
                       {"name": "bm_george", "canonical_name": "kokoro-bm_george", "architecture": "kokoro",
-                       "languages": ["en-GB"], "metadata": {"tags": ["masculine"]}},
+                       "languages": ["en-GB"],
+                       "metadata": {"accent": "British", "display_name": "George", "tags": ["masculine"]}},
                       {"name": "amy", "canonical_name": "kokoro-amy", "architecture": "kokoro"},
                       {"name": "lfm-audio", "canonical_name": "lfm-audio", "architecture": "lfm-audio"}]}
                     """), got);
+        }
+    }
+
+    @Test
+    void aVoicesMetadataKeysGoOutInDeepgramsOrder() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            // As sent, not as parsed: JSON equality doesn't see key order.
+            String body = send(m, "GET", "/v1/models", null).body();
+            assertTrue(body.contains(
+                    "\"metadata\":{\"accent\":\"American\",\"display_name\":\"Heart\",\"tags\":[\"feminine\"]}"), body);
         }
     }
 
