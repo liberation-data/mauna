@@ -74,8 +74,19 @@ jar {
 }
 
 test {
-    useJUnitPlatform()
+    useJUnitPlatform { excludeTags 'compat' }
     testLogging { events 'failed'; exceptionFormat 'full' }
+}
+
+// Deepgram's own SDKs against Mauna (compat/): needs uv and Node, and downloads the pinned SDKs the first time.
+tasks.register('compatTest', Test) {
+    description = "Runs Deepgram's Python and JavaScript SDKs against Mauna."
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'compat' }
+    testLogging { events 'passed', 'failed'; exceptionFormat 'full'; showStandardStreams = true }
+    outputs.upToDateWhen { false }
 }
 
 // The format check keeps to the house style rather than restyling: no unused imports, no tab indents, no trailing

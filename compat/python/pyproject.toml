@@ -1,0 +1,9 @@
+[project]
+name = "mauna-compat-python"
+version = "0"
+description = "Deepgram's Python SDK run against Mauna: see check.py"
+requires-python = ">=3.10"
+dependencies = ["deepgram-sdk==7.22.0"]
+
+[tool.uv]
+package = false
