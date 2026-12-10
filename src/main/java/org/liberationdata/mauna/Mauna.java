@@ -49,6 +49,7 @@ import org.liberationdata.mauna.keys.KeyRoutes;
 import org.liberationdata.mauna.keys.KeyStore;
 import org.liberationdata.mauna.socket.Connections;
 import org.liberationdata.mauna.socket.Protocol;
+import org.liberationdata.mauna.socket.RefusalLog;
 import org.liberationdata.mauna.socket.Sink;
 import org.liberationdata.mauna.socket.SocketLimit;
 import org.liberationdata.mauna.speak.SpeakParams;
@@ -298,6 +299,7 @@ public final class Mauna implements AutoCloseable {
         private final KeyRoutes keyRoutes;
         private final Connections connections;
         private final SocketLimit limit;
+        private final RefusalLog refusals = new RefusalLog();
         private final Usage usage;
 
         Routes(MaunaConfig config, VoiceEngines engines, Authenticator auth, OriginGuard guard,
@@ -579,9 +581,9 @@ public final class Mauna implements AutoCloseable {
                 String who = caller.keyId() != null ? "key " + caller.keyId()
                         : caller == Principal.ANONYMOUS ? "anyone on this machine (no key)"
                         : "the " + caller.name() + " key";
-                LOG.log(System.Logger.Level.WARNING, who + " holds its limit of " + limit.limit(caller.keyId())
+                refusals.refused(who, who + " holds its limit of " + limit.limit(caller.keyId())
                         + " sockets; refused another (" + (caller.keyId() != null ? "MAUNA_MAX_SOCKETS_PER_KEY"
-                                : "MAUNA_MAX_SOCKETS_MASTER") + ")");
+                                : "MAUNA_MAX_SOCKETS_MASTER") + "); more are summarised once a minute");
                 return send(response, callback, Reply.error(HttpStatus.TOO_MANY_REQUESTS_429, "TOO_MANY_REQUESTS",
                         "This key has as many sockets open as it may; close one first."));
             }

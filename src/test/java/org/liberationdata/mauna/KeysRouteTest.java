@@ -11,12 +11,18 @@ import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.nio.file.Path;
 import java.time.InstantSource;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.liberationdata.mauna.audio.Wavs;
@@ -28,6 +34,7 @@ import org.liberationdata.mauna.engine.VoiceModel;
 import org.liberationdata.mauna.http.Reply;
 import org.liberationdata.mauna.keys.KeyRoutes;
 import org.liberationdata.mauna.keys.KeyStore;
+import org.liberationdata.mauna.socket.RefusalLog;
 import tools.jackson.databind.JsonNode;
 
 class KeysRouteTest {
@@ -472,6 +479,26 @@ class KeysRouteTest {
         }
     }
 
+    /** The warnings the socket limit's refusals log while {@code body} runs, as their messages. */
+    private static List<String> refusalWarningsDuring(Runnable body) {
+        Logger logger = Logger.getLogger(RefusalLog.class.getName());
+        List<String> messages = Collections.synchronizedList(new ArrayList<>());
+        Handler handler = new Handler() {
+            @Override public void publish(LogRecord record) {
+                if (record.getLevel() == Level.WARNING) messages.add(record.getMessage());
+            }
+            @Override public void flush() {}
+            @Override public void close() {}
+        };
+        logger.addHandler(handler);
+        try {
+            body.run();
+        } finally {
+            logger.removeHandler(handler);
+        }
+        return List.copyOf(messages);
+    }
+
     @Test
     void aKeyAndTheTokensItMintedShareItsSocketLimitAndAClosedSocketFreesItsPlace() throws Exception {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit", null, Set.of(), null, null, dir, 2, 3),
@@ -483,11 +510,19 @@ class KeysRouteTest {
                     .asString();
             WebSocket first = (WebSocket) trySocket(m, "Token " + secret);
             assertTrue(trySocket(m, "Bearer " + token) instanceof WebSocket);
-            assertEquals(429, trySocket(m, "Token " + secret), "the key's token took its second place");
-            assertEquals(429, trySocket(m, "Bearer " + token));
-            // the master key has its own
-            for (int i = 0; i < 3; i++) assertTrue(trySocket(m, "Token sekrit") instanceof WebSocket);
-            assertEquals(429, trySocket(m, "Token sekrit"));
+            List<String> warnings = refusalWarningsDuring(() -> {
+                assertEquals(429, trySocket(m, "Token " + secret), "the key's token took its second place");
+                assertEquals(429, trySocket(m, "Bearer " + token));
+                // the master key has its own
+                for (int i = 0; i < 3; i++) assertTrue(trySocket(m, "Token sekrit") instanceof WebSocket);
+                assertEquals(429, trySocket(m, "Token sekrit"));
+            });
+            assertEquals(2, warnings.size(), "a line for each key's first refusal, the rest left to a summary: "
+                    + warnings);
+            assertTrue(warnings.get(0).startsWith("key "), warnings.get(0));
+            assertTrue(warnings.get(1).startsWith("the master key "), warnings.get(1));
+            for (String w : warnings)
+                assertFalse(w.contains(secret) || w.contains(token) || w.contains("sekrit"), "no secret: " + w);
 
             first.sendClose(1000, "").join();
             long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
