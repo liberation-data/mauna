@@ -18,7 +18,7 @@ public interface VoiceEngines {
     /** The models that transcribe or speak, loaded or not. */
     List<VoiceModel> models();
 
-    /** What does the work, and its version, such as {@code Fornax4j 0.3.11}; for stats and bench results. */
+    /** What does the work, and its version, such as {@code Fornax4j 0.3.13}; for stats and bench results. */
     default String describe() { return "unknown"; }
 
     /**
@@ -40,8 +40,10 @@ public interface VoiceEngines {
      * @param model a model id from {@link #models()} that speaks
      * @param voice one of the model's voices, or null for its default
      * @param speed from 0.25 to 4 times its pace, or 0 for the model's own
-     * @param sampleRate the rate wanted, or 0 for the model's own: the engine resamples, so the audio comes at it
-     * @throws EngineException as {@link #transcribe}, and for text the model refuses (blank, or too long)
+     * @param sampleRate the rate wanted, from 8000 to 48000, or 0 for the model's own: the engine resamples, so the
+     *                   audio comes at it
+     * @throws EngineException as {@link #transcribe}, and for text the model refuses (blank, or too long) or a rate
+     *                         outside 8000 to 48000 other than 0
      */
     Audio speak(String model, String text, String voice, float speed, int sampleRate);
 

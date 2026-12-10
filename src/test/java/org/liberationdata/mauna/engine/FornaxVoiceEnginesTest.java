@@ -14,6 +14,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.Test;
 import org.liberationdata.fornax.api.Capability;
 import org.liberationdata.fornax.api.Fornax;
@@ -62,6 +63,7 @@ class FornaxVoiceEnginesTest {
         String text;
         String voice;
         float speed;
+        int sampleRate = -1;
 
         StubSpeaker(Supplier<Speech> answer) { this.answer = answer; }
 
@@ -72,6 +74,10 @@ class FornaxVoiceEnginesTest {
             this.voice = voice;
             this.speed = speed;
             return answer.get();
+        }
+        @Override public Speech speak(String text, String voice, float speed, int sampleRate) {
+            this.sampleRate = sampleRate;
+            return Speaker.super.speak(text, voice, speed, sampleRate);   // Fornax4j's own resampling
         }
     }
 
@@ -130,6 +136,7 @@ class FornaxVoiceEnginesTest {
         assertEquals("Hi there.", s.text);
         assertEquals("af_heart", s.voice);
         assertEquals(1.25f, s.speed);
+        assertEquals(0, s.sampleRate);
     }
 
     @Test
@@ -138,6 +145,17 @@ class FornaxVoiceEnginesTest {
         Audio got = engines(List.of(), null, s).speak("kokoro", "Hi there.", null, 0, 16000);
         assertEquals(16000, got.sampleRate());
         assertEquals(1600, got.samples().length);   // the same 0.1 s
+        assertEquals(16000, s.sampleRate);           // asked of Fornax4j, which resamples
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {7999, 48001, -1})
+    void aRateFornaxRefusesIsABadRequestAndNothingIsSpoken(int rate) {
+        StubSpeaker s = new StubSpeaker(() -> new Speech(new float[2400], 24000));
+        EngineException got = assertThrows(EngineException.class,
+                () -> engines(List.of(), null, s).speak("kokoro", "Hi there.", null, 0, rate));
+        assertEquals(EngineException.Reason.BAD_REQUEST, got.reason());
+        assertNull(s.text);   // refused before the model is asked
     }
 
     @Test
