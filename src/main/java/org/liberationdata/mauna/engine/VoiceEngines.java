@@ -18,7 +18,7 @@ public interface VoiceEngines {
     /** The models that transcribe or speak, loaded or not. */
     List<VoiceModel> models();
 
-    /** What does the work, and its version, such as {@code Fornax4j 0.3.10}; for stats and bench results. */
+    /** What does the work, and its version, such as {@code Fornax4j 0.3.11}; for stats and bench results. */
     default String describe() { return "unknown"; }
 
     /**
@@ -27,7 +27,8 @@ public interface VoiceEngines {
      * @param model      a model id from {@link #models()} that transcribes
      * @param samples    mono samples from -1 to 1
      * @param sampleRate their rate; the engine resamples
-     * @param language   such as {@code en}, or null to detect it
+     * @param language   such as {@code en}, or null to detect it: a hint, given to a model that takes one and left out
+     *                   for one that detects the language itself, as clients send one by habit
      * @throws EngineException for an unknown model, bad audio or language, no memory to load the model, a model not
      *                         loaded where models load only when told to, or a failure in the model or its server
      */
