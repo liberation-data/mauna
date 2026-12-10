@@ -109,7 +109,7 @@ async function streaming(c) {
 
 async function speaking(c) {
   const connection = await c.speak.v1.connect({
-    model: "aura-2-thalia-en", encoding: "linear16", sample_rate: "24000", reconnectAttempts: 0,
+    model: "aura-2-thalia-en", encoding: "linear16", sample_rate: "16000", reconnectAttempts: 0,
   });
   const { got, close } = await session(connection, async (conn, arrival) => {
     // Close once the flush is answered, or after 10 s without it, for the checks below to report.
@@ -124,7 +124,8 @@ async function speaking(c) {
   const messages = got.filter((m) => !isAudio(m));
   const types = messages.map((m) => m.type);
   check("speak socket: Metadata first", types[0] === "Metadata" && !!messages[0].request_id, types);
-  check("speak socket: audio", sizes.reduce((a, b) => a + b, 0) >= (2 * 24000) / 5, sizes);
+  // The scripted engine speaks 0.25 s, at the rate asked for: linear16 at 16 kHz is 2 bytes a sample.
+  check("speak socket: audio at 16 kHz", sizes.reduce((a, b) => a + b, 0) === (2 * 16000) / 4, sizes);
   check("speak socket: Flushed", messages.some((m) => m.type === "Flushed" && m.sequence_id === 0), messages);
   check("speak socket: closed normally", close?.code === 1000, close?.code ?? "still open");
 }

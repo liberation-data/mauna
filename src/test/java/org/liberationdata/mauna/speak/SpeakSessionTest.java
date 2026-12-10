@@ -378,13 +378,24 @@ class SpeakSessionTest {
     }
 
     @Test
-    void audioAtAnotherRateThanAskedClosesSayingWhichToAskFor() throws Exception {
+    void anEngineThatSpeaksAtAnotherRateThanAskedClosesWith1011() throws Exception {
         SpeakSession s = open();
         s.text(speak("Hi."));
         s.text("{\"type\":\"Flush\"}");
-        speech(0).chunk(new Audio(new float[10], 22050));
+        speech(0).chunk(new Audio(new float[10], 22050));   // played at 24 kHz it would be the wrong pitch
         assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
-        assertTrue(sink.closeReason.contains("sample_rate=22050"), sink.closeReason);
+        assertTrue(sink.closeReason.contains("22050 Hz"), sink.closeReason);
+    }
+
+    @Test
+    void theRateAskedForIsTheRateTheEngineIsAskedFor() throws Exception {
+        SpeakSession s = new SpeakSession(engines, "kokoro", "af_heart",
+                SpeakParams.of(Map.of("encoding", List.of("linear16"), "sample_rate", List.of("16000"))), sink, stats,
+                nanos::get, Runnable::run);
+        s.open();
+        s.text(speak("Hi."));
+        s.text("{\"type\":\"Flush\"}");
+        assertEquals(List.of(16000), engines.rates());
     }
 
     @Test

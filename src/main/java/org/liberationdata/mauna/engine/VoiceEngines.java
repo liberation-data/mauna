@@ -39,24 +39,26 @@ public interface VoiceEngines {
      * @param model a model id from {@link #models()} that speaks
      * @param voice one of the model's voices, or null for its default
      * @param speed from 0.25 to 4 times its pace, or 0 for the model's own
+     * @param sampleRate the rate wanted, or 0 for the model's own: the engine resamples, so the audio comes at it
      * @throws EngineException as {@link #transcribe}, and for text the model refuses (blank, or too long)
      */
-    Audio speak(String model, String text, String voice, float speed);
+    Audio speak(String model, String text, String voice, float speed, int sampleRate);
 
     /**
      * Speaks {@code text}, handing its audio to {@code onChunk} as it is made, in order, on one thread. The future
      * completes after the last chunk; cancelling it stops the speech, and no chunk comes after {@code cancel} returns.
-     * Failures complete it exceptionally with an {@link EngineException}.
+     * Failures complete it exceptionally with an {@link EngineException}. Each chunk comes at {@code sampleRate}, as
+     * {@link #speak}'s audio does.
      *
      * <p>An engine that can't stream hands the whole text's audio as one chunk, as Fornax4j's does until it streams
      * speech: correct, only slower to the first sound.
      */
-    default CompletableFuture<Void> speakStream(String model, String text, String voice, float speed,
+    default CompletableFuture<Void> speakStream(String model, String text, String voice, float speed, int sampleRate,
             Consumer<Audio> onChunk) {
         Delivery delivery = new Delivery();
         Thread.startVirtualThread(() -> {
             try {
-                Audio audio = speak(model, text, voice, speed);
+                Audio audio = speak(model, text, voice, speed, sampleRate);
                 delivery.deliver(() -> onChunk.accept(audio));
                 delivery.complete(null);
             } catch (Throwable e) {

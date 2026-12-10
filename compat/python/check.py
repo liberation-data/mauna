@@ -100,7 +100,7 @@ def streaming(c):
 def speaking(c):
     got, errors = [], []
     flushed = threading.Event()
-    with c.speak.v1.connect(model="aura-2-thalia-en", encoding="linear16", sample_rate="24000") as conn:
+    with c.speak.v1.connect(model="aura-2-thalia-en", encoding="linear16", sample_rate="16000") as conn:
         conn.on(EventType.MESSAGE, lambda m: getattr(m, "type", None) == "Flushed" and flushed.set())
         listening = listen_to(conn, got, errors)
         conn.send_text(SpeakV1Text(text="Hello there."))
@@ -112,7 +112,8 @@ def speaking(c):
     audio = b"".join(m for m in got if isinstance(m, bytes))
     types = [getattr(m, "type", None) for m in got if not isinstance(m, bytes)]
     check("speak socket: Metadata first", types[:1] == ["Metadata"] and bool(got[0].request_id), types)
-    check("speak socket: audio", len(audio) >= 2 * 24_000 // 5, len(audio))
+    # The scripted engine speaks 0.25 s, at the rate asked for: linear16 at 16 kHz is 2 bytes a sample.
+    check("speak socket: audio at 16 kHz", len(audio) == 2 * 16_000 // 4, len(audio))
     check("speak socket: Flushed", any(getattr(m, "type", None) == "Flushed" and m.sequence_id == 0 for m in got),
           types)
     check("speak socket: closed normally", closed and not errors, errors or "still open")

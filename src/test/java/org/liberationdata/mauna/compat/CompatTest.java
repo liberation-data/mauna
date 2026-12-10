@@ -110,8 +110,8 @@ class CompatTest {
         }
 
         @Override
-        public Audio speak(String model, String text, String voice, float speed) {
-            int rate = 24_000;
+        public Audio speak(String model, String text, String voice, float speed, int sampleRate) {
+            int rate = sampleRate == 0 ? 24_000 : sampleRate;
             float[] tone = new float[rate / 4];
             for (int i = 0; i < tone.length; i++) tone[i] = (float) (0.2 * Math.sin(2 * Math.PI * 440 * i / rate));
             return new Audio(tone, rate);

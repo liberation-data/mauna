@@ -39,6 +39,8 @@ public final class FakeVoiceEngines implements VoiceEngines {
 
     private final List<String> voices = new CopyOnWriteArrayList<>();
 
+    private final List<Integer> rates = new CopyOnWriteArrayList<>();
+
     /** The voice each whole-text speech call asked for, null for the model's default, in order. */
     public List<String> voices() { return new ArrayList<>(voices); }
 
@@ -152,12 +154,13 @@ public final class FakeVoiceEngines implements VoiceEngines {
     public List<FakeSpeech> speeches() { return List.copyOf(speeches); }
 
     @Override
-    public CompletableFuture<Void> speakStream(String model, String text, String voice, float speed,
+    public CompletableFuture<Void> speakStream(String model, String text, String voice, float speed, int sampleRate,
             Consumer<Audio> onChunk) {
         if (speakStreamFailure instanceof RuntimeException e) throw e;
         if (speakStreamFailure instanceof Error e) throw e;
-        if (!scriptedSpeech) return VoiceEngines.super.speakStream(model, text, voice, speed, onChunk);
+        if (!scriptedSpeech) return VoiceEngines.super.speakStream(model, text, voice, speed, sampleRate, onChunk);
         calls.add(new Call("speakStream", model, text));
+        rates.add(sampleRate);
         FakeSpeech s = new FakeSpeech(text, onChunk);
         speeches.add(s);
         return s.future;
@@ -187,12 +190,16 @@ public final class FakeVoiceEngines implements VoiceEngines {
     }
 
     @Override
-    public Audio speak(String model, String text, String voice, float speed) {
+    public Audio speak(String model, String text, String voice, float speed, int sampleRate) {
         calls.add(new Call("speak", model, text));
         voices.add(voice);
+        rates.add(sampleRate);
         known(model, VoiceModel.Kind.SPEECH);
-        return speak.apply(text);
+        return Resampler.to(speak.apply(text), sampleRate);   // as an engine must
     }
+
+    /** The sample rate each speak call asked for, in order: 0 for the model's own. */
+    public List<Integer> rates() { return new ArrayList<>(rates); }
 
     private void known(String model, VoiceModel.Kind kind) {
         if (models.stream().noneMatch(m -> m.id().equals(model) && m.kinds().contains(kind))) {
