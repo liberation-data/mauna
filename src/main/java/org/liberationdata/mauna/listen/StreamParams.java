@@ -1,5 +1,6 @@
 package org.liberationdata.mauna.listen;
 
+import org.liberationdata.mauna.http.Numbers;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -55,7 +56,7 @@ public record StreamParams(ListenParams common, boolean interim, Integer endpoin
 
     private static Integer milliseconds(String name, String value) {
         try {
-            int ms = Integer.parseInt(value);
+            int ms = Numbers.whole(value);
             if (ms < 0) throw new NumberFormatException();
             return ms;
         } catch (NumberFormatException e) {

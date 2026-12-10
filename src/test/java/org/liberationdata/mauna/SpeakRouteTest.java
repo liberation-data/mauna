@@ -56,10 +56,25 @@ class SpeakRouteTest {
 
     @Test
     void aBodyOverTheCapIsA413ThatSaysTheCap() throws Exception {
-        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines())) {
-            HttpResponse<byte[]> r = post(m, "/v1/speak", null, "{\"text\":\"" + "x".repeat(70_000) + "\"}");
-            assertEquals(413, r.statusCode());
-            assertTrue(new String(r.body()).contains("64 KiB"), new String(r.body()));
+        // Over a raw socket that sends only the headers: Mauna answers before reading the body, so a client still
+        // sending one can see its pipe broken before it reads the answer.
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines());
+                java.net.Socket s = new java.net.Socket("127.0.0.1", m.port())) {
+            s.setSoTimeout(10_000);
+            s.getOutputStream().write(("POST /v1/speak HTTP/1.1\r\nHost: 127.0.0.1:" + m.port()
+                    + "\r\nContent-Type: application/json\r\nContent-Length: 70000\r\n\r\n")
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            s.getOutputStream().flush();
+            java.io.BufferedReader in = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(s.getInputStream(), java.nio.charset.StandardCharsets.US_ASCII));
+            String status = in.readLine();
+            assertTrue(status.startsWith("HTTP/1.1 413 "), status);
+            StringBuilder rest = new StringBuilder();   // the headers, then the JSON body, which ends with }
+            for (String line = in.readLine(); line != null; line = in.readLine()) {
+                rest.append(line).append('\n');
+                if (line.endsWith("}")) break;
+            }
+            assertTrue(rest.toString().contains("the body is over 64 KiB"), rest.toString());
         }
     }
 

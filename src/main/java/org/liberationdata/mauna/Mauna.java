@@ -403,8 +403,9 @@ public final class Mauna implements AutoCloseable {
                 try {
                     reply = prerecorded.handle(query, request.getHeaders().get(HttpHeader.CONTENT_TYPE), body,
                             meter(caller, "listen"));
-                } catch (RuntimeException e) {
-                    // Jetty's error page would show the client the message, which may name paths on this machine.
+                } catch (RuntimeException | Error e) {
+                    // Jetty's error page would show the client the message, which may name paths on this machine;
+                    // an Error too (a native library failing to link).
                     LOG.log(System.Logger.Level.ERROR, "a listen request failed", e);
                     reply = Reply.error(HttpStatus.INTERNAL_SERVER_ERROR_500, "Internal Server Error",
                             "transcription failed; the server's log says why");

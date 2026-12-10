@@ -44,4 +44,12 @@ class SpeakParamsTest {
         assertThrows(IllegalArgumentException.class, () -> SpeakParams.rest(Map.of("container", List.of("ogg"))));
         assertThrows(IllegalArgumentException.class, () -> SpeakParams.rest(Map.of("encoding", List.of("mp3"))));
     }
+
+    @Test
+    void aSampleRateWrittenAsAFloatIsReadAndAFractionIsNot() {
+        assertEquals(16000, SpeakParams.of(java.util.Map.of("sample_rate", java.util.List.of("16000.0"))).sampleRate());
+        assertEquals(16000, SpeakParams.rest(java.util.Map.of("sample_rate", java.util.List.of("16000.0"))).sampleRate());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> SpeakParams.of(java.util.Map.of("sample_rate", java.util.List.of("16000.5"))));
+    }
 }

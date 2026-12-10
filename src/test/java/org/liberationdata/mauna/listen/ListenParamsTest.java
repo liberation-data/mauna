@@ -67,4 +67,13 @@ class ListenParamsTest {
     void refusesANumberThatIsnt() {
         assertThrows(IllegalArgumentException.class, () -> ListenParams.of(Map.of("sample_rate", List.of("fast"))));
     }
+
+    @Test
+    void aWholeNumberWrittenAsAFloatIsReadAsOneAndAFractionIsNot() {
+        // Deepgram's Python SDK types sample_rate as a float, so it may send 16000.0.
+        assertEquals(16000, ListenParams.of(Map.of("sample_rate", List.of("16000.0"))).sampleRate());
+        assertEquals(2, ListenParams.of(Map.of("channels", List.of("2.00"))).channels());
+        for (String bad : List.of("16000.5", "1e99", "0x10"))
+            assertThrows(IllegalArgumentException.class, () -> ListenParams.of(Map.of("sample_rate", List.of(bad))), bad);
+    }
 }

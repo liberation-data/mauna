@@ -1,5 +1,6 @@
 package org.liberationdata.mauna.listen;
 
+import org.liberationdata.mauna.http.Numbers;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -80,7 +81,7 @@ public record ListenParams(String model, String language, boolean detectLanguage
         String v = first(query, name);
         if (v == null) return otherwise;
         try {
-            return Integer.parseInt(v);
+            return Numbers.whole(v);
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException(name + " must be a whole number, not \"" + v + "\"");
         }

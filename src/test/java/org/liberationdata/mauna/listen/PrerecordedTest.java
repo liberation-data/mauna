@@ -204,4 +204,16 @@ class PrerecordedTest {
             assertEquals(0, refused.heard);
         }
     }
+
+    @Test
+    void anErrorFromTheEngineIsRecordedAsAFailureAndRethrown() {
+        org.liberationdata.mauna.engine.FakeVoiceEngines dying = new org.liberationdata.mauna.engine.FakeVoiceEngines(
+                List.of(new org.liberationdata.mauna.engine.VoiceModel("whisper",
+                        java.util.Set.of(org.liberationdata.mauna.engine.VoiceModel.Kind.TRANSCRIPTION), true)))
+                .transcribing(s -> { throw new UnsatisfiedLinkError("libwhisper"); });
+        Stats stats = new Stats();
+        org.junit.jupiter.api.Assertions.assertThrows(UnsatisfiedLinkError.class,
+                () -> new Prerecorded(dying, null, CLOCK, stats).handle(Map.of(), "audio/wav", WAV));
+        assertTrue(stats.snapshot().toString().contains("\"failed\":1"), stats.snapshot().toString());
+    }
 }
