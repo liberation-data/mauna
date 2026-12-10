@@ -1,0 +1,10 @@
+{
+  "name": "mauna-compat-js",
+  "private": true,
+  "description": "Deepgram's JavaScript SDK run against Mauna: see check.mjs",
+  "type": "module",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@deepgram/sdk": "5.22.0"
+  }
+}

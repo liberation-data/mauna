@@ -1,0 +1,69 @@
+# Compatibility
+
+Mauna answers a subset of Deepgram's API, in Deepgram's own shapes, so a Deepgram client can use it by changing only its base URL and key. This page says which subset.
+
+Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram is a trademark of its owner.
+
+## How it is checked
+
+- **Deepgram's SDKs.** `./gradlew compatTest` runs Deepgram's Python SDK (`compat/python`) and JavaScript SDK (`compat/js`), at pinned versions, against a Mauna on a scripted engine. Each script uses the SDK as a Deepgram client would and checks every answer's fields, since both SDKs read answers leniently and skip a socket message they can't read. It needs [uv](https://docs.astral.sh/uv/) and Node, and fetches the SDKs the first time.
+- **Deepgram's answers.** `scripts/record-golden.sh` recorded Deepgram's own answers to pre-recorded requests once, into `src/test/resources/golden/deepgram`. `GoldenTest` compares Mauna's transcript, words and their timings, sentences and fields with them.
+
+| SDK | Version tested |
+|---|---|
+| Python, `deepgram-sdk` | 7.22.0 |
+| JavaScript, `@deepgram/sdk` | 5.22.0 |
+
+## Supported
+
+**Authentication.** Every request takes `Authorization: Token <key>` or `Bearer <token>`. A socket takes either as a subprotocol too.
+- **Keys:** the master key, or a per-user key.
+- **Tokens:** a short-lived token from `POST /v1/auth/grant`.
+
+**Pre-recorded transcription: `POST /v1/listen`.**
+- **The body** is the audio: a WAV file, or raw `linear16` with `encoding`, `sample_rate` and `channels`.
+- **Parameters:** `model`, `language`, `detect_language`, `punctuate`, `smart_format`, `paragraphs` and `replace`.
+- **The answer** is Deepgram's: `metadata`, and `results.channels[].alternatives[]` with `transcript`, `confidence` and `words`, plus `paragraphs` when asked for. Confidences are 1.0 for now: the local models don't report them.
+
+**Live transcription: the `/v1/listen` WebSocket.**
+- **Audio in:** `linear16` audio frames.
+- **Messages in:** `KeepAlive`, `Finalize` and `CloseStream`.
+- **Messages out:** `Results` (interim and final, with `is_final`, `speech_final` and `from_finalize`), `SpeechStarted` (with `vad_events`), `UtteranceEnd` (with `utterance_end_ms`), an `Error` for a message it can't read, and a closing `Metadata`.
+- **Parameters:** those of pre-recorded transcription, plus `keyterm`, `interim_results`, `endpointing`, `utterance_end_ms` and `vad_events`.
+
+**Streamed speech: the `/v1/speak` WebSocket.**
+- **Messages in:** `Speak`, `Flush`, `Clear` and `Close`.
+- **Messages out:** an opening `Metadata`, `linear16` audio, `Flushed`, `Cleared` and `Warning`.
+- **Parameters:** `model`, `encoding` (`linear16`), `sample_rate` (the model's own rate: Mauna doesn't resample yet), `speed` and `container` (`none`).
+- **Model choice:** a Deepgram voice name such as `aura-2-thalia-en` is spoken by the configured local model.
+
+**Projects and keys.** Every route here takes the master key or an `admin` key.
+- `GET /v1/projects` and `GET /v1/projects/{id}`: one project, the data folder's.
+- `GET` and `POST /v1/projects/{id}/keys`: a scope may be Deepgram's `member`, `admin` or `owner`, or Mauna's own `listen` or `speak`, with an expiry.
+- `GET` and `DELETE /v1/projects/{id}/keys/{key_id}`.
+
+**Usage: `GET /v1/projects/{id}/usage/breakdown`.**
+- **Parameters:** `start`, `end`, `grouping` (`accessor` or `endpoint`), `accessor` and `endpoint`.
+- **Counts:** requests, hours of audio transcribed, and characters spoken.
+
+Parameters Deepgram takes that Mauna doesn't act on are accepted and ignored, as Deepgram ignores ones it doesn't know. The usage breakdown is the exception: there Mauna refuses any parameter but its own five, rather than answer as if it had applied a filter.
+
+## Not supported yet
+
+| What | Issue |
+|---|---|
+| Speech over REST, `POST /v1/speak` | #36 |
+| Compressed audio for pre-recorded transcription (MP3, Opus, FLAC) | #16 |
+| A language hint for a model that detects the language itself | #23 |
+| Choosing any local voice through `model=` | #32 |
+| Speech at a sample rate other than the model's own | #38 |
+
+## Not planned
+
+- **Audio intelligence:** summaries, topics, intents and sentiment.
+- **Diarisation and redaction.**
+- **Callbacks.**
+- **Fetching audio from a URL:** Mauna takes the audio itself.
+- **The Voice Agent API.**
+- **Flux (`/v2/listen`).**
+- **Billing, members and invitations.**
