@@ -2,6 +2,7 @@ package org.liberationdata.mauna.http;
 
 import java.util.Objects;
 import java.util.UUID;
+import org.liberationdata.mauna.engine.EngineException;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -32,4 +33,14 @@ public record Reply(int status, String json) {
 
     /** A 400: the request is the client's to fix. */
     public static Reply badRequest(String message) { return error(400, "Bad Request", message); }
+
+    /** What an engine's failure means to the client: its own fault, the server busy, or the server broken. */
+    public static Reply failure(EngineException e) {
+        return switch (e.reason()) {
+            case UNKNOWN_MODEL, BAD_REQUEST -> badRequest(e.getMessage());
+            case NO_ROOM, NOT_LOADED -> error(503, "Service Unavailable", e.getMessage());
+            case FAILED -> error(500, "Internal Server Error", "the model failed: " + e.getMessage());
+            case UNSUPPORTED -> error(501, "Not Implemented", e.getMessage());
+        };
+    }
 }

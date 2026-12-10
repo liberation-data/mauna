@@ -1,0 +1,89 @@
+package org.liberationdata.mauna;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.liberationdata.mauna.engine.Audio;
+import org.liberationdata.mauna.engine.FakeVoiceEngines;
+import org.liberationdata.mauna.engine.VoiceModel;
+
+/** {@code POST /v1/speak} over HTTP: the route around {@link org.liberationdata.mauna.speak.SpeechRequest}. */
+class SpeakRouteTest {
+
+    private static final HttpClient HTTP = HttpClient.newHttpClient();
+
+    private static FakeVoiceEngines engines() {
+        return new FakeVoiceEngines(List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)))
+                .speaking(t -> new Audio(new float[2400], 24000));
+    }
+
+    private static HttpResponse<byte[]> post(Mauna m, String path, String auth, String body) throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(m.url() + path))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
+        if (auth != null) b.header("Authorization", auth);
+        return HTTP.send(b.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    @Test
+    void speaksAWavOverHttp() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines())) {
+            HttpResponse<byte[]> r = post(m, "/v1/speak?model=aura-2-thalia-en&sample_rate=16000", "Token sekrit",
+                    "{\"text\":\"Hello there.\"}");
+            assertEquals(200, r.statusCode());
+            assertEquals("audio/wav", r.headers().firstValue("Content-Type").orElseThrow());
+            assertEquals("kokoro", r.headers().firstValue("dg-model-name").orElseThrow());
+            assertEquals(44 + 2 * 1600, r.body().length);   // 0.1 s at 16 kHz
+        }
+    }
+
+    @Test
+    void itNeedsAKeyAndTheSpeakScopeAndAPost() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines())) {
+            assertEquals(401, post(m, "/v1/speak", null, "{\"text\":\"Hi\"}").statusCode());
+            HttpResponse<String> get = HTTP.send(HttpRequest.newBuilder(URI.create(m.url() + "/v1/speak"))
+                    .header("Authorization", "Token sekrit").build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(405, get.statusCode());
+            assertEquals("POST", get.headers().firstValue("Allow").orElseThrow());
+        }
+    }
+
+    @Test
+    void aBodyOverTheCapIsA413ThatSaysTheCap() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines())) {
+            HttpResponse<byte[]> r = post(m, "/v1/speak", null, "{\"text\":\"" + "x".repeat(70_000) + "\"}");
+            assertEquals(413, r.statusCode());
+            assertTrue(new String(r.body()).contains("64 KiB"), new String(r.body()));
+        }
+    }
+
+    @Test
+    void anEngineThatDiesOfAnErrorIsA500ThatNamesNoPath() throws Exception {
+        FakeVoiceEngines dying = new FakeVoiceEngines(
+                List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)))
+                .speaking(t -> { throw new UnsatisfiedLinkError("/opt/private/libspeak.so"); });
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), dying)) {
+            HttpResponse<byte[]> r = post(m, "/v1/speak", null, "{\"text\":\"Hi\"}");
+            assertEquals(500, r.statusCode());
+            assertEquals("application/json", r.headers().firstValue("Content-Type").orElseThrow());
+            assertTrue(new String(r.body()).contains("err_msg"), new String(r.body()));
+            assertTrue(!new String(r.body()).contains("/opt/private"), new String(r.body()));
+        }
+    }
+
+    @Test
+    void aRefusalIsDeepgramsJsonError() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines())) {
+            HttpResponse<byte[]> r = post(m, "/v1/speak?encoding=mp3", null, "{\"text\":\"Hi\"}");
+            assertEquals(400, r.statusCode());
+            assertEquals("application/json", r.headers().firstValue("Content-Type").orElseThrow());
+            assertTrue(new String(r.body()).contains("err_msg"));
+        }
+    }
+}

@@ -75,7 +75,7 @@ public final class Prerecorded {
         try {
             model = ModelChoice.choose(params.model(), configuredModel, engines.models(), VoiceModel.Kind.TRANSCRIPTION);
         } catch (EngineException e) {
-            return failure(e);
+            return Reply.failure(e);
         }
         double seconds = (double) audio.samples().length / audio.sampleRate();
         long engineStart = System.nanoTime();
@@ -86,7 +86,7 @@ public final class Prerecorded {
             long now = System.nanoTime();
             stats.record(new Timing("listen", model, seconds, Duration.ofNanos(now - began),
                     Duration.ofNanos(now - engineStart), null, null, false));
-            if (e instanceof EngineException ee) return failure(ee);
+            if (e instanceof EngineException ee) return Reply.failure(ee);
             throw e;
         }
         Duration engine = Duration.ofNanos(System.nanoTime() - engineStart);
@@ -114,16 +114,6 @@ public final class Prerecorded {
         }
         throw new AudioFormatException("this audio isn't read: send WAV, or raw linear16 with encoding=linear16 and "
                 + "sample_rate");
-    }
-
-    /** An engine's failure as Deepgram's API would say it. */
-    public static Reply failure(EngineException e) {
-        return switch (e.reason()) {
-            case UNKNOWN_MODEL, BAD_REQUEST -> Reply.badRequest(e.getMessage());
-            case NO_ROOM, NOT_LOADED -> Reply.error(503, "Service Unavailable", e.getMessage());
-            case FAILED -> Reply.error(500, "Internal Server Error", "the model failed: " + e.getMessage());
-            case UNSUPPORTED -> Reply.error(501, "Not Implemented", e.getMessage());
-        };
     }
 
     private ObjectNode response(ListenParams params, String model, Audio audio, Transcript transcript, byte[] body) {

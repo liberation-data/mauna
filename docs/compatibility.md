@@ -39,6 +39,11 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 - **Parameters:** `model`, `encoding` (`linear16`), `sample_rate` (8000 to 48000: the model's speech is resampled to it), `speed` and `container` (`none`).
 - **Model choice:** a Deepgram voice name such as `aura-2-thalia-en` is spoken by the configured local model.
 
+**Speech: `POST /v1/speak`.**
+- **The body** is `{"text": "..."}`: up to 2000 characters.
+- **The answer** is the text spoken, as `linear16` in a WAV file (`audio/wav`), or raw with `container=none` (`audio/l16`), with Deepgram's `dg-model-name`, `dg-model-uuid`, `dg-char-count` and `dg-request-id` headers.
+- **Parameters:** `model`, `encoding` (`linear16`), `container` (`wav` or `none`), `sample_rate` (8000 to 48000) and `speed`. The model is chosen as the speak socket chooses it.
+
 **Projects and keys.** Every route here takes the master key or an `admin` key.
 - `GET /v1/projects` and `GET /v1/projects/{id}`: one project, the data folder's.
 - `GET` and `POST /v1/projects/{id}/keys`: a scope may be Deepgram's `member`, `admin` or `owner`, or Mauna's own `listen` or `speak`, with an expiry.
@@ -54,13 +59,13 @@ Parameters Deepgram takes that Mauna doesn't act on are accepted and ignored, as
 
 - **An unknown message on the speak socket.** Deepgram closes the socket (1008, `DATA-0000`). Mauna answers with a `Warning` and carries on: no client sends one on purpose, and a warning is easier to find the cause of.
 - **The words of an interim `Results`.** Deepgram's carry each word and its timing. Mauna's carry the transcript with an empty `words`: its engines' interim results are text alone.
+- **Speech over REST with no `encoding`.** Deepgram answers in MP3. Mauna doesn't make MP3: it answers `linear16` in a WAV file, whose `Content-Type` says so. Ask for `encoding=linear16` to get the same from both.
 - **The `message` of a listen socket's `Error`.** Deepgram echoes the whole message it couldn't read. Mauna echoes the first 32 characters, so an error can't be made to carry much of a client's text back.
 
 ## Not supported yet
 
 | What | Issue |
 |---|---|
-| Speech over REST, `POST /v1/speak` | #36 |
 | Compressed audio for pre-recorded transcription (MP3, Opus, FLAC) | #16 |
 | Choosing any local voice through `model=` | #32 |
 

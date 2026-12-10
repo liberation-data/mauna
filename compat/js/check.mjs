@@ -130,6 +130,16 @@ async function speaking(c) {
   check("speak socket: closed normally", close?.code === 1000, close?.code ?? "still open");
 }
 
+async function speakRest(c) {
+  const response = await c.speak.v1.audio.generate({
+    text: "Hello there.", model: "aura-2-thalia-en", encoding: "linear16", container: "wav", sample_rate: 16000,
+  });
+  const audio = Buffer.from(await response.arrayBuffer());
+  // The scripted engine speaks 0.25 s: at 16 kHz, a 44-byte WAV header and 8000 bytes of linear16.
+  check("speak: a WAV at 16 kHz", audio.toString("ascii", 0, 4) === "RIFF" && audio.readUInt32LE(24) === 16000
+    && audio.length === 44 + (2 * 16000) / 4, [audio.toString("ascii", 0, 4), audio.length]);
+}
+
 async function manage(c) {
   const { projects } = await c.manage.v1.projects.list();
   check("projects: one", projects?.length === 1, projects);
@@ -165,6 +175,7 @@ await refused("wrong key: refused", 401,
 await prerecorded(c, "master key");
 await streaming(c);
 await speaking(c);
+await speakRest(c);
 await manage(c);
 console.log(failures.length ? `${failures.length} failed` : "all passed");
 process.exit(failures.length ? 1 : 0);

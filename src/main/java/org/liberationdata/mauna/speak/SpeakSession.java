@@ -2,7 +2,6 @@ package org.liberationdata.mauna.speak;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -18,6 +17,7 @@ import org.liberationdata.mauna.engine.Audio;
 import org.liberationdata.mauna.engine.EngineException;
 import org.liberationdata.mauna.engine.VoiceEngines;
 import org.liberationdata.mauna.http.Reply;
+import org.liberationdata.mauna.listen.ModelInfo;
 import org.liberationdata.mauna.socket.Protocol;
 import org.liberationdata.mauna.socket.Serial;
 import org.liberationdata.mauna.socket.Sink;
@@ -114,7 +114,7 @@ public final class SpeakSession implements Protocol {
         Flush(int sequence, List<String> pieces) {
             this.sequence = sequence;
             this.pieces = new ArrayDeque<>(pieces);
-            this.characters = pieces.stream().mapToLong(String::length).sum();
+            this.characters = pieces.stream().mapToLong(SpeakSession::characters).sum();
         }
     }
 
@@ -163,7 +163,7 @@ public final class SpeakSession implements Protocol {
             m.put("request_id", requestId);
             m.put("model_name", model);
             m.put("model_version", "");
-            m.put("model_uuid", UUID.nameUUIDFromBytes(model.getBytes(StandardCharsets.UTF_8)).toString());
+            m.put("model_uuid", ModelInfo.uuid(model));
             m.putArray("additional_model_uuids");   // Deepgram's, for the models a voice uses besides; none here
             sink.text(Reply.JSON.writeValueAsString(m));
         });
@@ -208,7 +208,7 @@ public final class SpeakSession implements Protocol {
             return;
         }
         String t = text.asString();
-        if (t.length() > MAX_SPEAK_CHARS) {
+        if (characters(t) > MAX_SPEAK_CHARS) {
             warn("a Speak message holds at most " + MAX_SPEAK_CHARS + " characters");
             return;
         }
@@ -411,6 +411,9 @@ public final class SpeakSession implements Protocol {
         if (!rest.isEmpty()) out.add(rest);
         return out;
     }
+
+    /** Characters as Deepgram counts and bills them: an emoji is one, though Java holds it in two UTF-16 units. */
+    static int characters(String text) { return text.codePointCount(0, text.length()); }
 
     /** Samples as 16-bit little-endian PCM, clipped. */
     static ByteBuffer linear16(float[] samples) {

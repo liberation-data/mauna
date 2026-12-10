@@ -119,6 +119,14 @@ def speaking(c):
     check("speak socket: closed normally", closed and not errors, errors or "still open")
 
 
+def speak_rest(c):
+    audio = b"".join(c.speak.v1.audio.generate(text="Hello there.", model="aura-2-thalia-en", encoding="linear16",
+                                               container="wav", sample_rate=16000))
+    # The scripted engine speaks 0.25 s: at 16 kHz, a 44-byte WAV header and 8000 bytes of linear16.
+    check("speak: a WAV at 16 kHz", audio[:4] == b"RIFF" and int.from_bytes(audio[24:28], "little") == 16_000
+          and len(audio) == 44 + 2 * 16_000 // 4, (audio[:4], len(audio)))
+
+
 def manage(c):
     projects = c.manage.v1.projects.list().projects
     check("projects: one", len(projects) == 1, projects)
@@ -165,6 +173,7 @@ def main():
     prerecorded(c, "master key")
     streaming(c)
     speaking(c)
+    speak_rest(c)
     manage(c)
     print(f"{len(failures)} failed" if failures else "all passed")
     return 1 if failures else 0

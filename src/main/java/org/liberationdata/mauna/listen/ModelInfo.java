@@ -8,12 +8,14 @@ import tools.jackson.databind.node.ObjectNode;
  * A model as Deepgram's answers describe one: by a UUID, with its name, version and architecture. Mauna's models have
  * names, not UUIDs, so each name's UUID is derived from it and stays the same from one answer to the next.
  */
-final class ModelInfo {
+public final class ModelInfo {
 
     private ModelInfo() {}
 
     /** The model's UUID: the same for the same name. */
-    static String uuid(String model) { return UUID.nameUUIDFromBytes(model.getBytes(StandardCharsets.UTF_8)).toString(); }
+    public static String uuid(String model) {
+        return UUID.nameUUIDFromBytes(model.getBytes(StandardCharsets.UTF_8)).toString();
+    }
 
     /** Its name, version and architecture, into {@code info}: a {@code model_info} object, or the entry under a UUID. */
     static void describe(ObjectNode info, String model) {

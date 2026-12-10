@@ -356,6 +356,18 @@ class SpeakSessionTest {
     }
 
     @Test
+    void charactersAreCountedAsCharactersNotUtf16Units() throws Exception {
+        Counted meter = new Counted();
+        SpeakSession s = open(meter);
+        s.text(speak("\uD83D\uDE00".repeat(SpeakSession.MAX_SPEAK_CHARS)));   // each one character, two UTF-16 units
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).done();
+        sink.await(2);
+        assertEquals(List.of("Metadata", "Flushed"), sink.kinds().stream().filter(k -> !k.equals("audio")).toList());
+        assertEquals(List.of((long) SpeakSession.MAX_SPEAK_CHARS), meter.spoke);
+    }
+
+    @Test
     void closeStopsSpeakingAndCloses() throws Exception {
         SpeakSession s = open();
         s.text(speak("Hi."));
