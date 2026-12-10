@@ -48,6 +48,8 @@ public final class FakeVoiceEngines implements VoiceEngines {
         private final Consumer<ListenEvent> onEvent;
         private final List<float[]> fed = new CopyOnWriteArrayList<>();
         private volatile Runnable onFinish = () -> {};
+        private volatile Runnable onFeed = () -> {};
+        private volatile Runnable onClose = () -> {};
         private volatile boolean closed;
         private volatile int finishes;
 
@@ -70,6 +72,12 @@ public final class FakeVoiceEngines implements VoiceEngines {
         /** What {@link #finish()} does before it completes: emit the final it causes, say. */
         public void onFinish(Runnable action) { this.onFinish = action; }
 
+        /** What {@link #feed} does first: emit an event as it takes the audio, or wait for the engine's lock. */
+        public void onFeed(Runnable action) { this.onFeed = action; }
+
+        /** What {@link #close()} does first: wait for the engine's lock, or throw as a broken engine would. */
+        public void onClose(Runnable action) { this.onClose = action; }
+
         public int samplesFed() { return fed.stream().mapToInt(f -> f.length).sum(); }
 
         public List<float[]> fed() { return List.copyOf(fed); }
@@ -80,6 +88,7 @@ public final class FakeVoiceEngines implements VoiceEngines {
 
         @Override
         public void feed(float[] samples) {
+            onFeed.run();
             if (!closed) fed.add(samples);
         }
 
@@ -91,7 +100,10 @@ public final class FakeVoiceEngines implements VoiceEngines {
         }
 
         @Override
-        public void close() { closed = true; }
+        public void close() {
+            onClose.run();
+            closed = true;
+        }
     }
 
     private final List<FakeStream> streams = new CopyOnWriteArrayList<>();

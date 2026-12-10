@@ -2,17 +2,21 @@ package org.liberationdata.mauna.listen;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.Test;
 import org.liberationdata.mauna.engine.EngineException;
 import org.liberationdata.mauna.engine.FakeVoiceEngines;
@@ -88,9 +92,9 @@ class ListenSessionTest {
         ListenSession s = open(CLIENT);
         ByteBuffer b = ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN).putShort((short) 16384).putShort((short) 0);
         b.put((byte) 0x00).flip();
-        s.audio(b);
+        s.binary(b);
         assertEquals(2, stream().samplesFed());
-        s.audio(ByteBuffer.wrap(new byte[] {(byte) 0xC0}));   // completes -16384
+        s.binary(ByteBuffer.wrap(new byte[] {(byte) 0xC0}));   // completes -16384
         assertEquals(3, stream().samplesFed());
         assertEquals(-0.5f, stream().fed().get(1)[0], 1e-4);
     }
@@ -100,7 +104,7 @@ class ListenSessionTest {
         Map<String, List<String>> stereo = new java.util.HashMap<>(CLIENT);
         stereo.put("channels", List.of("2"));
         ListenSession s = open(stereo);
-        s.audio(ByteBuffer.wrap(new byte[8]));
+        s.binary(ByteBuffer.wrap(new byte[8]));
         assertEquals(2, stream().samplesFed());
     }
 
@@ -139,14 +143,14 @@ class ListenSessionTest {
     @Test
     void utteranceEndComesOnceTheAudioRunsUtteranceEndMsPastTheLastWord() {
         ListenSession s = open(CLIENT);
-        s.audio(seconds(1.0));
+        s.binary(seconds(1.0));
         stream().emit(new ListenEvent.Final(text("Hi.", 0.5, 0.8), 0.5, 0.8, true));
-        s.audio(seconds(0.5));   // 1.5 s fed: 0.7 s past the word
+        s.binary(seconds(0.5));   // 1.5 s fed: 0.7 s past the word
         assertEquals(List.of("Results"), sink.types());
-        s.audio(seconds(0.4));   // 1.9 s: 1.1 s past
+        s.binary(seconds(0.4));   // 1.9 s: 1.1 s past
         assertEquals(List.of("Results", "UtteranceEnd"), sink.types());
         assertEquals(0.8, sink.messages.get(1).get("last_word_end").asDouble(), 1e-9);
-        s.audio(seconds(2));     // no word since: no second one
+        s.binary(seconds(2));     // no word since: no second one
         assertEquals(2, sink.messages.size());
     }
 
@@ -169,7 +173,7 @@ class ListenSessionTest {
     void finalizeMarksTheFinalsItCauses() {
         ListenSession s = open(CLIENT);
         stream().onFinish(() -> stream().emit(new ListenEvent.Final(text("Hm.", 0, 0.3), 0, 0.3, false)));
-        s.control("{\"type\":\"Finalize\"}");
+        s.text("{\"type\":\"Finalize\"}");
         assertTrue(sink.messages.get(0).get("from_finalize").asBoolean());
         stream().emit(new ListenEvent.Final(text("Later.", 1, 1.3), 1, 1.3, true));
         assertFalse(sink.messages.get(1).has("from_finalize"));
@@ -179,9 +183,9 @@ class ListenSessionTest {
     @Test
     void closeStreamFinishesThenSendsMetadataAndCloses() {
         ListenSession s = open(CLIENT);
-        s.audio(seconds(0.5));
+        s.binary(seconds(0.5));
         stream().onFinish(() -> stream().emit(new ListenEvent.Final(text("Done.", 0, 0.4), 0, 0.4, false)));
-        s.control("{\"type\":\"CloseStream\"}");
+        s.text("{\"type\":\"CloseStream\"}");
         assertEquals(List.of("Results", "Metadata"), sink.types());
         JsonNode meta = sink.messages.get(1);
         assertEquals(0.5, meta.get("duration").asDouble(), 1e-9);
@@ -191,12 +195,12 @@ class ListenSessionTest {
         assertEquals(64, meta.get("sha256").asString().length());
         assertEquals(ListenSession.NORMAL, sink.closeCode);
         assertTrue(stream().closed());
-        s.audio(seconds(0.1));   // after the close: ignored
+        s.binary(seconds(0.1));   // after the close: ignored
         assertEquals(1, stream().fed().size());
     }
 
     /** What a meter was told. */
-    private static final class Counted implements org.liberationdata.mauna.usage.Usage.Meter {
+    private static class Counted implements org.liberationdata.mauna.usage.Usage.Meter {
         final List<Double> heard = new ArrayList<>();
         final List<Long> spoke = new ArrayList<>();
         int served;
@@ -212,9 +216,9 @@ class ListenSessionTest {
         ListenSession s = new ListenSession(engines, "whisper", StreamParams.of(CLIENT), sink, CLOCK, stats,
                 clockNanos::get, Runnable::run, meter);
         s.open();
-        s.audio(seconds(0.5));
-        s.audio(seconds(0.25));
-        s.control("{\"type\":\"CloseStream\"}");
+        s.binary(seconds(0.5));
+        s.binary(seconds(0.25));
+        s.text("{\"type\":\"CloseStream\"}");
         s.closed();
         assertEquals(List.of(0.75), meter.heard);
         assertEquals(List.of(), meter.spoke);
@@ -226,7 +230,7 @@ class ListenSessionTest {
         ListenSession s = new ListenSession(engines, "whisper", StreamParams.of(CLIENT), sink, CLOCK, stats,
                 clockNanos::get, Runnable::run, meter);
         s.open();
-        s.audio(seconds(0.5));
+        s.binary(seconds(0.5));
         s.closed();
         assertEquals(1, meter.served);
         engines.failingToListen(new EngineException(EngineException.Reason.NO_ROOM, "no room", null));
@@ -242,16 +246,36 @@ class ListenSessionTest {
         ListenSession s = new ListenSession(engines, "whisper", StreamParams.of(CLIENT), sink, CLOCK, stats,
                 clockNanos::get, Runnable::run, meter);
         s.open();
-        s.audio(seconds(1));
+        s.binary(seconds(1));
         s.closed();
         s.closed();
         assertEquals(List.of(1.0), meter.heard);
     }
 
     @Test
+    void aMeterThatFailsAsTheStreamEndsStillClosesTheSocketAndIsToldOnce() {
+        // A failing end, retried by the posted event's failure handling, would count the audio twice and never close.
+        Counted meter = new Counted() {
+            @Override public synchronized void heard(double seconds) {
+                super.heard(seconds);
+                throw new java.io.UncheckedIOException(new java.io.IOException("disk full"));
+            }
+        };
+        ListenSession s = new ListenSession(engines, "whisper", StreamParams.of(CLIENT), sink, CLOCK, stats,
+                clockNanos::get, Runnable::run, meter);
+        s.open();
+        s.binary(seconds(0.5));
+        s.text("{\"type\":\"CloseStream\"}");
+        assertEquals(List.of(0.5), meter.heard);
+        assertEquals(List.of("Metadata"), sink.types());
+        assertEquals(ListenSession.NORMAL, sink.closeCode);
+        assertTrue(stream().closed());
+    }
+
+    @Test
     void anEmptyBinaryMessageClosesTheStreamToo() {
         ListenSession s = open(CLIENT);
-        s.audio(ByteBuffer.allocate(0));
+        s.binary(ByteBuffer.allocate(0));
         assertEquals(List.of("Metadata"), sink.types());
         assertEquals(ListenSession.NORMAL, sink.closeCode);
     }
@@ -259,10 +283,10 @@ class ListenSessionTest {
     @Test
     void keepAliveDoesNothingAndUnknownMessagesAreSchemaErrors() {
         ListenSession s = open(CLIENT);
-        s.control("{\"type\":\"KeepAlive\"}");
+        s.text("{\"type\":\"KeepAlive\"}");
         assertEquals(List.of(), sink.types());
-        s.control("{\"type\":\"" + "x".repeat(100) + "\"}");
-        s.control("not json");
+        s.text("{\"type\":\"" + "x".repeat(100) + "\"}");
+        s.text("not json");
         assertEquals(List.of("Error", "Error"), sink.types());
         assertEquals("SchemaError", sink.messages.get(0).get("variant").asString());
         assertTrue(sink.messages.get(0).get("description").asString().length() < 120);
@@ -272,7 +296,7 @@ class ListenSessionTest {
     @Test
     void aSchemaErrorCutsTheClientsTypeBetweenCharactersNotInsideOne() {
         ListenSession s = open(CLIENT);
-        s.control("{\"type\":\"a" + "\uD834\uDD1E".repeat(20) + "\"}");   // a clef: two chars each
+        s.text("{\"type\":\"a" + "\uD834\uDD1E".repeat(20) + "\"}");   // a clef: two chars each
         String description = sink.messages.get(0).get("description").asString();
         // A lone half of a pair is sent as '?' by the socket's UTF-8 encoder.
         assertTrue(description.codePoints().noneMatch(c -> Character.isSurrogate((char) c)), description);
@@ -285,8 +309,8 @@ class ListenSessionTest {
         ListenSession s = open(CLIENT);
         assertEquals(ListenSession.SERVER_ERROR, sink.closeCode);
         assertEquals("no streaming here", sink.closeReason);
-        s.audio(seconds(0.1));
-        s.control("{\"type\":\"CloseStream\"}");
+        s.binary(seconds(0.1));
+        s.text("{\"type\":\"CloseStream\"}");
         assertEquals(List.of(), sink.types());
     }
 
@@ -308,9 +332,9 @@ class ListenSessionTest {
     @Test
     void timesEventsAgainstWhenTheirAudioArrived() {
         ListenSession s = open(CLIENT);
-        s.audio(seconds(1.0));                    // audio to 1.0 s arrives at t = 0
+        s.binary(seconds(1.0));                    // audio to 1.0 s arrives at t = 0
         clockNanos.set(2_000_000_000L);
-        s.audio(seconds(1.0));                    // audio to 2.0 s arrives at t = 2 s
+        s.binary(seconds(1.0));                    // audio to 2.0 s arrives at t = 2 s
         stream().emit(new ListenEvent.SpeechStarted(0.5));
         clockNanos.set(2_300_000_000L);
         stream().emit(new ListenEvent.Partial("hi", 0.5, 1.5));
@@ -325,7 +349,7 @@ class ListenSessionTest {
     @Test
     void manyTinyMessagesDontGrowItsArrivalTimesWithoutBound() {
         ListenSession s = open(CLIENT);
-        for (int i = 0; i < 100_000; i++) s.audio(ByteBuffer.wrap(new byte[2]));   // one sample each
+        for (int i = 0; i < 100_000; i++) s.binary(ByteBuffer.wrap(new byte[2]));   // one sample each
         assertEquals(100_000, stream().samplesFed());
         assertTrue(s.arrivalsHeld() <= ListenSession.MAX_ARRIVALS, "held " + s.arrivalsHeld());
     }
@@ -337,8 +361,8 @@ class ListenSessionTest {
         java.util.concurrent.CompletableFuture<Void> second = new java.util.concurrent.CompletableFuture<>();
         java.util.Iterator<java.util.concurrent.CompletableFuture<Void>> finishes = List.of(first, second).iterator();
         stream().finishing(finishes::next);
-        s.control("{\"type\":\"Finalize\"}");
-        s.control("{\"type\":\"Finalize\"}");
+        s.text("{\"type\":\"Finalize\"}");
+        s.text("{\"type\":\"Finalize\"}");
         first.complete(null);
         stream().emit(new ListenEvent.Final(text("Still.", 0, 0.3), 0, 0.3, false));
         assertTrue(sink.messages.get(0).get("from_finalize").asBoolean());
@@ -351,18 +375,18 @@ class ListenSessionTest {
     void aStreamThatFailsToFinishClosesWith1011() {
         ListenSession s = open(CLIENT);
         stream().finishing(() -> java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("x")));
-        s.control("{\"type\":\"CloseStream\"}");
+        s.text("{\"type\":\"CloseStream\"}");
         assertEquals(List.of(), sink.types());
         assertEquals(ListenSession.SERVER_ERROR, sink.closeCode);
         assertTrue(stream().closed());
     }
+
     @Test
-    void aFinalAfterAFinalizeCompletesIsntMarkedThoughItsCompletionHasntRun() {
-        List<Runnable> later = new ArrayList<>();   // a completion still waiting for its thread
-        ListenSession s = new ListenSession(engines, "whisper", StreamParams.of(CLIENT), sink, CLOCK, stats,
-                clockNanos::get, later::add);
-        s.open();
-        s.control("{\"type\":\"Finalize\"}");   // finishes at once
+    void aFinalAfterAFinalizeCompletesIsntMarked() {
+        // The finish completes within the Finalize's own event: its completion is queued, and runs before the engine's
+        // next event, which is queued after it.
+        ListenSession s = open(CLIENT);
+        s.text("{\"type\":\"Finalize\"}");   // finishes at once
         stream().emit(new ListenEvent.Final(text("Later.", 1, 1.3), 1, 1.3, false));
         assertFalse(sink.messages.get(0).has("from_finalize"));
     }
@@ -378,11 +402,11 @@ class ListenSessionTest {
             s.open();
             java.util.concurrent.CompletableFuture<Void> finished = new java.util.concurrent.CompletableFuture<>();
             e.streams().get(0).finishing(() -> finished);
-            s.control("{\"type\":\"CloseStream\"}");
+            s.text("{\"type\":\"CloseStream\"}");
             java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
             Thread client = Thread.ofPlatform().start(() -> {
                 started.countDown();
-                for (int j = 0; j < 200; j++) s.control("not json");
+                for (int j = 0; j < 200; j++) s.text("not json");
             });
             started.await();
             finished.complete(null);
@@ -393,5 +417,99 @@ class ListenSessionTest {
             }
             assertEquals("Metadata", types.get(types.size() - 1), "message " + i + ": " + types);
         }
+    }
+
+    @Test
+    void anEventTheEngineSendsWithinFeedCountsBeforeTheUtteranceEndCheck() {
+        // Words in the audio just fed: the gap since the last word isn't there, though the audio alone would say it is.
+        ListenSession s = open(CLIENT);
+        s.binary(seconds(1.0));
+        stream().emit(new ListenEvent.Final(text("Hi.", 0.5, 0.8), 0.5, 0.8, true));
+        stream().onFeed(() -> stream().emit(new ListenEvent.Final(text("Again.", 1.5, 1.85), 1.5, 1.85, true)));
+        s.binary(seconds(0.9));   // 1.9 s: 1.1 s past the first word, but not past the second
+        assertEquals(List.of("Results", "Results"), sink.types());
+    }
+
+    @Test
+    void anEngineDeliveringUnderItsOwnLockWhileTheSessionFeedsDoesntDeadlock() {
+        ListenSession s = open(CLIENT);
+        ReentrantLock engine = new ReentrantLock();
+        stream().onFeed(() -> {
+            engine.lock();   // as a real engine takes its own lock to buffer audio
+            engine.unlock();
+        });
+        deliverUnderTheEnginesLock(engine, () -> s.binary(seconds(0.1)));
+        assertEquals(List.of("Results"), sink.types());
+    }
+
+    @Test
+    void anEngineDeliveringUnderItsOwnLockWhileTheSessionClosesTheStreamDoesntDeadlock() {
+        ListenSession s = open(CLIENT);
+        ReentrantLock engine = new ReentrantLock();
+        stream().onClose(() -> {
+            engine.lock();
+            engine.unlock();
+        });
+        deliverUnderTheEnginesLock(engine, () -> s.text("{\"type\":\"CloseStream\"}"));
+        assertEquals(List.of("Metadata"), sink.types());   // the final came after the Metadata: dropped
+        assertEquals(ListenSession.NORMAL, sink.closeCode);
+    }
+
+    /**
+     * Runs {@code client} while the engine, on its own thread, holds its lock and sends a final: the client's message
+     * needs that lock. A session that took its own lock for both would wait on the engine as the engine waits on it.
+     */
+    private void deliverUnderTheEnginesLock(ReentrantLock engine, Runnable client) {
+        CountDownLatch held = new CountDownLatch(1);
+        Thread delivering = Thread.ofPlatform().start(() -> {
+            engine.lock();
+            try {
+                held.countDown();
+                // Once the session's thread waits for the lock, or after a while if it never takes it.
+                long giveUp = System.nanoTime() + 5_000_000_000L;
+                while (!engine.hasQueuedThreads() && System.nanoTime() < giveUp) Thread.onSpinWait();
+                stream().emit(new ListenEvent.Final(text("Hi.", 0, 0.05), 0, 0.05, false));
+            } finally {
+                engine.unlock();
+            }
+        });
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            held.await();
+            client.run();
+            delivering.join();
+        });
+    }
+
+    @Test
+    void anEngineThatThrowsAsTheStreamClosesStillClosesTheSocket() {
+        ListenSession s = open(CLIENT);
+        stream().onClose(() -> {
+            throw new IllegalStateException("engine bug");
+        });
+        s.text("{\"type\":\"CloseStream\"}");
+        assertEquals(List.of("Metadata"), sink.types());
+        assertEquals(ListenSession.NORMAL, sink.closeCode);
+    }
+
+    @Test
+    void anEngineEventThatFailsClosesWith1011RatherThanLeaveTheSocketOpen() {
+        ListenSession s = open(CLIENT);
+        stream().emit(null);   // an engine's bug: the session can't handle it
+        assertEquals(ListenSession.SERVER_ERROR, sink.closeCode);
+        assertTrue(stream().closed());
+        s.binary(seconds(0.1));
+        assertEquals(0, stream().samplesFed());
+    }
+
+    @Test
+    void anEngineEventThatFailsWithinFeedEndsTheSessionBeforeItsUtteranceEndCheck() {
+        // The check is queued after the failing event: by then the socket is closed, and nothing may follow.
+        ListenSession s = open(CLIENT);
+        s.binary(seconds(1.0));
+        stream().emit(new ListenEvent.Final(text("Hi.", 0.5, 0.8), 0.5, 0.8, true));
+        stream().onFeed(() -> stream().emit(null));
+        s.binary(seconds(0.9));   // 1.9 s: 1.1 s past the word, an UtteranceEnd were the session still open
+        assertEquals(List.of("Results"), sink.types());
+        assertEquals(ListenSession.SERVER_ERROR, sink.closeCode);
     }
 }
