@@ -25,10 +25,13 @@ public final class RefusalLog {
     /** Refusals since a key's last line, by who holds it; guarded by itself. */
     private final Map<String, int[]> since = new HashMap<>();
 
-    /** Logging to the server's log as a WARNING; summaries on {@link Timers#SHARED}, as each is one quick line. */
+    /**
+     * Logging to the server's log as a WARNING; summaries on {@link Timers#LOGGING}, a thread of their own, so a slow
+     * log write delays no socket's idle close.
+     */
     public RefusalLog() {
         this(line -> LOG.log(System.Logger.Level.WARNING, line),
-                (after, run) -> Timers.SHARED.schedule(run, after.toMillis(), TimeUnit.MILLISECONDS));
+                (after, run) -> Timers.LOGGING.schedule(run, after.toMillis(), TimeUnit.MILLISECONDS));
     }
 
     /**
