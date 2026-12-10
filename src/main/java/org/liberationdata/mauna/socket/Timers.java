@@ -4,18 +4,24 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
 /**
- * The one thread Mauna's light timed work shares: sockets' idle checks, refusal summaries. A daemon, so it never keeps
- * the JVM up; one per JVM, so Mauna instances share it rather than each start one and have to stop it. What runs on it
- * must be quick, and hand anything slow to another thread, or it delays every other timer.
+ * Mauna's timer threads, one per JVM each, so Mauna instances share them rather than each start their own and have to
+ * stop them. Daemons, so they never keep the JVM up. Kept apart so a slow log handler can't delay a socket's close.
  */
 public final class Timers {
 
-    /** The shared thread. */
-    public static final ScheduledExecutorService SHARED = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "mauna-timers");
-        t.setDaemon(true);
-        return t;
-    });
+    /** Sockets' idle checks: what runs here must be quick and hand anything slow to another thread. */
+    public static final ScheduledExecutorService IDLE = daemon("mauna-idle-checks");
+
+    /** Refusal summaries: a log write, which may be slow, so never on {@link #IDLE}. */
+    public static final ScheduledExecutorService LOGGING = daemon("mauna-refusal-log");
+
+    private static ScheduledExecutorService daemon(String name) {
+        return Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, name);
+            t.setDaemon(true);
+            return t;
+        });
+    }
 
     private Timers() {}
 }

@@ -82,7 +82,7 @@ public final class ListenSession implements Protocol {
     private final long opened;
     /** When the client's last message was handled, or the stream opened: the client could send from then. */
     private long lastHeard;
-    /** Where its idle checks are scheduled: {@link Timers#SHARED}, but for a test. */
+    /** Where its idle checks are scheduled: {@link Timers#IDLE}, but for a test. */
     private final ScheduledExecutorService idleClock;
     private ScheduledFuture<?> idleChecks;
     /** When each fed stretch of audio arrived: its end, in samples, and the time; to time events against it. */
@@ -135,7 +135,7 @@ public final class ListenSession implements Protocol {
     /** @param events runs the queue: {@code Runnable::run} makes a test step by step */
     ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock, Stats stats,
             LongSupplier nanos, Executor events) {
-        this(engines, model, params, sink, clock, stats, nanos, events, Timers.SHARED);
+        this(engines, model, params, sink, clock, stats, nanos, events, Timers.IDLE);
     }
 
     /** @param idleClock where its idle checks are scheduled */
@@ -147,7 +147,7 @@ public final class ListenSession implements Protocol {
     /** As above, with a meter too. */
     ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock,
             Stats stats, LongSupplier nanos, Executor events, Usage.Meter meter) {
-        this(engines, model, params, sink, clock, stats, nanos, events, meter, Timers.SHARED);
+        this(engines, model, params, sink, clock, stats, nanos, events, meter, Timers.IDLE);
     }
 
     private ListenSession(VoiceEngines engines, String model, StreamParams params, Sink sink, InstantSource clock,
