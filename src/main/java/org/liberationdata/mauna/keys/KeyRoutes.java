@@ -27,9 +27,10 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * Deepgram's key routes, over the {@link KeyStore}, so tools written for Deepgram's Manage API can manage Mauna's keys:
  * {@code GET /v1/projects}, {@code GET /v1/projects/{id}}, and under it {@code GET} and {@code POST /keys},
- * {@code GET} and {@code DELETE /keys/{key_id}}. Mauna has one project, the store's. Whoever calls must already be
- * allowed to manage keys, and makes none with a scope it lacks, nor, if its key expires, one that outlives it: an admin
- * key that can't speak can't make one that can, and one that expires tomorrow can't make one that never does.
+ * {@code GET} and {@code DELETE /keys/{key_id}}. Mauna has one project, the store's. Listing the projects takes any
+ * valid key ({@link #projects}); for the rest, whoever calls must already be allowed to manage keys, and makes none
+ * with a scope it lacks, nor, if its key expires, one that outlives it: an admin key that can't speak can't make one
+ * that can, and one that expires tomorrow can't make one that never does.
  */
 public final class KeyRoutes {
 
@@ -124,7 +125,11 @@ public final class KeyRoutes {
         };
     }
 
-    private Reply projects() {
+    /**
+     * {@code GET /v1/projects}: Mauna's one project. Deepgram answers it for any valid key, and clients check a key
+     * that way, so it is the one route here that needs no admin scope: a listen or speak key gets it too.
+     */
+    public Reply projects() {
         ObjectNode out = Reply.JSON.createObjectNode();
         out.putArray("projects").add(projectNode());
         return Reply.ok(out);

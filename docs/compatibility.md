@@ -44,8 +44,9 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 - **The answer** is the text spoken, as `linear16` in a WAV file (`audio/wav`), or raw with `container=none` (`audio/l16`), with Deepgram's `dg-model-name`, `dg-model-uuid`, `dg-char-count` and `dg-request-id` headers.
 - **Parameters:** `model`, `encoding` (`linear16`), `container` (`wav` or `none`), `sample_rate` (8000 to 48000) and `speed`. The model is chosen as the speak socket chooses it.
 
-**Projects and keys.** Every route here takes the master key or an `admin` key.
-- `GET /v1/projects` and `GET /v1/projects/{id}`: one project, the data folder's.
+**Projects and keys.** Every route here but the first takes the master key or an `admin` key.
+- `GET /v1/projects`: one project, the data folder's, for any valid key, as Deepgram answers it (clients check a key this way); none without a data folder.
+- `GET /v1/projects/{id}`: that project.
 - `GET` and `POST /v1/projects/{id}/keys`: a scope may be Deepgram's `member`, `admin` or `owner`, or Mauna's own `listen` or `speak`, with an expiry.
 - `GET` and `DELETE /v1/projects/{id}/keys/{key_id}`.
 

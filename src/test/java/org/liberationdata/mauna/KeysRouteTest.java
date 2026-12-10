@@ -100,7 +100,7 @@ class KeysRouteTest {
             assertEquals(401, listen(m, null));   // keyed now
             assertEquals(200, listen(m, "Token " + secret));
             assertEquals(403, send(m, "GET", "/v1/stats", "Token " + secret, null).statusCode());
-            assertEquals(403, send(m, "GET", "/v1/projects", "Token " + secret, null).statusCode());
+            assertEquals(403, send(m, "GET", "/v1/projects/" + p + "/keys", "Token " + secret, null).statusCode());
             // A token minted from the key carries its scopes, and dies with it.
             String token = json(send(m, "POST", "/v1/auth/grant", "Token " + secret, null)).get("access_token")
                     .asString();
@@ -168,7 +168,77 @@ class KeysRouteTest {
     @Test
     void aMaunaWithoutADataFolderHasNoKeyRoutes() throws Exception {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines)) {
-            assertEquals(404, send(m, "GET", "/v1/projects", "Token sekrit", null).statusCode());
+            assertEquals(404, send(m, "GET", "/v1/projects/x/keys", "Token sekrit", null).statusCode());
+            // The list still answers, so a client checking its key is told it is good; it holds no project.
+            assertEquals(0, json(send(m, "GET", "/v1/projects", "Token sekrit", null)).get("projects").size());
+        }
+    }
+
+    @Test
+    void anyValidKeyMayListTheProjectsAsOnDeepgramButNoMore() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            KeyStore cli = new KeyStore(dir, InstantSource.system());
+            String listen = cli.create("l", EnumSet.of(Scope.LISTEN), List.of(), null).secret();
+            String speak = cli.create("s", EnumSet.of(Scope.SPEAK), List.of(), null).secret();
+            Thread.sleep(1500);
+            String token = json(send(m, "POST", "/v1/auth/grant", "Token " + listen, null)).get("access_token")
+                    .asString();
+            for (String auth : List.of("Token " + listen, "Token " + speak, "Bearer " + token)) {
+                assertEquals(p, project(m, auth), auth);
+                assertEquals(200, send(m, "HEAD", "/v1/projects", auth, null).statusCode(), auth);
+                // Everything else under it still needs admin.
+                assertEquals(403, send(m, "GET", "/v1/projects/" + p, auth, null).statusCode(), auth);
+                assertEquals(403, send(m, "GET", "/v1/projects/" + p + "/keys", auth, null).statusCode(), auth);
+                assertEquals(403, send(m, "DELETE", "/v1/projects", auth, null).statusCode(), auth);
+                assertEquals(403, send(m, "POST", "/v1/projects", auth, "{}").statusCode(), auth);
+                assertEquals(403, send(m, "POST", "/v1/projects/" + p + "/keys", auth,
+                        "{\"comment\":\"x\",\"scopes\":[\"listen\"]}").statusCode(), auth);
+                // Only the exact path lists: no spelling of a key route slips through with it.
+                assertEquals(p, json(send(m, "GET", "/v1/projects?x=/keys", auth, null)).get("projects").get(0)
+                        .get("project_id").asString(), auth);
+                for (String path : List.of("/v1/projects/", "/v1/projects/" + p + "/", "/v1/projects/./" + p + "/keys",
+                        "/v1/projects/" + p + "%2Fkeys", "/v1/projects;x/" + p + "/keys", "//v1/projects/" + p + "/keys",
+                        "/v1/projects/" + p + "/usage/breakdown")) {
+                    int status = send(m, "GET", path, auth, null).statusCode();
+                    assertTrue(status >= 400 && status != 405, path + " gave " + status + " to " + auth);
+                }
+            }
+            assertEquals(401, send(m, "GET", "/v1/projects", null, null).statusCode());
+            assertEquals(401, send(m, "GET", "/v1/projects", "Token wrong", null).statusCode());
+        }
+    }
+
+    @Test
+    void aKeyThatStoppedWorkingCantListTheProjectsNorCanItsTokens() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            KeyStore cli = new KeyStore(dir, InstantSource.system());
+            KeyStore.Created revoked = cli.create("r", EnumSet.of(Scope.LISTEN), List.of(), null);
+            String expired = cli.create("e", EnumSet.of(Scope.LISTEN), List.of(), java.time.Instant.now()
+                    .plusSeconds(3)).secret();
+            Thread.sleep(1500);
+            String token = json(send(m, "POST", "/v1/auth/grant", "Token " + revoked.secret(), "{\"ttl_seconds\":600}"))
+                    .get("access_token").asString();
+            String expiredsToken = json(send(m, "POST", "/v1/auth/grant", "Token " + expired,
+                    "{\"ttl_seconds\":600}")).get("access_token").asString();
+            assertEquals(p, project(m, "Bearer " + token));
+            assertEquals(200, send(m, "DELETE", "/v1/projects/" + p + "/keys/" + revoked.key().id(), "Token sekrit",
+                    null).statusCode());
+            Thread.sleep(2000);   // the revoke noticed, and the other key past its expiry
+            for (String auth : List.of("Token " + revoked.secret(), "Bearer " + token, "Token " + expired,
+                    "Bearer " + expiredsToken)) {
+                assertEquals(401, send(m, "GET", "/v1/projects", auth, null).statusCode(), auth);
+                assertEquals(401, send(m, "HEAD", "/v1/projects", auth, null).statusCode(), auth);
+            }
+        }
+    }
+
+    @Test
+    void aKeylessMaunaWithoutADataFolderListsNoProjectToAnyone() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            assertEquals(0, json(send(m, "GET", "/v1/projects", null, null)).get("projects").size());
+            assertEquals(404, send(m, "GET", "/v1/projects/x/keys", null, null).statusCode());
         }
     }
 
@@ -208,10 +278,10 @@ class KeysRouteTest {
                     "{\"comment\":\"x\",\"scopes\":[\"member\"]}").statusCode());
             assertEquals(200, send(m, "POST", "/v1/projects/" + p + "/keys", "Token " + admin,
                     "{\"comment\":\"x\",\"scopes\":[\"listen\"]}").statusCode());
-            // Its tokens use the voice only: no key routes, no stats.
+            // Its tokens use the voice only: no key routes (listing projects aside), no stats.
             String token = json(send(m, "POST", "/v1/auth/grant", "Token " + admin, null)).get("access_token")
                     .asString();
-            assertEquals(403, send(m, "GET", "/v1/projects", "Bearer " + token, null).statusCode());
+            assertEquals(403, send(m, "GET", "/v1/projects/" + p + "/keys", "Bearer " + token, null).statusCode());
             assertEquals(403, send(m, "GET", "/v1/stats", "Bearer " + token, null).statusCode());
             // The master may make an admin.
             assertEquals(200, send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
