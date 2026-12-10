@@ -8,8 +8,8 @@ import java.util.function.Predicate;
 import org.liberationdata.mauna.http.Hashes;
 
 /**
- * Who holds a long-lived key. Standalone, that's the master key; inside a Fornax4j server, its keys; with per-user keys
- * (later), theirs too.
+ * Who holds a long-lived key. Standalone, that's the master key; inside a Fornax4j server, its keys. Per-user keys are
+ * the {@link org.liberationdata.mauna.keys.KeyStore}'s, found by their hash.
  */
 public interface KeyCheck {
 

@@ -81,6 +81,21 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 | `MAUNA_SPEAK_MODEL` | the first loaded | The local model that speaks for clients that name one of Deepgram's voices (`aura-2-thalia-en`). |
 | `MAUNA_SPEAK_VOICE` | the model's default | The voice it speaks in (`af_heart` for Kokoro). A client naming another local model gets that model's default. |
 | `MAUNA_ALLOWED_ORIGINS` | none | Web origins whose pages may call, comma-separated (`http://localhost:5173`), or `*`. Mauna refuses any other page, since a page you visit could otherwise reach a server on your own machine. On loopback it also refuses a request addressed to any name but `localhost` or a loopback address. |
+| `MAUNA_DATA_DIR` | `$XDG_DATA_HOME/mauna`, else `~/.local/share/mauna` (Linux), `~/Library/Application Support/Mauna` (macOS), `%LOCALAPPDATA%\Mauna` (Windows) | Where Mauna keeps per-user keys. |
+
+## Keys
+
+Beyond the master key, an operator can give each user or app its own key, with its own scopes: `listen`, `speak`, `admin` (listen, speak, manage keys, see stats), or Deepgram's roles: `member` (listen and speak), `owner` (as `admin`). A key that manages keys can't make one with a scope it lacks, nor, if it expires, one that outlives it: a later expiry, or none, is refused with the limit named. The master key and the command line have no such limit. A key is shown once, when it is made, and Mauna stores only its hash.
+
+```
+mauna keys create --scope listen,speak --comment "lobby kiosk" --expires-in 90d
+mauna keys list
+mauna keys revoke <id>
+```
+
+Tools written for Deepgram's Manage API work too: `GET /v1/projects`, then `GET` and `POST /v1/projects/{id}/keys`, and `GET` and `DELETE /v1/projects/{id}/keys/{key_id}`, called with the master key or an `admin` key. A user key can mint short-lived tokens (`/v1/auth/grant`) with its `listen` and `speak` scopes: a token never manages keys. Revoking a key, or its expiry, shuts it out within a second, along with its tokens and any socket it opened.
+
+Once a key has been made, Mauna asks every caller for one, even after the last is revoked or `keys.json` is deleted while it runs, and per-user keys alone let it bind beyond loopback. Deleting `keys.json` while Mauna is stopped makes it keyless again.
 
 ## Performance
 

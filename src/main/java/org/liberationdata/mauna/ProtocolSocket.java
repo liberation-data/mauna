@@ -6,6 +6,7 @@ import org.eclipse.jetty.websocket.api.Callback;
 import org.eclipse.jetty.websocket.api.Session;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
+import org.liberationdata.mauna.socket.Connections;
 import org.liberationdata.mauna.socket.Protocol;
 import org.liberationdata.mauna.socket.Sink;
 
@@ -25,8 +26,14 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
     /** Close code 1011: the server couldn't go on. */
     private static final int SERVER_ERROR = 1011;
 
+    /** Close code 1008: the key it opened with was revoked or has expired. */
+    private static final int POLICY = 1008;
+
     private final Function<Sink, Protocol> protocols;
     private final String failure;
+    private final String keyId;
+    private final Connections connections;
+    private volatile Runnable unregister = () -> {};
     private Protocol protocol;
     private Session session;
 
@@ -36,8 +43,18 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
      *                  exception's own message
      */
     ProtocolSocket(Function<Sink, Protocol> protocols, String failure) {
+        this(protocols, failure, null, Connections.none());
+    }
+
+    /**
+     * @param keyId       the per-user key the caller opened it with, or null
+     * @param connections where it is registered under that key, so revoking the key shuts it
+     */
+    ProtocolSocket(Function<Sink, Protocol> protocols, String failure, String keyId, Connections connections) {
         this.protocols = protocols;
         this.failure = failure;
+        this.keyId = keyId;
+        this.connections = connections;
     }
 
     @Override
@@ -60,6 +77,10 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
                 public void close(int code, String reason) { session.close(code, fit(reason), Callback.NOOP); }
             });
             protocol.open();
+            unregister = connections.register(keyId, () -> {
+                protocol.closed();
+                session.close(POLICY, "the key was revoked or has expired", Callback.NOOP);
+            });
         } catch (RuntimeException e) {
             failed(e);
         }
@@ -96,12 +117,14 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
 
     @Override
     public void onWebSocketClose(int status, String reason, Callback callback) {
+        unregister.run();
         if (protocol != null) protocol.closed();
         callback.succeed();
     }
 
     @Override
     public void onWebSocketError(Throwable cause) {
+        unregister.run();
         if (protocol != null) protocol.closed();
     }
 
