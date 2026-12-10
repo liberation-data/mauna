@@ -39,6 +39,7 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 - **Messages out:** an opening `Metadata`, `linear16` audio, `Flushed`, `Cleared` and `Warning`.
 - **Parameters:** `model`, `encoding` (`linear16`), `sample_rate` (8000 to 48000: the model's speech is resampled to it), `speed` and `container` (`none`).
 - **Model choice:** a Deepgram voice name such as `aura-2-thalia-en` is spoken by the configured local model.
+- **An idle socket** stays open 20 minutes with no message, as Deepgram's did when measured, so a client can open it before its reply is written. Its protocol has no `KeepAlive`.
 
 **Speech: `POST /v1/speak`.**
 - **The body** is `{"text": "..."}`: up to 2000 characters.

@@ -185,8 +185,8 @@ public final class Mauna implements AutoCloseable {
         OriginGuard origins = guard != null ? guard
                 : new LocalOriginGuard(address.isLoopbackAddress(), connector::getLocalPort, config.allowedOrigins());
         ServerWebSocketContainer sockets = ServerWebSocketContainer.ensure(server);
-        // A backstop: a listen session closes its idle socket itself, at 10 s and with Deepgram's 1011 (ListenSession.IDLE).
-        // The speak socket has no check of its own yet, so this is its idle limit; Deepgram's is longer (#53).
+        // Jetty's default for a socket that sets no idle limit of its own. Each of Mauna's sets one once open
+        // (LISTEN_IDLE, SPEAK_IDLE); the handshake before that runs under the connector's own idle timeout.
         sockets.setIdleTimeout(Duration.ofSeconds(15));
         sockets.setMaxBinaryMessageSize(1 << 20);
         sockets.setMaxTextMessageSize(64 << 10);
@@ -243,6 +243,20 @@ public final class Mauna implements AutoCloseable {
             LOG.log(System.Logger.Level.WARNING, "Mauna did not stop cleanly", e);
         }
     }
+
+    /** A backstop past a listen session's own idle close, at 10 s with Deepgram's 1011 (ListenSession.IDLE). */
+    static final Duration LISTEN_IDLE = Duration.ofSeconds(15);
+    /**
+     * How long a speak socket may sit with no traffic. A voice agent opens one before its reply is written and may
+     * wait on a slow LLM. Deepgram held an idle one open for 20 minutes without a word (recorded 2026-12-10), so Mauna
+     * keeps one that long too.
+     */
+    static final Duration SPEAK_IDLE = Duration.ofMinutes(20);
+    /**
+     * How long a socket may make no progress writing audio: a client that stops reading mid-utterance holds that
+     * utterance in memory, so it gets the old 15 s rather than an idle socket's 20 minutes.
+     */
+    static final Duration SPEAK_WRITE_STALL = Duration.ofSeconds(15);
 
     /**
      * The routes: {@code GET /health}, {@code POST /v1/auth/grant} for a short-lived token, {@code POST /v1/listen}
@@ -520,7 +534,7 @@ public final class Mauna implements AutoCloseable {
             }
             return openSocket(request, response, callback, sink -> new ListenSession(engines, model, params, sink,
                     InstantSource.system(), stats, System::nanoTime, meter(caller, "listen")),
-                    "transcription failed", caller);
+                    "transcription failed", caller, LISTEN_IDLE);
         }
 
         /** {@code GET /v1/speak} as a WebSocket, checked as the listen socket is. */
@@ -535,7 +549,7 @@ public final class Mauna implements AutoCloseable {
             }
             return openSocket(request, response, callback, sink -> new SpeakSession(engines, speaker.model(),
                     speaker.voice(), params, sink, stats, System::nanoTime, meter(caller, "speak")),
-                    "speech failed", caller);
+                    "speech failed", caller, SPEAK_IDLE);
         }
 
         /**
@@ -553,7 +567,7 @@ public final class Mauna implements AutoCloseable {
 
         /** Upgrades to a socket speaking {@code protocols}' protocol, accepting the subprotocol it authenticated by. */
         private boolean openSocket(Request request, Response response, Callback callback,
-                java.util.function.Function<Sink, Protocol> protocols, String failure, Principal caller) {
+                java.util.function.Function<Sink, Protocol> protocols, String failure, Principal caller, Duration idle) {
             // A browser drops a socket whose handshake doesn't accept the subprotocol it authenticated with.
             Optional<Credential> offered = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION))
                     .isPresent() ? Optional.empty() : Credential.fromSubprotocols(subprotocols(request));
@@ -561,7 +575,7 @@ public final class Mauna implements AutoCloseable {
                 // As the client spelt it: a browser matches the accepted name exactly.
                 offered.ifPresent(c -> subprotocols(request).stream().filter(p -> p.equalsIgnoreCase(c.protocol()))
                         .findFirst().ifPresent(resp::setAcceptedSubProtocol));
-                return new ProtocolSocket(protocols, failure, caller.keyId(), connections);
+                return new ProtocolSocket(protocols, failure, caller.keyId(), connections, idle, SPEAK_WRITE_STALL);
             }, request, response, callback);
             if (upgraded) return true;
             return send(response, callback, Reply.badRequest("not a WebSocket handshake Mauna can accept"));

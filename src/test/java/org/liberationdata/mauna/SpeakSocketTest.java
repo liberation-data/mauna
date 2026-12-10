@@ -1,6 +1,7 @@
 package org.liberationdata.mauna;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -8,6 +9,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -87,6 +89,53 @@ class SpeakSocketTest {
             assertEquals("Flushed", heard.next());
             ws.sendText("{\"type\":\"Close\"}", true).join();
             assertEquals(1000, heard.closed.get(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void aSpeakSocketWaitsPastTheListenSocketsIdleLimit() throws Exception {
+        // A voice agent opens its speak socket before its reply is written: it must outlast a slow LLM, as Deepgram's
+        // does, where a listen socket closes at 10 s and Jetty's backstop for it is 15.
+        assertTrue(Mauna.SPEAK_IDLE.compareTo(Duration.ofMinutes(5)) >= 0, Mauna.SPEAK_IDLE.toString());
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            Heard heard = new Heard();
+            WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws") + QUERY), heard)
+                    .join();
+            assertEquals("Metadata", heard.next());
+            Thread.sleep(Mauna.LISTEN_IDLE.plusSeconds(1).toMillis());   // silent past 15 s
+            assertTrue(!heard.closed.isDone(), "closed after " + Mauna.LISTEN_IDLE);
+            ws.sendText("{\"type\":\"Speak\",\"text\":\"Hello.\"}", true).join();
+            ws.sendText("{\"type\":\"Flush\"}", true).join();
+            assertEquals("audio:4800", heard.next());
+            assertEquals("Flushed", heard.next());
+            ws.sendClose(1000, "").join();
+        }
+    }
+
+    @Test
+    void anUtteranceSlowerToSpeakThanTheWriteStallLimitIsStillSent() throws Exception {
+        // A busy engine may take a while: the stall limit counts from the write, not from the client's last message.
+        FakeVoiceEngines slow = new FakeVoiceEngines(
+                List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)))
+                .speaking(text -> {
+                    try {
+                        Thread.sleep(Mauna.SPEAK_WRITE_STALL.plusSeconds(1).toMillis());
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return new Audio(new float[2400], 24000);
+                });
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), slow)) {
+            Heard heard = new Heard();
+            WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws") + QUERY), heard)
+                    .join();
+            assertEquals("Metadata", heard.next());
+            ws.sendText("{\"type\":\"Speak\",\"text\":\"Hello.\"}", true).join();
+            ws.sendText("{\"type\":\"Flush\"}", true).join();
+            assertEquals("audio:4800", heard.heard.poll(Mauna.SPEAK_WRITE_STALL.plusSeconds(10).toMillis(),
+                    TimeUnit.MILLISECONDS));
+            assertEquals("Flushed", heard.next());
+            ws.sendClose(1000, "").join();
         }
     }
 

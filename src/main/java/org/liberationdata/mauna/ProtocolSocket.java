@@ -2,6 +2,7 @@ package org.liberationdata.mauna;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import org.eclipse.jetty.websocket.api.Callback;
 import org.eclipse.jetty.websocket.api.Session;
 import java.util.concurrent.CompletableFuture;
@@ -40,6 +41,10 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
     static final long MAX_UNWRITTEN_BYTES = 4 << 20;
 
     private final Function<Sink, Protocol> protocols;
+    private final Duration idle;
+    private final Duration whileWriting;
+    /** Audio writes not yet done; guarded by itself, so the idle limit is set in the order writes start and end. */
+    private final int[] writing = {0};
     private final String failure;
     private final String keyId;
     private final Connections connections;
@@ -55,14 +60,21 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
      *                  exception's own message
      */
     ProtocolSocket(Function<Sink, Protocol> protocols, String failure) {
-        this(protocols, failure, null, Connections.none());
+        this(protocols, failure, null, Connections.none(), null, null);
     }
 
     /**
-     * @param keyId       the per-user key the caller opened it with, or null
-     * @param connections where it is registered under that key, so revoking the key shuts it
+     * @param keyId        the per-user key the caller opened it with, or null
+     * @param connections  where it is registered under that key, so revoking the key shuts it
+     * @param idle         how long the socket may go with no traffic before Jetty drops it, or null for the server's
+     * @param whileWriting the limit instead while audio is being written, or null for {@code idle}: a client that stops
+     *                     reading mid-utterance holds that audio in memory until it is dropped, so it gets less time
+     *                     than one that is merely quiet
      */
-    ProtocolSocket(Function<Sink, Protocol> protocols, String failure, String keyId, Connections connections) {
+    ProtocolSocket(Function<Sink, Protocol> protocols, String failure, String keyId, Connections connections,
+            Duration idle, Duration whileWriting) {
+        this.idle = idle;
+        this.whileWriting = whileWriting;
         this.protocols = protocols;
         this.failure = failure;
         this.keyId = keyId;
@@ -72,6 +84,7 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
     @Override
     public void onWebSocketOpen(Session session) {
         this.session = session;
+        if (idle != null) session.setIdleTimeout(idle);
         try {
             protocol = protocols.apply(new Sink() {
                 @Override
@@ -89,7 +102,18 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
                 public CompletableFuture<Void> binary(ByteBuffer data) {
                     CompletableFuture<Void> written = new CompletableFuture<>();
                     // Failed or not, it's done: a failed write ends the socket, which stops the protocol.
-                    session.sendBinary(data, Callback.from(() -> written.complete(null), x -> written.complete(null)));
+                    session.sendBinary(data, Callback.from(() -> {
+                        writing(-1);
+                        written.complete(null);
+                    }, x -> {
+                        writing(-1);
+                        written.complete(null);
+                    }));
+                    // Counted once sent, not before: Jetty's idle clock runs from the last bytes moved, and sending
+                    // has just moved some, unless the client already stopped reading or the audio only queued behind
+                    // an earlier write still going, which holds the shorter limit already. Shortened before, the limit
+                    // would count the quiet while the audio was made, and drop a socket whose speech took longer.
+                    writing(+1);
                     return written;
                 }
 
@@ -122,6 +146,20 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
             protocol.text(message);
         } catch (RuntimeException e) {
             failed(e);
+        }
+    }
+
+    /**
+     * Counts an audio write starting (+1) or ending (-1), moving to the shorter limit while any is outstanding. A write
+     * that ends before it is counted takes the count to -1 and back, leaving the limit as it was.
+     */
+    private void writing(int delta) {
+        if (whileWriting == null) return;
+        synchronized (writing) {
+            int before = writing[0];
+            writing[0] += delta;
+            if (before == 0 && writing[0] == 1) session.setIdleTimeout(whileWriting);
+            else if (before == 1 && writing[0] == 0 && idle != null) session.setIdleTimeout(idle);
         }
     }
 

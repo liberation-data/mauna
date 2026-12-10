@@ -80,7 +80,7 @@ class UnreadSocketTest {
             });
             long ms;
             try {
-                // Soon, by the cap: not by the 10 s idle timeout, which without it is all that ends such a socket.
+                // Soon, by the cap: a client that keeps sending is never idle, so without it nothing ends its socket.
                 ms = dropped.get(5, TimeUnit.SECONDS);
             } catch (TimeoutException e) {
                 s.shutdownOutput();   // ends the blocked write; the socket closes with the try
@@ -137,5 +137,42 @@ class UnreadSocketTest {
         String t = heard.poll(10, TimeUnit.SECONDS);
         if (t == null) throw new AssertionError("nothing heard");
         return Reply.JSON.readTree(t).get("type").asString();
+    }
+
+    @Test
+    @Timeout(60)
+    void aClientThatStopsReadingMidUtteranceIsDroppedSoonDespiteTheLongIdleLimit() throws Exception {
+        // Two minutes of speech: more than any socket buffers hold, so the write stalls once the client stops reading.
+        FakeVoiceEngines engines = new FakeVoiceEngines(
+                List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)))
+                .speaking(t -> new Audio(new float[24000 * 120], 24000));
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines); Socket s = new Socket()) {
+            s.setReceiveBufferSize(4096);
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", m.port()));
+            OutputStream out = s.getOutputStream();
+            out.write(("GET /v1/speak?encoding=linear16&sample_rate=24000 HTTP/1.1\r\nHost: 127.0.0.1:" + m.port()
+                    + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                    + "Sec-WebSocket-Key: " + Base64.getEncoder().encodeToString(new byte[16]) + "\r\n\r\n")
+                    .getBytes(StandardCharsets.US_ASCII));
+            out.write(frame("{\"type\":\"Speak\",\"text\":\"Hello.\"}"));
+            out.write(frame("{\"type\":\"Flush\"}"));
+            out.flush();
+            long began = System.nanoTime();
+            // Read nothing past the stall limit, then drain: a dropped socket ends; a held one would still be open.
+            Thread.sleep(Mauna.SPEAK_WRITE_STALL.plusSeconds(3).toMillis());
+            s.setSoTimeout(5_000);
+            InputStream in = s.getInputStream();
+            byte[] buf = new byte[1 << 16];
+            boolean ended = false;
+            try {
+                while (in.read(buf) >= 0) { /* what was written before the stall */ }
+                ended = true;
+            } catch (java.net.SocketException e) {
+                ended = true;   // reset
+            } catch (java.net.SocketTimeoutException e) {
+                ended = false;
+            }
+            assertTrue(ended, "still open " + (System.nanoTime() - began) / 1_000_000 + " ms after the write stalled");
+        }
     }
 }
