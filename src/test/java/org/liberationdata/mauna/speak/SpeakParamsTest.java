@@ -33,4 +33,15 @@ class SpeakParamsTest {
         assertThrows(IllegalArgumentException.class, () -> SpeakParams.of(Map.of("speed", List.of("9"))));
         assertThrows(IllegalArgumentException.class, () -> SpeakParams.of(Map.of("speed", List.of("NaN"))));
     }
+
+    @Test
+    void overRestTheAudioIsAWavUnlessNoneIsAsked() {
+        assertEquals(true, SpeakParams.rest(Map.of()).wav());
+        assertEquals(true, SpeakParams.rest(Map.of("container", List.of("wav"))).wav());
+        assertEquals(false, SpeakParams.rest(Map.of("container", List.of("none"))).wav());
+        assertEquals(false, SpeakParams.of(Map.of()).wav());
+        assertEquals(1.5f, SpeakParams.rest(Map.of("speed", List.of("1.5"))).speed(), 1e-6);
+        assertThrows(IllegalArgumentException.class, () -> SpeakParams.rest(Map.of("container", List.of("ogg"))));
+        assertThrows(IllegalArgumentException.class, () -> SpeakParams.rest(Map.of("encoding", List.of("mp3"))));
+    }
 }

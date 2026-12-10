@@ -52,6 +52,7 @@ import org.liberationdata.mauna.socket.Protocol;
 import org.liberationdata.mauna.socket.Sink;
 import org.liberationdata.mauna.speak.SpeakParams;
 import org.liberationdata.mauna.speak.SpeakSession;
+import org.liberationdata.mauna.speak.SpeechRequest;
 import org.liberationdata.mauna.usage.Usage;
 import org.liberationdata.mauna.stats.Stats;
 import tools.jackson.databind.JsonNode;
@@ -263,10 +264,13 @@ public final class Mauna implements AutoCloseable {
          * character escaped in JSON's six bytes, which the grant's cap isn't.
          */
         static final int MAX_KEY_BYTES = 16 << 10;
+        /** The most a {@code POST /v1/speak} body holds: its text is at most 2000 characters, as JSON. */
+        static final int MAX_SPEECH_BYTES = 64 << 10;
 
         private final Stats stats = new Stats();
         private final VoiceEngines engines;
         private final Prerecorded prerecorded;
+        private final SpeechRequest speech;
         private final Authenticator auth;
         private final OriginGuard guard;
 
@@ -289,6 +293,7 @@ public final class Mauna implements AutoCloseable {
             this.speakVoice = config.speakVoice();
             this.engines = engines;
             this.prerecorded = new Prerecorded(engines, config.listenModel(), InstantSource.system(), stats);
+            this.speech = new SpeechRequest(engines, config.speakModel(), config.speakVoice(), stats);
             this.auth = auth;
             this.guard = guard;
         }
@@ -360,13 +365,39 @@ public final class Mauna implements AutoCloseable {
                     response.getHeaders().put(HttpHeader.ALLOW, KeyRoutes.allowed(path));
                 return send(response, callback, reply);
             }
+            if (path.equals("/v1/speak")) {
+                if (!method.equals("POST")) return notAllowed(response, callback, "POST");
+                if (!caller.may(Scope.SPEAK)) return send(response, callback, forbidden());
+                if (request.getLength() > MAX_SPEECH_BYTES) return tooLarge(response, callback, MAX_SPEECH_BYTES);
+                byte[] body = body(request, MAX_SPEECH_BYTES);
+                if (body.length > MAX_SPEECH_BYTES) return tooLarge(response, callback, MAX_SPEECH_BYTES);
+                SpeechRequest.Answer answer;
+                try {
+                    answer = speech.handle(query(request), body, meter(caller, "speak"));
+                } catch (RuntimeException | Error e) {
+                    // An Error too (a native library failing to link): Jetty's error page would show its message.
+                    LOG.log(System.Logger.Level.ERROR, "a speak request failed", e);
+                    answer = new SpeechRequest.Refused(Reply.error(HttpStatus.INTERNAL_SERVER_ERROR_500,
+                            "Internal Server Error", "speech failed; the server's log says why"));
+                }
+                return switch (answer) {
+                    case SpeechRequest.Refused r -> send(response, callback, r.reply());
+                    case SpeechRequest.Spoken s -> {
+                        response.setStatus(HttpStatus.OK_200);
+                        s.headers().forEach((k, v) -> response.getHeaders().put(k, v));
+                        response.getHeaders().put(HttpHeader.CONTENT_TYPE, s.contentType());
+                        response.write(true, ByteBuffer.wrap(s.body()), callback);
+                        yield true;
+                    }
+                };
+            }
             if (path.equals("/v1/listen")) {
                 if (!method.equals("POST")) return notAllowed(response, callback, "POST");
                 if (!caller.may(Scope.LISTEN)) return send(response, callback, forbidden());
                 // A declared length over the cap is refused before a byte is read; a chunked body is cut off at it.
-                if (request.getLength() > MAX_BODY_BYTES) return tooLarge(response, callback);
+                if (request.getLength() > MAX_BODY_BYTES) return tooLarge(response, callback, MAX_BODY_BYTES);
                 byte[] body = body(request, MAX_BODY_BYTES);
-                if (body.length > MAX_BODY_BYTES) return tooLarge(response, callback);
+                if (body.length > MAX_BODY_BYTES) return tooLarge(response, callback, MAX_BODY_BYTES);
                 Map<String, List<String>> query = query(request);
                 Reply reply;
                 try {
@@ -503,7 +534,7 @@ public final class Mauna implements AutoCloseable {
          */
         private static boolean refuse(Response response, Callback callback, RuntimeException e, String what) {
             if (e instanceof IllegalArgumentException) return send(response, callback, Reply.badRequest(e.getMessage()));
-            if (e instanceof EngineException ee) return send(response, callback, Prerecorded.failure(ee));
+            if (e instanceof EngineException ee) return send(response, callback, Reply.failure(ee));
             // Jetty's error page would show the client the message, which may name paths on this machine.
             LOG.log(System.Logger.Level.ERROR, what + "'s handshake failed", e);
             return send(response, callback, Reply.error(HttpStatus.INTERNAL_SERVER_ERROR_500, "Internal Server Error",
@@ -544,9 +575,9 @@ public final class Mauna implements AutoCloseable {
             }
         }
 
-        private static boolean tooLarge(Response response, Callback callback) {
-            return send(response, callback, Reply.error(413, "Payload Too Large",
-                    "the body is over " + (MAX_BODY_BYTES >> 20) + " MiB"));
+        private static boolean tooLarge(Response response, Callback callback, int max) {
+            String size = max >= 1 << 20 ? (max >> 20) + " MiB" : (max >> 10) + " KiB";
+            return send(response, callback, Reply.error(413, "Payload Too Large", "the body is over " + size));
         }
 
         private static boolean notAllowed(Response response, Callback callback, String allow) {

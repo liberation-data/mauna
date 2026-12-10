@@ -15,6 +15,7 @@ with no second copy on the GPU. It also runs on its own.
 > socket speaks Deepgram's protocol, and transcribes once Fornax4j releases streaming transcription; until then it
 > closes with 1011. The speak socket (`/v1/speak`) speaks each flush as linear16 at the `sample_rate` asked for,
 > 8000 to 48000 Hz (24000 unless asked), resampled from the model's own; its audio streams sentence by sentence once Fornax4j streams speech.
+> `POST /v1/speak` answers with the whole text spoken, in a WAV file.
 
 ## What it will do
 
