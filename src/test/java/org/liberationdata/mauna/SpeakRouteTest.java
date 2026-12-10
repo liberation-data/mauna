@@ -12,7 +12,9 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.liberationdata.mauna.engine.Audio;
 import org.liberationdata.mauna.engine.FakeVoiceEngines;
+import org.liberationdata.mauna.engine.Voice;
 import org.liberationdata.mauna.engine.VoiceModel;
+import org.liberationdata.mauna.http.Reply;
 
 /** {@code POST /v1/speak} over HTTP: the route around {@link org.liberationdata.mauna.speak.SpeechRequest}. */
 class SpeakRouteTest {
@@ -41,6 +43,23 @@ class SpeakRouteTest {
             assertEquals("kokoro", r.headers().firstValue("dg-model-name").orElseThrow());
             assertEquals(44 + 2 * 1600, r.body().length);   // 0.1 s at 16 kHz
         }
+    }
+
+    @Test
+    void speaksInTheLocalVoiceAskedForAndRefusesOneThatIsntHere() throws Exception {
+        FakeVoiceEngines voiced = new FakeVoiceEngines(List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH),
+                true, List.of(new Voice("af_heart", "en-US", "female"), new Voice("bm_george", "en-GB", "male")))))
+                .speaking(t -> new Audio(new float[2400], 24000));
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), voiced)) {
+            HttpResponse<byte[]> r = post(m, "/v1/speak?model=kokoro-bm_george", null, "{\"text\":\"Hello.\"}");
+            assertEquals(200, r.statusCode());
+            assertEquals("kokoro", r.headers().firstValue("dg-model-name").orElseThrow());
+            HttpResponse<byte[]> refused = post(m, "/v1/speak?model=kokoro-nobody", null, "{\"text\":\"Hello.\"}");
+            assertEquals(400, refused.statusCode());
+            String message = Reply.JSON.readTree(refused.body()).get("err_msg").asString();
+            assertTrue(message.contains("kokoro-af_heart, kokoro-bm_george (GET /v1/models lists them)"), message);
+        }
+        assertEquals(List.of("bm_george"), voiced.voices());
     }
 
     @Test

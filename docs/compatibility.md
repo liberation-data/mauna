@@ -38,13 +38,18 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 - **Messages in:** `Speak`, `Flush`, `Clear` and `Close`.
 - **Messages out:** an opening `Metadata`, `linear16` audio, `Flushed`, `Cleared` and `Warning`.
 - **Parameters:** `model`, `encoding` (`linear16`), `sample_rate` (8000 to 48000: the model's speech is resampled to it), `speed` and `container` (`none`).
-- **Model choice:** a Deepgram voice name such as `aura-2-thalia-en` is spoken by the configured local model.
+- **Model choice:** a Deepgram voice name such as `aura-2-thalia-en` is spoken by the configured local model and voice. A local voice is asked for as `model=<model>-<voice>`, such as `kokoro-af_heart`; a local model's id alone gets its default voice. Any other `model` is refused with a 400 that names the voices on offer. The opening `Metadata`'s `model_name` and `model_uuid` name the local model that speaks (`kokoro`), not the voice, as `POST /v1/speak`'s `dg-model-name` and `dg-model-uuid` do.
 - **An idle socket** stays open 20 minutes with no message, as Deepgram's did when measured, so a client can open it before its reply is written. Its protocol has no `KeepAlive`.
 
 **Speech: `POST /v1/speak`.**
-- **The body** is `{"text": "..."}`: up to 2000 characters.
+- **The body** is `{"text": "..."}`: up to 2000 characters. That limit, and the speak socket's on the text it holds, are what bound a reply's length: a few minutes of speech at most. There is no separate cap on the audio's duration.
 - **The answer** is the text spoken, as `linear16` in a WAV file (`audio/wav`), or raw with `container=none` (`audio/l16`), with Deepgram's `dg-model-name`, `dg-model-uuid`, `dg-char-count` and `dg-request-id` headers.
 - **Parameters:** `model`, `encoding` (`linear16`), `container` (`wav` or `none`), `sample_rate` (8000 to 48000) and `speed`. The model is chosen as the speak socket chooses it.
+
+**Models: `GET /v1/models`.** For any valid key or token, as the list of projects is.
+- **`stt`:** each local model that transcribes, its `name`, `canonical_name` and `architecture` all its id, which is what `model=` takes.
+- **`tts`:** each voice of each local model that speaks: `name` the voice, `canonical_name` the `<model>-<voice>` id that `model=` takes, `architecture` the model, `languages` the voice's language and `metadata.tags` `feminine` or `masculine`, where the model says. A model that doesn't list its voices has one entry, by its id.
+- Deepgram's other fields (`uuid`, `version`, `batch`, `streaming`, accents and the like) are left out rather than made up; all are optional in its schema. `include_outdated` is ignored.
 
 **Projects and keys.** Every route here but the first takes the master key or an `admin` key.
 - `GET /v1/projects`: one project, the data folder's, for any valid key, as Deepgram answers it (clients check a key this way); none without a data folder.
@@ -71,7 +76,6 @@ Parameters Deepgram takes that Mauna doesn't act on are accepted and ignored, as
 | What | Issue |
 |---|---|
 | Compressed audio for pre-recorded transcription (MP3, Opus, FLAC) | #54 |
-| Choosing any local voice through `model=` | #32 |
 
 ## Not planned
 

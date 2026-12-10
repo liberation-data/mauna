@@ -12,8 +12,8 @@ import org.liberationdata.fornax.api.Speaker;
 import org.liberationdata.fornax.api.Speech;
 
 /**
- * {@link VoiceEngines} for protocol tests: fixed models, answers from functions, and a record of each call, so a test
- * can drive the sockets and REST routes without a GPU.
+ * {@link VoiceEngines} for protocol tests: fixed models (with any voices a test gives them), answers from functions, and
+ * a record of each call, so a test can drive the sockets and REST routes without a GPU.
  */
 public final class FakeVoiceEngines implements VoiceEngines {
 
@@ -45,7 +45,7 @@ public final class FakeVoiceEngines implements VoiceEngines {
 
     private final List<Integer> rates = new CopyOnWriteArrayList<>();
 
-    /** The voice each whole-text speech call asked for, null for the model's default, in order. */
+    /** The voice each speech call asked for, null for the model's default, in order. */
     public List<String> voices() { return new ArrayList<>(voices); }
 
     /** A live stream a test drives: it records what it's fed, and the test sends its events. */
@@ -171,6 +171,7 @@ public final class FakeVoiceEngines implements VoiceEngines {
         if (speakStreamFailure instanceof Error e) throw e;
         if (!scriptedSpeech) return VoiceEngines.super.speakStream(model, text, voice, speed, sampleRate, onChunk);
         calls.add(new Call("speakStream", model, text));
+        voices.add(voice);
         rates.add(sampleRate);
         FakeSpeech s = new FakeSpeech(text, onChunk);
         speeches.add(s);
