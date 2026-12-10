@@ -1,0 +1,16 @@
+{"bytes": 97920, "speed": null, "status": 200, "type": "(rest)"}
+{"body": "{\"err_code\":\"Bad Request\",\"err_msg\":\"'speed' must be within documented range.\",\"request_id\":\"01a261da-92ab-71a9-8608-a4c6f0ba08ca\"}", "speed": "0.1", "status": 400, "type": "(rest)"}
+{"body": "{\"err_code\":\"Bad Request\",\"err_msg\":\"'speed' must be within documented range.\",\"request_id\":\"01a261da-9503-7494-b02d-92d17ffac16d\"}", "speed": "0.5", "status": 400, "type": "(rest)"}
+{"bytes": 182400, "speed": "0.7", "status": 200, "type": "(rest)"}
+{"bytes": 63360, "speed": "1.5", "status": 200, "type": "(rest)"}
+{"body": "{\"err_code\":\"Bad Request\",\"err_msg\":\"'speed' must be within documented range.\",\"request_id\":\"01a261da-b983-77dc-8645-d61766139bba\"}", "speed": "2.0", "status": 400, "type": "(rest)"}
+{"body": "{\"err_code\":\"Bad Request\",\"err_msg\":\"'speed' must be within documented range.\",\"request_id\":\"01a261da-bb78-7291-bca3-204da95c4b15\"}", "speed": "5", "status": 400, "type": "(rest)"}
+{"body": "{\"err_code\":\"INVALID_QUERY_PARAMETER\",\"err_msg\":\"Failed to deserialize query parameters: invalid float literal\",\"request_id\":\"01a261da-bd7d-710f-b16b-d935314056b6\"}", "speed": "fast", "status": 400, "type": "(rest)"}
+{"bytes": 111360, "messages": [{"sequence_id": 0, "type": "Flushed"}], "speed": null, "type": "(socket)"}
+{"body": "{\"err_code\":\"Bad Request\",\"err_msg\":\"'speed' must be within documented range.\",\"request_id\":\"01a261da-c72e-74d3-95c2-74f742f70145\"}", "speed": "0.1", "status": 400, "type": "(socket)"}
+{"body": "{\"err_code\":\"Bad Request\",\"err_msg\":\"'speed' must be within documented range.\",\"request_id\":\"01a261da-c92c-77e7-b7b4-77468858492c\"}", "speed": "0.5", "status": 400, "type": "(socket)"}
+{"bytes": 176640, "messages": [{"sequence_id": 0, "type": "Flushed"}], "speed": "0.7", "type": "(socket)"}
+{"bytes": 69120, "messages": [{"sequence_id": 0, "type": "Flushed"}], "speed": "1.5", "type": "(socket)"}
+{"body": "{\"err_code\":\"Bad Request\",\"err_msg\":\"'speed' must be within documented range.\",\"request_id\":\"01a261da-eaab-7775-b814-a46874711fd4\"}", "speed": "2.0", "status": 400, "type": "(socket)"}
+{"body": "{\"err_code\":\"Bad Request\",\"err_msg\":\"'speed' must be within documented range.\",\"request_id\":\"01a261da-ed11-720b-b9b3-10b9fc83df0b\"}", "speed": "5", "status": 400, "type": "(socket)"}
+{"body": "{\"err_code\":\"INVALID_QUERY_PARAMETER\",\"err_msg\":\"Failed to deserialize query parameters: invalid float literal\",\"request_id\":\"01a261da-f26d-7336-800e-5dd839d8decf\"}", "speed": "fast", "status": 400, "type": "(socket)"}

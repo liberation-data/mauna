@@ -608,7 +608,7 @@ public final class Mauna implements AutoCloseable {
          * engine's own answer, or a generic 500 that keeps an unexpected failure's message in the server's log.
          */
         private static boolean refuse(Response response, Callback callback, RuntimeException e, String what) {
-            if (e instanceof IllegalArgumentException) return send(response, callback, Reply.badRequest(e.getMessage()));
+            if (e instanceof IllegalArgumentException iae) return send(response, callback, Reply.badRequest(iae));
             if (e instanceof EngineException ee) return send(response, callback, Reply.failure(ee));
             // Jetty's error page would show the client the message, which may name paths on this machine.
             LOG.log(System.Logger.Level.ERROR, what + "'s handshake failed", e);

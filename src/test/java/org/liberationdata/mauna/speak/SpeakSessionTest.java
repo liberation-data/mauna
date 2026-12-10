@@ -207,7 +207,8 @@ class SpeakSessionTest {
     }
 
     @Test
-    void closeWhileAudioIsUnwrittenSendsNothingOnceItIsWritten() throws Exception {
+    void closeWhileAudioIsUnwrittenSpeaksWhatIsLeftThenCloses() throws Exception {
+        // As Deepgram does (golden speak-close-flush.jsonl): the audio, each Flushed, and only then the close.
         SpeakSession s = open();
         CompletableFuture<Void> held = new CompletableFuture<>();
         sink.writes = held;
@@ -220,11 +221,152 @@ class SpeakSessionTest {
         one.done();
         Thread.sleep(100);
         s.text("{\"type\":\"Close\"}");
-        held.complete(null);   // the late write's event finds the session ended
-        Thread.sleep(100);
-        assertEquals(1, engines.speeches().size());
+        assertEquals(-1, sink.closeCode, "not while audio waits to be written");
+        sink.writes = CompletableFuture.completedFuture(null);
+        held.complete(null);
+        FakeSpeech two = speech(1);
+        assertEquals("Two.", two.text);
+        two.chunk(audio(10));
+        assertEquals(-1, sink.closeCode, "not while a flush is spoken");
+        two.done();
+        sink.awaitClose();
+        assertEquals(List.of("Metadata", "audio", "Flushed", "audio", "Flushed"), sink.kinds());
+        assertEquals(1, ((JsonNode) sink.sent.get(4)).get("sequence_id").asInt());
+        assertEquals(SpeakSession.NORMAL, sink.closeCode);
+    }
+
+    @Test
+    void closeSpeaksTextNeverFlushedWithNoFlushed() throws Exception {
+        // As Deepgram does (golden speak-close.jsonl): Speak then Close, and the text is spoken; no Flushed, as none
+        // was asked for.
+        Counted meter = new Counted();
+        SpeakSession s = open(meter);
+        s.text(speak("Said, "));
+        s.text(speak("never flushed."));
+        s.text("{\"type\":\"Close\"}");
+        FakeSpeech sp = speech(0);
+        assertEquals("Said, never flushed.", sp.text);
+        sp.chunk(audio(10));
+        sp.done();
+        sink.awaitClose();
         assertEquals(List.of("Metadata", "audio"), sink.kinds());
         assertEquals(SpeakSession.NORMAL, sink.closeCode);
+        assertEquals(List.of(20L), meter.spoke, "spoken, so counted");
+    }
+
+    @Test
+    void closeWithNothingLeftClosesAtOnce() {
+        SpeakSession s = open();
+        s.text(speak("   "));
+        s.text("{\"type\":\"Close\"}");
+        assertEquals(List.of("Metadata"), sink.kinds());
+        assertEquals(0, engines.speeches().size());
+        assertEquals(SpeakSession.NORMAL, sink.closeCode);
+    }
+
+    @Test
+    void afterCloseWhatTheClientSendsIsIgnored() throws Exception {
+        SpeakSession s = open();
+        s.text(speak("Hi."));
+        s.text("{\"type\":\"Flush\"}");
+        FakeSpeech sp = speech(0);
+        s.text("{\"type\":\"Close\"}");
+        s.text(speak("More."));
+        s.text("{\"type\":\"Flush\"}");
+        s.text("{\"type\":\"Clear\"}");
+        s.text("not JSON");
+        s.binary(ByteBuffer.allocate(4));
+        s.text("{\"type\":\"Close\"}");
+        assertTrue(!sp.future.isCancelled(), "a Clear after Close doesn't stop it");
+        sp.done();
+        sink.awaitClose();
+        assertEquals(List.of("Metadata", "Flushed"), sink.kinds());
+        assertEquals(1, engines.speeches().size());
+    }
+
+    @Test
+    void closeAfterAClearWaitsForTheClearedAudiosWriteThenCloses() throws Exception {
+        SpeakSession s = open();
+        CompletableFuture<Void> held = new CompletableFuture<>();
+        sink.writes = held;
+        s.text(speak("One."));
+        s.text("{\"type\":\"Flush\"}");
+        FakeSpeech one = speech(0);
+        one.chunk(audio(10));
+        one.done();
+        s.text(speak("Two."));
+        s.text("{\"type\":\"Flush\"}");
+        s.text("{\"type\":\"Clear\"}");
+        s.text("{\"type\":\"Close\"}");
+        assertEquals(-1, sink.closeCode, "not while the audio sent before the Clear waits to be written");
+        held.complete(null);
+        sink.awaitClose();
+        assertEquals(SpeakSession.NORMAL, sink.closeCode);
+        assertEquals(List.of("Metadata", "audio", "Cleared"), sink.kinds());
+        assertEquals(1, engines.speeches().size(), "the cleared flush isn't spoken");
+    }
+
+    @Test
+    void closeWhileTheLastFlushsAudioIsUnwrittenWaitsForItThenSaysFlushedAndCloses() throws Exception {
+        SpeakSession s = open();
+        CompletableFuture<Void> held = new CompletableFuture<>();
+        sink.writes = held;
+        s.text(speak("Hi."));
+        s.text("{\"type\":\"Flush\"}");
+        FakeSpeech sp = speech(0);
+        sp.chunk(audio(10));
+        sp.done();
+        s.text("{\"type\":\"Close\"}");
+        assertEquals(List.of("Metadata", "audio"), sink.kinds(), "no Flushed before its audio is written");
+        assertEquals(-1, sink.closeCode);
+        held.complete(null);
+        sink.awaitClose();
+        assertEquals(List.of("Metadata", "audio", "Flushed"), sink.kinds());
+        assertEquals(SpeakSession.NORMAL, sink.closeCode);
+    }
+
+    @Test
+    void anEngineFailureWhileClosingClosesWith1011NotTheDrainsNormalClose() throws Exception {
+        Counted meter = new Counted();
+        SpeakSession s = open(meter);
+        s.text(speak("Never flushed."));
+        s.text("{\"type\":\"Close\"}");
+        speech(0).future.completeExceptionally(new EngineException(EngineException.Reason.NO_ROOM, "no room", null));
+        sink.awaitClose();
+        assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
+        assertEquals("no room", sink.closeReason);
+        assertEquals(List.of("Metadata"), sink.kinds());
+        assertEquals(List.of(), meter.spoke, "not spoken, so not counted");
+        assertEquals(1, stats.snapshot().get("stats").get(0).get("failed").asInt());
+    }
+
+    @Test
+    void textSpokenOnCloseIsInTheStatsAsAFlushIs() throws Exception {
+        SpeakSession s = open();
+        s.text(speak("Never flushed."));
+        s.text("{\"type\":\"Close\"}");
+        FakeSpeech sp = speech(0);
+        sp.chunk(audio(24000));
+        sp.done();
+        sink.awaitClose();
+        JsonNode speak = stats.snapshot().get("stats").get(0);
+        assertEquals(1, speak.get("requests").asInt());
+        assertEquals(0, speak.get("failed").asInt());
+        assertEquals(1.0, speak.get("audio_seconds").asDouble(), 1e-6);
+    }
+
+    @Test
+    void aClientThatGoesAwayWhileClosingStopsTheSpeaking() throws Exception {
+        SpeakSession s = open();
+        s.text(speak("Hi."));
+        s.text("{\"type\":\"Flush\"}");
+        FakeSpeech sp = speech(0);
+        s.text("{\"type\":\"Close\"}");
+        s.closed();
+        assertTrue(sp.future.isCancelled());
+        sp.done();
+        assertEquals(List.of("Metadata"), sink.kinds());
+        assertEquals(-1, sink.closeCode, "gone already: nothing to close");
     }
 
     @Test
@@ -365,17 +507,6 @@ class SpeakSessionTest {
         sink.await(2);
         assertEquals(List.of("Metadata", "Flushed"), sink.kinds().stream().filter(k -> !k.equals("audio")).toList());
         assertEquals(List.of((long) SpeakSession.MAX_SPEAK_CHARS), meter.spoke);
-    }
-
-    @Test
-    void closeStopsSpeakingAndCloses() throws Exception {
-        SpeakSession s = open();
-        s.text(speak("Hi."));
-        s.text("{\"type\":\"Flush\"}");
-        FakeSpeech sp = speech(0);
-        s.text("{\"type\":\"Close\"}");
-        assertTrue(sp.future.isCancelled());
-        assertEquals(SpeakSession.NORMAL, sink.closeCode);
     }
 
     @Test

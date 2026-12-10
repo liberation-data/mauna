@@ -20,4 +20,13 @@ public final class Numbers {
             throw new NumberFormatException("not a whole number: " + text);
         }
     }
+
+    /**
+     * A decimal, as a query writes one: digits with a sign, a point and an exponent if any ({@code 0.7}, {@code +1},
+     * {@code .9}, {@code 1e0}). Java's own float parser takes more ({@code 1.5f}, {@code 0x1p0}, {@code NaN}), none of
+     * them a number a client means.
+     *
+     * @throws NumberFormatException for text that isn't one
+     */
+    public static double decimal(String text) { return new BigDecimal(text).doubleValue(); }
 }
