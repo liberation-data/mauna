@@ -1,6 +1,8 @@
 package org.liberationdata.mauna;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.liberationdata.mauna.socket.Connections;
 import org.liberationdata.mauna.socket.Protocol;
 import org.liberationdata.mauna.socket.Sink;
+import org.liberationdata.mauna.socket.SocketLimit;
 
 /**
  * The idle limit a socket holds as audio writes start and end, against a fake session: a write can end on another
@@ -60,7 +63,7 @@ class ProtocolSocketTest {
                 @Override public void text(String message) {}
                 @Override public void closed() {}
             };
-        }, "failed", null, Connections.none(), IDLE, STALL);
+        }, "failed", null, Connections.none(), IDLE, STALL, () -> {});
         socket.onWebSocketOpen(fake.session);
         return sink[0];
     }
@@ -121,5 +124,24 @@ class ProtocolSocketTest {
         assertEquals(STALL, fake.limit(), "the first write is outstanding");
         fake.writes.getFirst().succeed();
         assertEquals(IDLE, fake.limit());
+    }
+
+    /** Jetty reports a broken socket by error and a closed one by close; either gives its place back. */
+    @Test
+    void anErrorOrACloseGivesItsPlaceBack() {
+        for (boolean error : new boolean[] {true, false}) {
+            SocketLimit limit = new SocketLimit(1, 1);
+            ProtocolSocket socket = new ProtocolSocket(s -> new Protocol() {
+                @Override public void open() {}
+                @Override public void binary(ByteBuffer data) {}
+                @Override public void text(String message) {}
+                @Override public void closed() {}
+            }, "failed", "k1", Connections.none(), IDLE, STALL, limit.take("k1", "k1"));
+            socket.onWebSocketOpen(new FakeSession().session);
+            assertNull(limit.take("k1", "k1"), "the socket holds the key's one place");
+            if (error) socket.onWebSocketError(new java.io.IOException("reset"));
+            else socket.onWebSocketClose(1000, "", Callback.NOOP);
+            assertNotNull(limit.take("k1", "k1"), error ? "error" : "close");
+        }
     }
 }
