@@ -66,7 +66,7 @@ public final class SpeechRequest {
             text = text(body);
             speaker = ModelChoice.speaker(params.model(), speakModel, speakVoice, engines.models());
         } catch (IllegalArgumentException e) {
-            return new Refused(Reply.badRequest(e.getMessage()));
+            return new Refused(Reply.badRequest(e));
         } catch (EngineException e) {
             return new Refused(Reply.failure(e));
         }

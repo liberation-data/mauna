@@ -9,6 +9,7 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 - **Deepgram's SDKs.** `./gradlew compatTest` runs Deepgram's Python SDK (`compat/python`) and JavaScript SDK (`compat/js`), at pinned versions, against a Mauna on a scripted engine. Each script uses the SDK as a Deepgram client would and checks every answer's fields, since both SDKs read answers leniently and skip a socket message they can't read. It needs [uv](https://docs.astral.sh/uv/) and Node, and fetches the SDKs the first time.
 - **Deepgram's answers.** `scripts/record-golden.sh` recorded Deepgram's own answers to pre-recorded requests once, into `src/test/resources/golden/deepgram`. `GoldenTest` compares Mauna's transcript, words and their timings, sentences and fields with them.
 - **Deepgram's socket messages.** `scripts/record-golden-streams.py` recorded what Deepgram sends on its listen and speak sockets once, into `golden/deepgram/streams`: a session with speech, a pause, a `Finalize` and a `CloseStream`; one with messages it can't read; and a speak session with a `Flush` and a `Clear`. `ListenGoldenTest` and `SpeakGoldenTest` check that every message Mauna sends has the fields Deepgram's of its kind has, no fewer and no more.
+- **Deepgram's speak checks.** `scripts/record-speak-checks.py` recorded, into the same folder, what Deepgram does with each of several `speed`s on the speak socket and `POST /v1/speak`, and with a `Close` straight after a long `Speak`, with a `Flush` between and without. `SpeakGoldenTest` checks Mauna takes or refuses each speed as Deepgram did, with its status, code and message, and speaks what is left on `Close` as it did.
 
 | SDK | Version tested |
 |---|---|
@@ -37,15 +38,17 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 
 **Streamed speech: the `/v1/speak` WebSocket.**
 - **Messages in:** `Speak`, `Flush`, `Clear` and `Close`.
+- **`Close`** speaks what is left before the socket closes (1000), as Deepgram does: the audio of each flush waiting or being spoken, and its `Flushed`, then the audio of any text never flushed, with no `Flushed`. Messages after it are ignored. A client that wants to stop at once closes the socket itself, or sends `Clear` first.
 - **Messages out:** an opening `Metadata`, `linear16` audio, `Flushed`, `Cleared` and `Warning`.
 - **Parameters:** `model`, `encoding` (`linear16`), `sample_rate` (8000 to 48000: the model's speech is resampled to it), `speed` and `container` (`none`).
+- **`speed`** is 0.7 to 1.5, ends included, Deepgram's range for aura-2, on the socket and `POST /v1/speak` alike. Any other number is refused at the handshake with Deepgram's own 400: `Bad Request`, `'speed' must be within documented range.`; one that isn't a number, with its `INVALID_QUERY_PARAMETER`, `Failed to deserialize query parameters: invalid float literal`. Deepgram neither clamps nor ignores it, so a client passing a speed through gets the same refusal from both. An empty `speed=` is taken as not asked, as any empty parameter is; Deepgram's answer to one wasn't recorded.
 - **Model choice:** a Deepgram voice name such as `aura-2-thalia-en` is spoken by the configured local model and voice. A local voice is asked for as `model=<model>-<voice>`, such as `kokoro-af_heart`; a local model's id alone gets its default voice. Any other `model` is refused with a 400 that names the voices on offer. The opening `Metadata`'s `model_name` and `model_uuid` name the local model that speaks (`kokoro`), not the voice, as `POST /v1/speak`'s `dg-model-name` and `dg-model-uuid` do.
 - **An idle socket** stays open 20 minutes with no message, as Deepgram's did when measured, so a client can open it before its reply is written. Its protocol has no `KeepAlive`.
 
 **Speech: `POST /v1/speak`.**
 - **The body** is `{"text": "..."}`: up to 2000 characters. That limit, and the speak socket's on the text it holds, are what bound a reply's length: a few minutes of speech at most. There is no separate cap on the audio's duration.
 - **The answer** is the text spoken, as `linear16` in a WAV file (`audio/wav`), or raw with `container=none` (`audio/l16`), with Deepgram's `dg-model-name`, `dg-model-uuid`, `dg-char-count` and `dg-request-id` headers.
-- **Parameters:** `model`, `encoding` (`linear16`), `container` (`wav` or `none`), `sample_rate` (8000 to 48000) and `speed`. The model is chosen as the speak socket chooses it.
+- **Parameters:** `model`, `encoding` (`linear16`), `container` (`wav` or `none`), `sample_rate` (8000 to 48000) and `speed` (0.7 to 1.5, as on the socket). The model is chosen as the speak socket chooses it.
 
 **Models: `GET /v1/models`.** For any valid key or token, as the list of projects is.
 - **`stt`:** each local model that transcribes, its `name`, `canonical_name` and `architecture` all its id, which is what `model=` takes.

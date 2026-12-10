@@ -124,7 +124,7 @@ Clients rely on `speech_final` as the fast path, arriving about `endpointing` af
 | `Speak` (text, possibly in pieces) | Appended to the socket's pending text |
 | `Flush` | `speakAsync` on the pending text; `Flushed` is sent when it completes. Text over the speaker's limit (4096 characters for `Speaker.speak`) is split at sentence ends into calls made one after another |
 | `Clear` | Cancels the call in flight, drops pending text, sends `Cleared` |
-| `Close` | Cancels the call in flight, then closes |
+| `Close` | Speaks what is left, as Deepgram does: waiting flushes (each answered with `Flushed`), then unflushed text (no `Flushed`); then closes |
 | `encoding=linear16`, `sample_rate` | Chunks as 16-bit PCM at `sampleRate` |
 | `speed` | `speakAsync`'s `speed` |
 | `model=<id>` | Mapped to a local speech model and voice by Mauna's configuration |

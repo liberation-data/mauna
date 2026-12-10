@@ -15,6 +15,7 @@ import org.liberationdata.mauna.engine.FakeVoiceEngines;
 import org.liberationdata.mauna.engine.Voice;
 import org.liberationdata.mauna.engine.VoiceModel;
 import org.liberationdata.mauna.http.Reply;
+import tools.jackson.databind.JsonNode;
 
 /** {@code POST /v1/speak} over HTTP: the route around {@link org.liberationdata.mauna.speak.SpeechRequest}. */
 class SpeakRouteTest {
@@ -108,6 +109,23 @@ class SpeakRouteTest {
             assertEquals("application/json", r.headers().firstValue("Content-Type").orElseThrow());
             assertTrue(new String(r.body()).contains("err_msg"), new String(r.body()));
             assertTrue(!new String(r.body()).contains("/opt/private"), new String(r.body()));
+        }
+    }
+
+    @Test
+    void aSpeedOutOfRangeOrNotANumberIsRefusedAsDeepgramRefusesIt() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines())) {
+            HttpResponse<byte[]> out = post(m, "/v1/speak?speed=2.0", null, "{\"text\":\"Hi\"}");
+            assertEquals(400, out.statusCode());
+            JsonNode body = Reply.JSON.readTree(out.body());
+            assertEquals("Bad Request", body.get("err_code").asString());
+            assertEquals("'speed' must be within documented range.", body.get("err_msg").asString());
+            HttpResponse<byte[]> nan = post(m, "/v1/speak?speed=fast", null, "{\"text\":\"Hi\"}");
+            assertEquals(400, nan.statusCode());
+            body = Reply.JSON.readTree(nan.body());
+            assertEquals("INVALID_QUERY_PARAMETER", body.get("err_code").asString());
+            assertEquals("Failed to deserialize query parameters: invalid float literal", body.get("err_msg").asString());
+            assertEquals(200, post(m, "/v1/speak?speed=0.7", null, "{\"text\":\"Hi\"}").statusCode());
         }
     }
 

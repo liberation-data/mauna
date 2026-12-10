@@ -30,9 +30,9 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * One speak socket, in Deepgram's protocol: {@code Speak} text gathers until {@code Flush}, which speaks it and answers
  * with its audio, as linear16, and then {@code Flushed}; {@code Clear} drops what is pending or being spoken and answers
- * {@code Cleared}; {@code Close} ends the socket. Flushes are spoken one after another, in order, each answered even
- * when there was nothing to say, because clients wait for {@code Flushed} before sending more. Knows nothing of the
- * socket itself: what it sends, audio included, goes to a {@link Sink}.
+ * {@code Cleared}; {@code Close} speaks what is left and then closes the socket. Flushes are spoken one after another,
+ * in order, each answered even when there was nothing to say, because clients wait for {@code Flushed} before sending
+ * more. Knows nothing of the socket itself: what it sends, audio included, goes to a {@link Sink}.
  *
  * <p>Every event, the client's, the engine's and a write's, runs on one {@link Serial} queue, so the state below is
  * touched by one event at a time and needs no lock. The session is {@linkplain State IDLE}, {@code SPEAKING} a piece,
@@ -81,6 +81,11 @@ public final class SpeakSession implements Protocol {
     private final String requestId = UUID.randomUUID().toString();
 
     private State state = State.IDLE;
+    /**
+     * A {@code Close} came: what is left is spoken, and then the socket closes. Deepgram does that, rather than drop
+     * the audio not yet sent, as recorded in {@code golden/deepgram/streams/speak-close*.jsonl}.
+     */
+    private boolean closing;
     private final StringBuilder pending = new StringBuilder();
     private final ArrayDeque<Flush> flushes = new ArrayDeque<>();
     private int nextSequence;
@@ -99,6 +104,7 @@ public final class SpeakSession implements Protocol {
 
     /** One {@code Flush}: its sequence number and the text it speaks, in calls the engine can take. */
     private static final class Flush {
+        /** Its sequence number, or -1 for the text a {@code Close} speaks, which Deepgram answers with no Flushed. */
         final int sequence;
         final ArrayDeque<String> pieces;
         /** Its text's length, counted as spoken once it all is. */
@@ -173,16 +179,21 @@ public final class SpeakSession implements Protocol {
     @Override
     public void text(String text) { events.call(() -> onText(text)); }
 
-    /** A binary message: a speak socket takes none. */
+    /** A binary message: a speak socket takes none. Ignored after {@code Close}, as any message is. */
     @Override
-    public void binary(ByteBuffer data) { events.call(() -> warn("a speak socket takes text messages only")); }
+    public void binary(ByteBuffer data) {
+        events.call(() -> {
+            if (!closing) warn("a speak socket takes text messages only");
+        });
+    }
 
     /** The client went away: stop speaking. */
     @Override
     public void closed() { events.post(this::end); }
 
     private void onText(String text) {
-        if (state == State.ENDED) return;
+        // After Close the client has said all it will: what it sends besides, a Clear too, can't change what is left.
+        if (state == State.ENDED || closing) return;
         JsonNode message;
         try {
             message = Reply.JSON.readTree(text);
@@ -194,10 +205,7 @@ public final class SpeakSession implements Protocol {
             case "Speak" -> speak(message.path("text"));
             case "Flush" -> flush();
             case "Clear" -> clear();
-            case "Close" -> {
-                end();
-                sink.close(NORMAL, "");
-            }
+            case "Close" -> close();
             default -> warn("send Speak, Flush, Clear or Close");
         }
     }
@@ -224,6 +232,23 @@ public final class SpeakSession implements Protocol {
         for (String p : pieces) queued += p.length();
         flushes.addLast(new Flush(nextSequence++, pieces));
         pending.setLength(0);
+        advance();
+    }
+
+    /**
+     * Speaks what is left, as Deepgram does: flushes waiting or being spoken are spoken, written and answered with
+     * {@code Flushed}, and text never flushed is spoken too, with none; then the socket closes, 1000. The socket's own
+     * bounds still hold while it does: the text left is at most {@link #MAX_PENDING_CHARS}, and a client that stops
+     * reading is dropped once its audio's writes stall, as at any other time.
+     */
+    private void close() {
+        closing = true;
+        List<String> left = pieces(pending.toString());
+        pending.setLength(0);
+        if (!left.isEmpty()) {
+            for (String p : left) queued += p.length();
+            flushes.addLast(new Flush(-1, left));
+        }
         advance();
     }
 
@@ -257,17 +282,23 @@ public final class SpeakSession implements Protocol {
 
     /**
      * While idle: once the audio sent so far is written, answers flushes with nothing left to say and starts the next
-     * piece if there is one.
+     * piece if there is one; closing, with nothing left, closes the socket.
      */
     private void advance() {
         while (state == State.IDLE) {
-            if (current == null && flushes.isEmpty()) return;
+            boolean done = current == null && flushes.isEmpty();
+            if (done && !closing) return;
             if (!lastWrite.isDone()) {
                 state = State.WRITING;
                 if (awaited != lastWrite) {
                     awaited = lastWrite;
                     lastWrite.whenComplete((ok, x) -> events.post(this::written));
                 }
+                return;
+            }
+            if (done) {
+                end();
+                sink.close(NORMAL, "");
                 return;
             }
             if (current == null) {
@@ -372,6 +403,7 @@ public final class SpeakSession implements Protocol {
             stats.record(new Timing("speak", model, (double) f.samples / params.sampleRate(),
                     Duration.ofNanos(now - f.started), Duration.ofNanos(f.engineNanos), null, null, true));
         }
+        if (f.sequence < 0) return;
         ObjectNode m = Reply.JSON.createObjectNode();
         m.put("type", "Flushed");
         m.put("sequence_id", f.sequence);

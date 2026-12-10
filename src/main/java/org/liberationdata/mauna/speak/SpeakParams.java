@@ -1,5 +1,6 @@
 package org.liberationdata.mauna.speak;
 
+import org.liberationdata.mauna.http.InvalidQueryParameterException;
 import org.liberationdata.mauna.http.Numbers;
 import java.util.List;
 import java.util.Map;
@@ -20,9 +21,18 @@ public record SpeakParams(String model, int sampleRate, float speed, boolean wav
     static final int DEFAULT_SAMPLE_RATE = 24000;
 
     /**
+     * The speeds Deepgram takes, its documented range for aura-2, ends included: it refuses any other with a 400 on
+     * the socket's handshake and on {@code POST /v1/speak} alike, rather than clamp it, so Mauna does too. A local model
+     * may speak further out, but a client written for Deepgram never asks it to, and one that does would fail there.
+     */
+    static final float MIN_SPEED = 0.7f, MAX_SPEED = 1.5f;
+
+    /**
      * From the socket's query.
      *
-     * @throws IllegalArgumentException for audio Mauna doesn't send (only raw linear16), or a number that isn't one
+     * @throws IllegalArgumentException for audio Mauna doesn't send (only raw linear16), or a number that isn't one or is
+     *                                  out of range; an {@link InvalidQueryParameterException} for a speed that isn't a
+     *                                  number, as Deepgram answers it
      */
     public static SpeakParams of(Map<String, List<String>> query) {
         String container = first(query, "container");
@@ -62,11 +72,12 @@ public record SpeakParams(String model, int sampleRate, float speed, boolean wav
         float speed = 0;
         if (s != null) {
             try {
-                speed = Float.parseFloat(s);
+                speed = (float) Numbers.decimal(s);
             } catch (NumberFormatException e) {
-                throw new IllegalArgumentException("speed must be a number, not \"" + s + "\"");
+                throw new InvalidQueryParameterException("Failed to deserialize query parameters: invalid float literal");
             }
-            if (!(speed >= 0.25f && speed <= 4f)) throw new IllegalArgumentException("speed must be 0.25 to 4");
+            if (!(speed >= MIN_SPEED && speed <= MAX_SPEED))
+                throw new IllegalArgumentException("'speed' must be within documented range.");
         }
         return new SpeakParams(first(query, "model"), sampleRate, speed, wav);
     }

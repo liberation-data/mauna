@@ -94,6 +94,26 @@ class SpeakSocketTest {
     }
 
     @Test
+    void closeSpeaksWhatIsLeftBeforeTheSocketCloses() throws Exception {
+        // As Deepgram does: Close straight after Speak, with or without a Flush, still has it spoken.
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            for (boolean flush : List.of(true, false)) {
+                Heard heard = new Heard();
+                WebSocket ws = HTTP.newWebSocketBuilder()
+                        .buildAsync(URI.create(m.url().replace("http", "ws") + QUERY), heard).join();
+                assertEquals("Metadata", heard.next());
+                ws.sendText("{\"type\":\"Speak\",\"text\":\"Hello.\"}", true).join();
+                if (flush) ws.sendText("{\"type\":\"Flush\"}", true).join();
+                ws.sendText("{\"type\":\"Close\"}", true).join();
+                assertEquals("audio:4800", heard.next());
+                if (flush) assertEquals("Flushed", heard.next());
+                assertEquals(1000, heard.closed.get(10, TimeUnit.SECONDS));
+                assertTrue(heard.heard.isEmpty(), heard.heard.toString());
+            }
+        }
+    }
+
+    @Test
     void aSpeakSocketWaitsPastTheListenSocketsIdleLimit() throws Exception {
         // A voice agent opens its speak socket before its reply is written: it must outlast a slow LLM, as Deepgram's
         // does, where a listen socket closes at 10 s and Jetty's backstop for it is 15.
@@ -163,6 +183,30 @@ class SpeakSocketTest {
             var e = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CompletionException.class,
                     failed::join);
             assertEquals(400, ((java.net.http.WebSocketHandshakeException) e.getCause()).getResponse().statusCode());
+        }
+    }
+
+    @Test
+    void aSpeedRefusedAtTheHandshakeIsDeepgramsError() throws Exception {
+        // As Deepgram's socket answers (golden speak-speed.jsonl), with its code and message.
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            URI u = URI.create(m.url());
+            for (var asked : List.of(List.of("2.0", "Bad Request", "'speed' must be within documented range."),
+                    List.of("fast", "INVALID_QUERY_PARAMETER",
+                            "Failed to deserialize query parameters: invalid float literal"))) {
+                try (java.net.Socket raw = new java.net.Socket(u.getHost(), u.getPort())) {
+                    raw.getOutputStream().write(("GET /v1/speak?speed=" + asked.get(0) + " HTTP/1.1\r\nHost: "
+                            + u.getHost() + ":" + u.getPort() + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                            + "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                            + "Connection: close\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    String answer = new String(raw.getInputStream().readAllBytes(),
+                            java.nio.charset.StandardCharsets.UTF_8);
+                    assertTrue(answer.startsWith("HTTP/1.1 400"), answer);
+                    JsonNode body = Reply.JSON.readTree(answer.substring(answer.indexOf("\r\n\r\n") + 4));
+                    assertEquals(asked.get(1), body.get("err_code").asString());
+                    assertEquals(asked.get(2), body.get("err_msg").asString());
+                }
+            }
         }
     }
 
