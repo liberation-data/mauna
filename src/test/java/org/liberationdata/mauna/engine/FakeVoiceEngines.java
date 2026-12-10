@@ -2,10 +2,14 @@ package org.liberationdata.mauna.engine;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import org.liberationdata.fornax.api.Capability;
+import org.liberationdata.fornax.api.Speaker;
+import org.liberationdata.fornax.api.Speech;
 
 /**
  * {@link VoiceEngines} for protocol tests: fixed models, answers from functions, and a record of each call, so a test
@@ -203,7 +207,16 @@ public final class FakeVoiceEngines implements VoiceEngines {
         voices.add(voice);
         rates.add(sampleRate);
         known(model, VoiceModel.Kind.SPEECH);
-        return Resampler.to(speak.apply(text), sampleRate);   // as an engine must
+        Audio own = speak.apply(text);
+        // Resampled as Fornax4j does it, through Speaker's own default, so the audio comes at the rate asked, as an
+        // engine's must.
+        Speaker speaker = new Speaker() {
+            @Override public String id() { return model; }
+            @Override public Set<Capability> capabilities() { return Set.of(Capability.SPEECH); }
+            @Override public Speech speak(String t, String v, float s) { return new Speech(own.samples(), own.sampleRate()); }
+        };
+        Speech s = speaker.speak(text, voice, speed, sampleRate);
+        return new Audio(s.samples(), s.sampleRate());
     }
 
     /** The sample rate each speak call asked for, in order: 0 for the model's own. */

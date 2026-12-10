@@ -86,10 +86,10 @@ public final class FornaxVoiceEngines implements VoiceEngines {
     @Override
     public Audio speak(String model, String text, String voice, float speed, int sampleRate) {
         return call(() -> {
-            Speech s = speakers.apply(model).speak(text, voice, speed);
-            // Fornax4j speaks at the model's own rate: the whole utterance is resampled here, which is clean, as a
-            // chunk at a time wouldn't be.
-            return Resampler.to(new Audio(s.samples(), s.sampleRate()), sampleRate);
+            // Fornax4j resamples the whole utterance, which is clean, as a chunk at a time wouldn't be; 0 is the
+            // model's own rate, for it as for Mauna.
+            Speech s = speakers.apply(model).speak(text, voice, speed, sampleRate);
+            return new Audio(s.samples(), s.sampleRate());
         });
     }
 
@@ -118,7 +118,7 @@ public final class FornaxVoiceEngines implements VoiceEngines {
         }
     }
 
-    /** Fornax4j has no streaming transcription yet (0.3.11 included); it arrives with fornax4j#679. */
+    /** Fornax4j has no streaming transcription yet (0.3.13 included); it arrives with fornax4j#679. */
     @Override
     public TranscriptionStream listen(String model, ListenOptions options,
             java.util.function.Consumer<ListenEvent> onEvent) {
