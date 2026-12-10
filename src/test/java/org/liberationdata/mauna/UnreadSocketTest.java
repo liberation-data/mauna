@@ -78,16 +78,21 @@ class UnreadSocketTest {
                     return (System.nanoTime() - began) / 1_000_000;   // the server hung up: a reset or a broken pipe
                 }
             });
+            // By the cap, not a timer: this socket's idle limit is SPEAK_IDLE (20 min), and a client that keeps sending
+            // is never idle anyway. The wait is the length of Mauna's shortest timers (SPEAK_WRITE_STALL, LISTEN_IDLE and
+            // Jetty's default, all 15 s), so a timer's doing could not pass for the cap's. How soon the cap is reached is
+            // only how fast the server works through the messages that fill it and the socket buffers, which a loaded
+            // machine slows several times.
+            long limit = Mauna.SPEAK_WRITE_STALL.toMillis();
             long ms;
             try {
-                // Soon, by the cap: a client that keeps sending is never idle, so without it nothing ends its socket.
-                ms = dropped.get(5, TimeUnit.SECONDS);
+                ms = dropped.get(limit, TimeUnit.MILLISECONDS);
             } catch (TimeoutException e) {
                 s.shutdownOutput();   // ends the blocked write; the socket closes with the try
                 ms = Long.MAX_VALUE;
             }
             assertTrue(ms >= 0, "Mauna kept queueing replies for a client that never reads");
-            assertTrue(ms < 5_000, "not dropped within 5 s");
+            assertTrue(ms < limit, "not dropped within " + limit + " ms: the unwritten-replies cap was not reached in time");
         }
     }
 
