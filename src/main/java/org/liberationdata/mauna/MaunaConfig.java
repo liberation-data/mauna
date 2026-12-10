@@ -1,5 +1,6 @@
 package org.liberationdata.mauna;
 
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.Arrays;
 import java.util.Objects;
@@ -21,9 +22,10 @@ import java.util.stream.Collectors;
  *                  null for the first loaded one
  * @param speakVoice the voice it speaks in ({@code af_heart} for Kokoro), or null for the model's default; a client
  *                  naming another local model gets that model's default
+ * @param dataDir   where Mauna keeps what outlives a run (per-user keys), or null to keep nothing: no per-user keys
  */
 public record MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins,
-        String speakModel, String speakVoice) {
+        String speakModel, String speakVoice, Path dataDir) {
 
     /** Loopback, so nothing beyond this machine can connect unless the operator says so. */
     public static final String DEFAULT_HOST = "127.0.0.1";
@@ -48,6 +50,12 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
                 throw new IllegalArgumentException("an allowed origin is * or scheme://host[:port], not \"" + o + "\"");
     }
 
+    /** With no data folder. */
+    public MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins,
+            String speakModel, String speakVoice) {
+        this(host, port, masterKey, listenModel, allowedOrigins, speakModel, speakVoice, null);
+    }
+
     /** With no speech model or voice configured. */
     public MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins) {
         this(host, port, masterKey, listenModel, allowedOrigins, null, null);
@@ -67,7 +75,8 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
     /**
      * From environment variables: {@code MAUNA_HOST}, {@code MAUNA_PORT}, {@code MAUNA_API_KEY},
      * {@code MAUNA_LISTEN_MODEL}, {@code MAUNA_ALLOWED_ORIGINS} (comma-separated), {@code MAUNA_SPEAK_MODEL} and
-     * {@code MAUNA_SPEAK_VOICE}, each falling back to its default when unset or empty.
+     * {@code MAUNA_SPEAK_VOICE} and {@code MAUNA_DATA_DIR}, each falling back to its default when unset or empty.
+     * The data folder's default is the platform's place for an app's data ({@link #defaultDataDir}).
      *
      * @throws IllegalArgumentException for a {@code MAUNA_PORT} that isn't a port number, or an origin that isn't one
      */
@@ -87,7 +96,30 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
         String speak = value(env, "MAUNA_SPEAK_MODEL"), voice = value(env, "MAUNA_SPEAK_VOICE");
         return new MaunaConfig(host == null ? DEFAULT_HOST : host.strip(), p, value(env, "MAUNA_API_KEY"),
                 listen == null ? null : listen.strip(), allowed, speak == null ? null : speak.strip(),
-                voice == null ? null : voice.strip());
+                voice == null ? null : voice.strip(), dataDir(env));
+    }
+
+    private static Path dataDir(Map<String, String> env) {
+        String set = value(env, "MAUNA_DATA_DIR");
+        return set != null ? Path.of(set.strip()) : defaultDataDir(env, System.getProperty("os.name", ""));
+    }
+
+    /**
+     * Where an app keeps its data on this platform: {@code $XDG_DATA_HOME/mauna}, else {@code ~/.local/share/mauna}, on
+     * Linux; {@code ~/Library/Application Support/Mauna} on macOS; {@code %LOCALAPPDATA%\Mauna} on Windows. Null
+     * when the environment names no home, as in some containers: then Mauna keeps nothing unless told where.
+     */
+    static Path defaultDataDir(Map<String, String> env, String osName) {
+        String os = osName.toLowerCase(java.util.Locale.ROOT);
+        String home = value(env, "HOME");
+        if (os.startsWith("windows")) {
+            String local = value(env, "LOCALAPPDATA");
+            return local == null ? null : Path.of(local, "Mauna");
+        }
+        if (os.startsWith("mac")) return home == null ? null : Path.of(home, "Library", "Application Support", "Mauna");
+        String xdg = value(env, "XDG_DATA_HOME");
+        if (xdg != null && Path.of(xdg).isAbsolute()) return Path.of(xdg, "mauna");
+        return home == null ? null : Path.of(home, ".local", "share", "mauna");
     }
 
     private static String value(Map<String, String> env, String name) {
@@ -99,6 +131,7 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
     public String toString() {
         return "MaunaConfig[host=" + host + ", port=" + port + ", masterKey=" + (masterKey == null ? "none" : "set")
                 + ", listenModel=" + listenModel + ", allowedOrigins=" + allowedOrigins.stream().sorted().toList()
-                + ", speakModel=" + speakModel + ", speakVoice=" + speakVoice + "]";
+                + ", speakModel=" + speakModel + ", speakVoice=" + speakVoice + ", dataDir=" + dataDir
+                + "]";
     }
 }

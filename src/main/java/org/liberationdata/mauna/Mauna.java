@@ -42,6 +42,9 @@ import org.liberationdata.mauna.listen.ListenSession;
 import org.liberationdata.mauna.listen.ModelChoice;
 import org.liberationdata.mauna.listen.Prerecorded;
 import org.liberationdata.mauna.listen.StreamParams;
+import org.liberationdata.mauna.keys.KeyRoutes;
+import org.liberationdata.mauna.keys.KeyStore;
+import org.liberationdata.mauna.socket.Connections;
 import org.liberationdata.mauna.socket.Protocol;
 import org.liberationdata.mauna.socket.Sink;
 import org.liberationdata.mauna.speak.SpeakParams;
@@ -63,11 +66,38 @@ public final class Mauna implements AutoCloseable {
     private final Server server;
     private final ServerConnector connector;
     private final VoiceEngines engines;
+    private final Thread watcher;
 
-    private Mauna(Server server, ServerConnector connector, VoiceEngines engines) {
+    private Mauna(Server server, ServerConnector connector, VoiceEngines engines, Thread watcher) {
         this.server = server;
         this.connector = connector;
         this.engines = engines;
+        this.watcher = watcher;
+    }
+
+    /** How often the key file is checked for changes made elsewhere, and keys for expiry. */
+    static final Duration KEY_CHECK = Duration.ofSeconds(1);
+
+    /**
+     * Watches the key file, so a key revoked by {@code mauna keys revoke}, or one that expires, shuts its sockets
+     * within {@link #KEY_CHECK}, not when its holder hangs up. A file gone bad is logged and the keys last read kept:
+     * dropping them would open a keyed Mauna to anyone.
+     */
+    private static Thread watch(KeyStore store, Connections connections) {
+        return Thread.ofVirtual().name("mauna-keys").start(() -> {
+            while (!Thread.currentThread().isInterrupted()) {
+                try {
+                    Thread.sleep(KEY_CHECK);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                try {
+                    connections.close(store.refresh());
+                } catch (RuntimeException e) {
+                    LOG.log(System.Logger.Level.ERROR, "couldn't check the key file", e);
+                }
+            }
+        });
     }
 
     /**
@@ -96,10 +126,13 @@ public final class Mauna implements AutoCloseable {
         java.util.Objects.requireNonNull(engines, "engines");
         if (keys == null && config.masterKey() != null) keys = KeyCheck.master(config.masterKey());
         InetAddress address = resolve(config.host());
-        if (!address.isLoopbackAddress() && keys == null) {
+        KeyStore store = config.dataDir() == null ? null : new KeyStore(config.dataDir(), InstantSource.system());
+        if (!address.isLoopbackAddress() && keys == null && (store == null || !store.inUse())) {
             throw new IllegalArgumentException("Mauna binds to " + config.host() + ", which isn't a loopback address, "
-                    + "so it needs a master key (MAUNA_API_KEY): without one, anyone who can reach it could use it");
+                    + "so it needs a key: a master key (MAUNA_API_KEY), or per-user keys (mauna keys create). "
+                    + "Without one, anyone who can reach it could use it");
         }
+        Connections connections = store == null ? Connections.none() : new Connections(store::live);
         VirtualThreadPool threads = new VirtualThreadPool();
         threads.setName("mauna");
         Server server = new Server(threads);
@@ -114,8 +147,8 @@ public final class Mauna implements AutoCloseable {
         sockets.setIdleTimeout(Duration.ofSeconds(10));
         sockets.setMaxBinaryMessageSize(1 << 20);
         sockets.setMaxTextMessageSize(64 << 10);
-        server.setHandler(new Routes(config, engines, new Authenticator(keys, new AccessTokens(InstantSource.system())),
-                origins, sockets));
+        server.setHandler(new Routes(config, engines, new Authenticator(keys, new AccessTokens(InstantSource.system()),
+                store), origins, sockets, store, connections));
         server.setStopAtShutdown(false);
         try {
             server.start();
@@ -126,7 +159,7 @@ public final class Mauna implements AutoCloseable {
             stopQuietly(server);
             throw new IOException("Mauna could not start on " + config.host() + ":" + config.port() + ": " + e.getMessage(), e);
         }
-        Mauna mauna = new Mauna(server, connector, engines);
+        Mauna mauna = new Mauna(server, connector, engines, store == null ? null : watch(store, connections));
         LOG.log(System.Logger.Level.INFO, "Mauna {0} listening on {1}", version(), mauna.url());
         return mauna;
     }
@@ -145,7 +178,10 @@ public final class Mauna implements AutoCloseable {
 
     /** Stops serving. Safe to call more than once. */
     @Override
-    public void close() { stopQuietly(server); }
+    public void close() {
+        if (watcher != null) watcher.interrupt();
+        stopQuietly(server);
+    }
 
     private static InetAddress resolve(String host) {
         try {
@@ -165,10 +201,11 @@ public final class Mauna implements AutoCloseable {
 
     /**
      * The routes: {@code GET /health}, {@code POST /v1/auth/grant} for a short-lived token, {@code POST /v1/listen}
-     * for a whole recording, and {@code GET /v1/stats} for recent timings (the master key, or anyone on a keyless
-     * loopback Mauna; never a token). Every request passes the Host and Origin guard first; {@code /v1} ones then need a
-     * credential, when Mauna has keys, and the scope for what they ask. Not {@code NonBlocking}: transcription blocks,
-     * and each request has a virtual thread of its own to block on.
+     * for a whole recording, {@code GET /v1/stats} for recent timings, and Deepgram's key routes under
+     * {@code /v1/projects} ({@link KeyRoutes}); the last two for the master key, an {@code admin} key, or anyone on a
+     * keyless loopback Mauna, never a token. Every request passes the Host and Origin guard first; {@code /v1} ones
+     * then need a credential, when Mauna has keys, and the scope for what they ask. Not {@code NonBlocking}:
+     * transcription blocks, and each request has a virtual thread of its own to block on.
      */
     private static final class Routes extends Handler.Abstract {
 
@@ -177,6 +214,12 @@ public final class Mauna implements AutoCloseable {
 
         /** A grant request's body: {@code {"ttl_seconds": 60}} at most. */
         static final int MAX_GRANT_BYTES = 4096;
+
+        /**
+         * A key request's body: room for the longest comment and every tag {@link KeyRoutes} allows, even with each
+         * character escaped in JSON's six bytes, which the grant's cap isn't.
+         */
+        static final int MAX_KEY_BYTES = 16 << 10;
 
         private final Stats stats = new Stats();
         private final VoiceEngines engines;
@@ -188,10 +231,14 @@ public final class Mauna implements AutoCloseable {
         private final String listenModel;
         private final String speakModel;
         private final String speakVoice;
+        private final KeyRoutes keyRoutes;
+        private final Connections connections;
 
         Routes(MaunaConfig config, VoiceEngines engines, Authenticator auth, OriginGuard guard,
-                ServerWebSocketContainer sockets) {
+                ServerWebSocketContainer sockets, KeyStore store, Connections connections) {
             this.sockets = sockets;
+            this.keyRoutes = store == null ? null : new KeyRoutes(store, connections::close);
+            this.connections = connections;
             this.listenModel = config.listenModel();
             this.speakModel = config.speakModel();
             this.speakVoice = config.speakVoice();
@@ -244,17 +291,36 @@ public final class Mauna implements AutoCloseable {
             if (opensSocket(request, path)) {
                 boolean listen = path.equals("/v1/listen");
                 if (!caller.may(listen ? Scope.LISTEN : Scope.SPEAK)) return send(response, callback, forbidden());
-                return listen ? listenSocket(request, response, callback) : speakSocket(request, response, callback);
+                return listen ? listenSocket(request, response, callback, caller)
+                        : speakSocket(request, response, callback, caller);
+            }
+            if (KeyRoutes.routes(path)) {
+                if (!caller.may(Scope.ADMIN)) return send(response, callback, forbidden());
+                if (keyRoutes == null)
+                    return send(response, callback, Reply.error(HttpStatus.NOT_FOUND_404, "NOT_FOUND",
+                            "this Mauna keeps no per-user keys: it has no data folder (MAUNA_DATA_DIR)"));
+                byte[] body = body(request, MAX_KEY_BYTES);
+                if (body.length > MAX_KEY_BYTES) return send(response, callback,
+                        Reply.badRequest("the body is over " + MAX_KEY_BYTES + " bytes"));
+                Reply reply;
+                try {
+                    reply = keyRoutes.handle(method, path, query(request), body, caller);
+                } catch (RuntimeException e) {
+                    LOG.log(System.Logger.Level.ERROR, "a key request failed", e);
+                    reply = Reply.error(HttpStatus.INTERNAL_SERVER_ERROR_500, "Internal Server Error",
+                            "the key request failed; the server's log says why");
+                }
+                // RFC 9110 requires a 405 to name the methods that would work.
+                if (reply.status() == HttpStatus.METHOD_NOT_ALLOWED_405)
+                    response.getHeaders().put(HttpHeader.ALLOW, KeyRoutes.allowed(path));
+                return send(response, callback, reply);
             }
             if (path.equals("/v1/listen")) {
                 if (!method.equals("POST")) return notAllowed(response, callback, "POST");
                 if (!caller.may(Scope.LISTEN)) return send(response, callback, forbidden());
                 // A declared length over the cap is refused before a byte is read; a chunked body is cut off at it.
                 if (request.getLength() > MAX_BODY_BYTES) return tooLarge(response, callback);
-                byte[] body;
-                try (InputStream in = Content.Source.asInputStream(request)) {
-                    body = in.readNBytes(MAX_BODY_BYTES + 1);
-                }
+                byte[] body = body(request, MAX_BODY_BYTES);
                 if (body.length > MAX_BODY_BYTES) return tooLarge(response, callback);
                 Map<String, List<String>> query = query(request);
                 Reply reply;
@@ -281,10 +347,7 @@ public final class Mauna implements AutoCloseable {
             Optional<Credential> presented = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION));
             if (auth.keyed() && presented.map(c -> c.scheme() == Credential.Scheme.BEARER).orElse(false)
                     && auth.tokenHolder(presented.get().secret()).isPresent()) return forbidden();
-            byte[] body;
-            try (InputStream in = Content.Source.asInputStream(request)) {
-                body = in.readNBytes(MAX_GRANT_BYTES + 1);
-            }
+            byte[] body = body(request, MAX_GRANT_BYTES);
             if (body.length > MAX_GRANT_BYTES) return Reply.badRequest("the body is over " + MAX_GRANT_BYTES + " bytes");
             long ttl = AccessTokens.DEFAULT_TTL.toSeconds();
             if (new String(body, StandardCharsets.UTF_8).isBlank()) {
@@ -348,7 +411,7 @@ public final class Mauna implements AutoCloseable {
          * {@code GET /v1/listen} as a WebSocket: its parameters and model checked first, so what Mauna can't serve is
          * refused with an HTTP answer, as Deepgram's are, rather than a socket that opens and closes.
          */
-        private boolean listenSocket(Request request, Response response, Callback callback) {
+        private boolean listenSocket(Request request, Response response, Callback callback, Principal caller) {
             StreamParams params;
             String model;
             try {
@@ -359,11 +422,11 @@ public final class Mauna implements AutoCloseable {
                 return refuse(response, callback, e, "the listen socket");
             }
             return openSocket(request, response, callback, sink -> new ListenSession(engines, model, params, sink,
-                    InstantSource.system(), stats, System::nanoTime), "transcription failed");
+                    InstantSource.system(), stats, System::nanoTime), "transcription failed", caller);
         }
 
         /** {@code GET /v1/speak} as a WebSocket, checked as the listen socket is. */
-        private boolean speakSocket(Request request, Response response, Callback callback) {
+        private boolean speakSocket(Request request, Response response, Callback callback, Principal caller) {
             SpeakParams params;
             ModelChoice.Speaker speaker;
             try {
@@ -373,7 +436,7 @@ public final class Mauna implements AutoCloseable {
                 return refuse(response, callback, e, "the speak socket");
             }
             return openSocket(request, response, callback, sink -> new SpeakSession(engines, speaker.model(),
-                    speaker.voice(), params, sink, stats, System::nanoTime), "speech failed");
+                    speaker.voice(), params, sink, stats, System::nanoTime), "speech failed", caller);
         }
 
         /**
@@ -391,7 +454,7 @@ public final class Mauna implements AutoCloseable {
 
         /** Upgrades to a socket speaking {@code protocols}' protocol, accepting the subprotocol it authenticated by. */
         private boolean openSocket(Request request, Response response, Callback callback,
-                java.util.function.Function<Sink, Protocol> protocols, String failure) {
+                java.util.function.Function<Sink, Protocol> protocols, String failure, Principal caller) {
             // A browser drops a socket whose handshake doesn't accept the subprotocol it authenticated with.
             Optional<Credential> offered = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION))
                     .isPresent() ? Optional.empty() : Credential.fromSubprotocols(subprotocols(request));
@@ -399,7 +462,7 @@ public final class Mauna implements AutoCloseable {
                 // As the client spelt it: a browser matches the accepted name exactly.
                 offered.ifPresent(c -> subprotocols(request).stream().filter(p -> p.equalsIgnoreCase(c.protocol()))
                         .findFirst().ifPresent(resp::setAcceptedSubProtocol));
-                return new ProtocolSocket(protocols, failure);
+                return new ProtocolSocket(protocols, failure, caller.keyId(), connections);
             }, request, response, callback);
             if (upgraded) return true;
             return send(response, callback, Reply.badRequest("not a WebSocket handshake Mauna can accept"));
@@ -414,6 +477,13 @@ public final class Mauna implements AutoCloseable {
             Map<String, List<String>> query = new LinkedHashMap<>();
             for (String name : fields.getNames()) query.put(name, fields.getValues(name));
             return query;
+        }
+
+        /** A request's body, read up to one byte past {@code max}, so a longer one shows as longer. */
+        private static byte[] body(Request request, int max) throws IOException {
+            try (InputStream in = Content.Source.asInputStream(request)) {
+                return in.readNBytes(max + 1);
+            }
         }
 
         private static boolean tooLarge(Response response, Callback callback) {

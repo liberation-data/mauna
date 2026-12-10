@@ -51,13 +51,22 @@ public final class AccessTokens {
      *
      * @throws IllegalArgumentException for a ttl that isn't positive or is over {@link #MAX_TTL}
      */
-    public String mint(String holder, Set<Scope> scopes, Duration ttl) {
+    public String mint(String holder, Set<Scope> scopes, Duration ttl) { return mint(holder, scopes, null, ttl); }
+
+    /**
+     * A token for {@code holder}, minted from a per-user key: it works only while that key does.
+     *
+     * @param keyId the key, or null for none
+     * @throws IllegalArgumentException for a ttl that isn't positive or is over {@link #MAX_TTL}
+     */
+    public String mint(String holder, Set<Scope> scopes, String keyId, Duration ttl) {
         if (ttl.isNegative() || ttl.isZero() || ttl.compareTo(MAX_TTL) > 0)
             throw new IllegalArgumentException("a token lives more than 0 and at most " + MAX_TTL.toSeconds() + " seconds");
         Instant now = clock.instant();
         ObjectNode claims = Reply.JSON.createObjectNode();
         claims.put("sub", holder);
         claims.put("scope", String.join(" ", scopes.stream().map(s -> s.name().toLowerCase(Locale.ROOT)).sorted().toList()));
+        if (keyId != null) claims.put("kid", keyId);
         claims.put("iat", now.getEpochSecond());
         // milliseconds, so a sub-second ttl is kept; exp in seconds is rounded up, as JWT readers expect
         claims.put("exp_ms", now.plus(ttl).toEpochMilli());
@@ -94,7 +103,8 @@ public final class AccessTokens {
                 // a scope this version doesn't know grants nothing
             }
         }
-        return Optional.of(new Principal(claims.path("sub").asString("token"), scopes));
+        return Optional.of(new Principal(claims.path("sub").asString("token"), scopes,
+                claims.path("kid").asString(null)));
     }
 
     private byte[] sign(String body) {

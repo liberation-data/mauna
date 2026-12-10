@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.nio.file.Path;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -62,6 +63,27 @@ class MaunaConfigTest {
     void toStringHidesTheKey() {
         String s = new MaunaConfig("127.0.0.1", 0, "secret-key").toString();
         assertFalse(s.contains("secret-key"), s);
-        assertEquals("MaunaConfig[host=127.0.0.1, port=0, masterKey=set, listenModel=null, allowedOrigins=[], speakModel=null, speakVoice=null]", s);
+        assertEquals("MaunaConfig[host=127.0.0.1, port=0, masterKey=set, listenModel=null, allowedOrigins=[], "
+                + "speakModel=null, speakVoice=null, dataDir=null]", s);
+    }
+
+    @Test
+    void theDataFolderIsTheOperatorsOrThePlatformsPlaceForAppData() {
+        assertEquals(Path.of("/srv/mauna"), MaunaConfig.fromEnvironment(Map.of("MAUNA_DATA_DIR", " /srv/mauna ",
+                "HOME", "/home/u")).dataDir());
+        Map<String, String> home = Map.of("HOME", "/home/u", "LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local");
+        assertEquals(Path.of("/home/u/.local/share/mauna"), MaunaConfig.defaultDataDir(home, "Linux"));
+        assertEquals(Path.of("/xdg/mauna"), MaunaConfig.defaultDataDir(Map.of("HOME", "/home/u", "XDG_DATA_HOME",
+                "/xdg"), "Linux"));
+        // XDG says a relative XDG_DATA_HOME is to be ignored.
+        assertEquals(Path.of("/home/u/.local/share/mauna"), MaunaConfig.defaultDataDir(Map.of("HOME", "/home/u",
+                "XDG_DATA_HOME", "rel"), "Linux"));
+        assertEquals(Path.of("/home/u/Library/Application Support/Mauna"), MaunaConfig.defaultDataDir(home,
+                "Mac OS X"));
+        assertEquals(Path.of("C:\\Users\\u\\AppData\\Local", "Mauna"), MaunaConfig.defaultDataDir(home,
+                "Windows 11"));
+        // No home, as in some containers: no data folder, so no per-user keys, unless told where.
+        assertNull(MaunaConfig.defaultDataDir(Map.of(), "Linux"));
+        assertNull(MaunaConfig.defaultDataDir(Map.of("HOME", "/home/u"), "Windows 11"));
     }
 }

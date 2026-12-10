@@ -8,6 +8,6 @@ public enum Scope {
     SPEAK,
     /** Mint short-lived tokens ({@code /v1/auth/grant}). */
     GRANT,
-    /** See the server's own state: its stats, and later its keys. */
+    /** See the server's own state, its stats, and manage its per-user keys. */
     ADMIN
 }

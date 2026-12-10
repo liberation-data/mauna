@@ -1,0 +1,350 @@
+package org.liberationdata.mauna;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.nio.file.Path;
+import java.time.InstantSource;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.liberationdata.mauna.audio.Wavs;
+import org.liberationdata.mauna.auth.Principal;
+import org.liberationdata.mauna.auth.Scope;
+import org.liberationdata.mauna.engine.FakeVoiceEngines;
+import org.liberationdata.mauna.engine.Transcript;
+import org.liberationdata.mauna.engine.VoiceModel;
+import org.liberationdata.mauna.http.Reply;
+import org.liberationdata.mauna.keys.KeyRoutes;
+import org.liberationdata.mauna.keys.KeyStore;
+import tools.jackson.databind.JsonNode;
+
+class KeysRouteTest {
+
+    private static final HttpClient HTTP = HttpClient.newHttpClient();
+    private static final byte[] WAV = Wavs.pcm16(16000, 1, new float[1600]);
+
+    @TempDir
+    Path dir;
+
+    private final FakeVoiceEngines engines = new FakeVoiceEngines(
+            List.of(new VoiceModel("whisper", Set.of(VoiceModel.Kind.TRANSCRIPTION), true)))
+            .transcribing(s -> new Transcript("Hi.", "en", List.of()));
+
+    private Mauna start(String masterKey) throws Exception {
+        return Mauna.start(new MaunaConfig("127.0.0.1", 0, masterKey, null, Set.of(), null, null, dir), engines);
+    }
+
+    private static HttpResponse<String> send(Mauna m, String method, String path, String auth, String json)
+            throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(m.url() + path)).method(method,
+                json == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(json));
+        if (auth != null) b.header("Authorization", auth);
+        if (json != null) b.header("Content-Type", "application/json");
+        return HTTP.send(b.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static int listen(Mauna m, String auth) throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(m.url() + "/v1/listen"))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(WAV)).header("Content-Type", "audio/wav");
+        if (auth != null) b.header("Authorization", auth);
+        return HTTP.send(b.build(), HttpResponse.BodyHandlers.ofString()).statusCode();
+    }
+
+    private static JsonNode json(HttpResponse<String> r) {
+        assertEquals(200, r.statusCode(), r.body());
+        return Reply.JSON.readTree(r.body());
+    }
+
+    private static String project(Mauna m, String auth) throws Exception {
+        return json(send(m, "GET", "/v1/projects", auth, null)).get("projects").get(0).get("project_id").asString();
+    }
+
+    /** A socket's close code, once it closes. */
+    private static CompletableFuture<Integer> openSocket(Mauna m, String auth) {
+        CompletableFuture<Integer> closed = new CompletableFuture<>();
+        URI uri = URI.create(m.url().replace("http", "ws") + "/v1/listen?encoding=linear16&sample_rate=16000");
+        HTTP.newWebSocketBuilder().header("Authorization", auth).buildAsync(uri, new WebSocket.Listener() {
+            @Override
+            public CompletionStage<?> onClose(WebSocket ws, int code, String reason) {
+                closed.complete(code);
+                return null;
+            }
+        }).join();
+        return closed;
+    }
+
+    @Test
+    void theFirstKeyMadeOnAKeylessMaunaLocksItAndWorksAsDeepgramsWould() throws Exception {
+        try (Mauna m = start(null)) {
+            assertEquals(200, listen(m, null));   // keyless, on loopback
+            String p = project(m, null);
+            JsonNode made = json(send(m, "POST", "/v1/projects/" + p + "/keys", null,
+                    "{\"comment\":\"kiosk\",\"scopes\":[\"member\"],\"tags\":[\"lobby\"],"
+                            + "\"time_to_live_in_seconds\":3600}"));
+            String secret = made.get("key").asString(), id = made.get("api_key_id").asString();
+            assertEquals(40, secret.length());
+            assertEquals(List.of("listen", "speak"), made.get("scopes").valueStream().map(JsonNode::asString).toList());
+            assertTrue(made.has("expiration_date") && made.has("created"));
+            assertEquals(401, listen(m, null));   // keyed now
+            assertEquals(200, listen(m, "Token " + secret));
+            assertEquals(403, send(m, "GET", "/v1/stats", "Token " + secret, null).statusCode());
+            assertEquals(403, send(m, "GET", "/v1/projects", "Token " + secret, null).statusCode());
+            // A token minted from the key carries its scopes, and dies with it.
+            String token = json(send(m, "POST", "/v1/auth/grant", "Token " + secret, null)).get("access_token")
+                    .asString();
+            assertEquals(200, listen(m, "Bearer " + token));
+            KeyStore cli = new KeyStore(dir, InstantSource.system());
+            String admin = cli.create("ops", EnumSet.of(Scope.ADMIN, Scope.LISTEN), List.of(), null).secret();
+            Thread.sleep(1500);   // the server notices the file changed
+            JsonNode list = json(send(m, "GET", "/v1/projects/" + p + "/keys", "Token " + admin, null));
+            assertEquals(2, list.get("api_keys").size());
+            assertEquals("operator", list.get("api_keys").get(0).get("member").get("member_id").asString());
+            assertFalse(list.toString().contains(secret));
+            JsonNode one = json(send(m, "GET", "/v1/projects/" + p + "/keys/" + id, "Token " + admin, null));
+            assertEquals(id, one.get("item").get("member").get("api_key").get("api_key_id").asString());
+            assertEquals("Successfully deleted the key", json(send(m, "DELETE", "/v1/projects/" + p + "/keys/" + id,
+                    "Token " + admin, null)).get("message").asString());
+            assertEquals(401, listen(m, "Token " + secret));
+            assertEquals(401, listen(m, "Bearer " + token));
+            assertEquals(404, send(m, "DELETE", "/v1/projects/" + p + "/keys/" + id, "Token " + admin, null)
+                    .statusCode());
+        }
+    }
+
+    @Test
+    void revokingAKeyShutsTheSocketsItOpened() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            KeyStore cli = new KeyStore(dir, InstantSource.system());
+            String other = cli.create("b", EnumSet.of(Scope.LISTEN), List.of(), null).secret();
+            Thread.sleep(1500);
+            // Over HTTP: at once.
+            CompletableFuture<Integer> byHttp = openSocket(m, "Token " + other);
+            String otherId = cli.list().stream().filter(k -> k.comment().equals("b")).findFirst().orElseThrow().id();
+            assertEquals(200, send(m, "DELETE", "/v1/projects/" + p + "/keys/" + otherId, "Token sekrit", null)
+                    .statusCode());
+            assertEquals(1008, byHttp.get(5, TimeUnit.SECONDS));
+            // From the command line: within a second or so.
+            String third = cli.create("c", EnumSet.of(Scope.LISTEN), List.of(), null).secret();
+            Thread.sleep(1500);
+            CompletableFuture<Integer> byCli = openSocket(m, "Token " + third);
+            cli.revoke(cli.list().stream().filter(k -> k.comment().equals("c")).findFirst().orElseThrow().id());
+            assertEquals(1008, byCli.get(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void routesRefuseWhatIsntThere() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            assertEquals(404, send(m, "GET", "/v1/projects/elsewhere/keys", "Token sekrit", null).statusCode());
+            assertEquals(404, send(m, "GET", "/v1/projects/" + p + "/members", "Token sekrit", null).statusCode());
+            assertEquals(405, send(m, "PUT", "/v1/projects/" + p + "/keys", "Token sekrit", "{}").statusCode());
+            assertEquals(400, send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"comment\":\"a\",\"scopes\":[\"root\"]}").statusCode());
+            assertEquals(400, send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"scopes\":[\"member\"]}").statusCode());
+            assertEquals(400, send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"comment\":\"a\",\"scopes\":[\"member\"],\"expiration_date\":\"2030-01-01\","
+                            + "\"time_to_live_in_seconds\":60}").statusCode());
+            assertEquals(400, send(m, "GET", "/v1/projects/" + p + "/keys?status=gone", "Token sekrit", null)
+                    .statusCode());
+            assertEquals(401, send(m, "GET", "/v1/projects", null, null).statusCode());
+        }
+    }
+
+    @Test
+    void aMaunaWithoutADataFolderHasNoKeyRoutes() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines)) {
+            assertEquals(404, send(m, "GET", "/v1/projects", "Token sekrit", null).statusCode());
+        }
+    }
+
+    @Test
+    void perUserKeysAloneLetMaunaBindBeyondLoopback() throws Exception {
+        new KeyStore(dir, InstantSource.system()).create("a", EnumSet.of(Scope.LISTEN), List.of(), null);
+        try (Mauna m = Mauna.start(new MaunaConfig("0.0.0.0", 0, null, null, Set.of(), null, null, dir), engines)) {
+            assertTrue(m.port() > 0);
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> Mauna.start(
+                new MaunaConfig("0.0.0.0", 0, null, null, Set.of(), null, null, dir.resolve("empty")), engines));
+    }
+
+    @Test
+    void aWrongMethodIsToldWhichWork() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            HttpResponse<String> r = send(m, "PUT", "/v1/projects/" + p + "/keys", "Token sekrit", "{}");
+            assertEquals(405, r.statusCode());
+            assertEquals("GET, POST", r.headers().firstValue("Allow").orElseThrow());
+            r = send(m, "POST", "/v1/projects/" + p + "/keys/x", "Token sekrit", "{}");
+            assertEquals(405, r.statusCode());
+            assertEquals("GET, DELETE", r.headers().firstValue("Allow").orElseThrow());
+            assertEquals("GET", send(m, "DELETE", "/v1/projects", "Token sekrit", null).headers().firstValue("Allow")
+                    .orElseThrow());
+        }
+    }
+
+    @Test
+    void anAdminKeyHandsOutNoMoreThanItHas() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            KeyStore cli = new KeyStore(dir, InstantSource.system());
+            String admin = cli.create("ops", EnumSet.of(Scope.ADMIN, Scope.LISTEN), List.of(), null).secret();
+            Thread.sleep(1500);
+            assertEquals(403, send(m, "POST", "/v1/projects/" + p + "/keys", "Token " + admin,
+                    "{\"comment\":\"x\",\"scopes\":[\"member\"]}").statusCode());
+            assertEquals(200, send(m, "POST", "/v1/projects/" + p + "/keys", "Token " + admin,
+                    "{\"comment\":\"x\",\"scopes\":[\"listen\"]}").statusCode());
+            // Its tokens use the voice only: no key routes, no stats.
+            String token = json(send(m, "POST", "/v1/auth/grant", "Token " + admin, null)).get("access_token")
+                    .asString();
+            assertEquals(403, send(m, "GET", "/v1/projects", "Bearer " + token, null).statusCode());
+            assertEquals(403, send(m, "GET", "/v1/stats", "Bearer " + token, null).statusCode());
+            // The master may make an admin.
+            assertEquals(200, send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"comment\":\"x\",\"scopes\":[\"admin\"]}").statusCode());
+        }
+    }
+
+    @Test
+    void pathsThatArentQuiteTheRoutesReachNothing() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            String id = json(send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"comment\":\"x\",\"scopes\":[\"listen\"]}")).get("api_key_id").asString();
+            for (String path : List.of("/v1/projects/", "/v1/projects/" + p + "/", "/v1/projects/" + p + "/keys/",
+                    "/v1/projects/" + p + "/keys/" + id + "/", "/v1/projects/" + p + "%2Fkeys",
+                    "/v1/projects/" + p + "/keys/" + id + "%2F..", "/v1/projects/" + p + "/keys/..%2F" + id,
+                    "/v1/projects/" + p + "/keys/not-a-uuid", "/v1/projects/" + p + "/keys/%00")) {
+                int status = send(m, "DELETE", path, "Token sekrit", null).statusCode();
+                assertTrue(status == 400 || status == 404 || status == 405, path + " gave " + status);
+            }
+            assertEquals(1, json(send(m, "GET", "/v1/projects/" + p + "/keys", "Token sekrit", null)).get("api_keys")
+                    .size());
+        }
+    }
+
+    @Test
+    void aKeyThatExpiresShutsItsSocketsAndThoseOfItsTokens() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            JsonNode made = json(send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"comment\":\"x\",\"scopes\":[\"listen\"],\"time_to_live_in_seconds\":3}"));
+            String secret = made.get("key").asString();
+            String token = json(send(m, "POST", "/v1/auth/grant", "Token " + secret, null)).get("access_token")
+                    .asString();
+            CompletableFuture<Integer> byKey = openSocket(m, "Token " + secret);
+            CompletableFuture<Integer> byToken = openSocket(m, "Bearer " + token);
+            assertEquals(1008, byKey.get(10, TimeUnit.SECONDS));
+            assertEquals(1008, byToken.get(10, TimeUnit.SECONDS));
+            assertEquals(401, listen(m, "Bearer " + token));
+        }
+    }
+
+    @Test
+    void revokingAKeyShutsTheSocketsItsTokensOpened() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            JsonNode made = json(send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"comment\":\"x\",\"scopes\":[\"listen\"]}"));
+            String token = json(send(m, "POST", "/v1/auth/grant", "Token " + made.get("key").asString(), null))
+                    .get("access_token").asString();
+            CompletableFuture<Integer> byToken = openSocket(m, "Bearer " + token);
+            assertEquals(200, send(m, "DELETE", "/v1/projects/" + p + "/keys/" + made.get("api_key_id").asString(),
+                    "Token sekrit", null).statusCode());
+            assertEquals(1008, byToken.get(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void deletingTheKeyFileLeavesAKeyedMaunaKeyed() throws Exception {
+        new KeyStore(dir, InstantSource.system()).create("a", EnumSet.of(Scope.LISTEN), List.of(), null);
+        try (Mauna m = start(null)) {
+            assertEquals(401, listen(m, null));
+            java.nio.file.Files.delete(dir.resolve("keys.json"));
+            Thread.sleep(1500);
+            assertEquals(401, listen(m, null));
+        }
+    }
+
+    @Test
+    void aKeyThatExpiresCantMakeOneThatOutlivesIt() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            JsonNode admin = json(send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"comment\":\"ops\",\"scopes\":[\"admin\"],\"time_to_live_in_seconds\":3600}"));
+            String auth = "Token " + admin.get("key").asString(), limit = admin.get("expiration_date").asString();
+            for (String lifetime : List.of("", ",\"time_to_live_in_seconds\":7200",
+                    ",\"expiration_date\":\"2999-01-01\"")) {
+                HttpResponse<String> r = send(m, "POST", "/v1/projects/" + p + "/keys", auth,
+                        "{\"comment\":\"x\",\"scopes\":[\"listen\"]" + lifetime + "}");
+                assertEquals(400, r.statusCode(), lifetime);
+                assertTrue(r.body().contains(limit), r.body());
+            }
+            assertEquals(200, send(m, "POST", "/v1/projects/" + p + "/keys", auth,
+                    "{\"comment\":\"x\",\"scopes\":[\"listen\"],\"time_to_live_in_seconds\":60}").statusCode());
+            // The master is unaffected.
+            assertEquals(200, send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"comment\":\"y\",\"scopes\":[\"listen\"]}").statusCode());
+        }
+    }
+
+    @Test
+    void aKeyRevokedFromTheCommandLineDeletesNoneBeforeTheServerNotices() {
+        KeyStore server = new KeyStore(dir, InstantSource.system()), cli = new KeyStore(dir, InstantSource.system());
+        String admin = cli.create("ops", EnumSet.of(Scope.ADMIN), List.of(), null).key().id();
+        String other = cli.create("kiosk", EnumSet.of(Scope.LISTEN), List.of(), null).key().id();
+        server.refresh();
+        cli.revoke(admin);
+        Reply r = new KeyRoutes(server, stopped -> {}).handle("DELETE", "/v1/projects/" + server.projectId()
+                + "/keys/" + other, java.util.Map.of(), new byte[0], new Principal(admin, EnumSet.of(Scope.ADMIN),
+                admin));
+        assertEquals(401, r.status());
+        assertTrue(cli.get(other).isPresent());
+    }
+
+    @Test
+    void aKeyWithAllTheTagsAndCommentAllowedFitsTheBody() throws Exception {
+        // 20 tags of 64 characters and a comment of 256, each three bytes in UTF-8: over 4 KiB.
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            String tag = "\"" + "\u20ac".repeat(64) + "\"";
+            String json = "{\"comment\":\"" + "\u20ac".repeat(256) + "\",\"scopes\":[\"listen\"],\"tags\":["
+                    + String.join(",", java.util.Collections.nCopies(20, tag)) + "]}";
+            assertEquals(200, send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit", json).statusCode());
+        }
+    }
+
+    @Test
+    void theListIsFilteredByStatus() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"comment\":\"lives\",\"scopes\":[\"listen\"]}");
+            send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"comment\":\"dies\",\"scopes\":[\"listen\"],\"time_to_live_in_seconds\":1}");
+            Thread.sleep(1200);
+            for (String[] want : List.of(new String[] {"active", "lives"}, new String[] {"expired", "dies"})) {
+                JsonNode keys = json(send(m, "GET", "/v1/projects/" + p + "/keys?status=" + want[0], "Token sekrit",
+                        null)).get("api_keys");
+                assertEquals(1, keys.size(), want[0]);
+                assertEquals(want[1], keys.get(0).get("api_key").get("comment").asString());
+            }
+            assertEquals(2, json(send(m, "GET", "/v1/projects/" + p + "/keys", "Token sekrit", null)).get("api_keys")
+                    .size());
+        }
+    }
+}
