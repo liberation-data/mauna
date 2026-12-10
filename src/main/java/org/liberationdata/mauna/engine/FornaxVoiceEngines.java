@@ -71,7 +71,12 @@ public final class FornaxVoiceEngines implements VoiceEngines {
     @Override
     public Transcript transcribe(String model, float[] samples, int sampleRate, String language) {
         return call(() -> {
-            Transcription t = transcribers.apply(model).transcribe(samples, sampleRate, language);
+            Transcriber transcriber = transcribers.apply(model);
+            // A model without LANGUAGE detects the language itself and refuses any; clients of Deepgram's API send one
+            // by habit, so it is left out rather than answered with a 400. An older server lists LANGUAGE for no model:
+            // detecting then is better than refusing. A language a model that takes one doesn't know is still refused.
+            String hint = transcriber.capabilities().contains(Capability.LANGUAGE) ? language : null;
+            Transcription t = transcriber.transcribe(samples, sampleRate, hint);
             return new Transcript(t.text(), t.language(), t.words().stream()
                     .map(w -> new Transcript.Word(w.text(), w.start(), w.end(), null))
                     .toList());
@@ -113,7 +118,7 @@ public final class FornaxVoiceEngines implements VoiceEngines {
         }
     }
 
-    /** Fornax4j 0.3.10 has no streaming transcription; it arrives with fornax4j#679. */
+    /** Fornax4j has no streaming transcription yet (0.3.11 included); it arrives with fornax4j#679. */
     @Override
     public TranscriptionStream listen(String model, ListenOptions options,
             java.util.function.Consumer<ListenEvent> onEvent) {

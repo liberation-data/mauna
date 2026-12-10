@@ -24,6 +24,7 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 **Pre-recorded transcription: `POST /v1/listen`.**
 - **The body** is the audio: a WAV file, or raw `linear16` with `encoding`, `sample_rate` and `channels`.
 - **Parameters:** `model`, `language`, `detect_language`, `punctuate`, `smart_format`, `paragraphs` and `replace`.
+- **`language`** goes to a model that takes one. A model that detects the language itself gets none, rather than refusing a request that names one out of habit.
 - **The answer** is Deepgram's: `metadata`, and `results.channels[].alternatives[]` with `transcript`, `confidence` and `words`, plus `paragraphs` when asked for. Confidences are 1.0 for now: the local models don't report them.
 
 **Live transcription: the `/v1/listen` WebSocket.**
@@ -61,7 +62,6 @@ Parameters Deepgram takes that Mauna doesn't act on are accepted and ignored, as
 |---|---|
 | Speech over REST, `POST /v1/speak` | #36 |
 | Compressed audio for pre-recorded transcription (MP3, Opus, FLAC) | #16 |
-| A language hint for a model that detects the language itself | #23 |
 | Choosing any local voice through `model=` | #32 |
 
 ## Not planned

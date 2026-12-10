@@ -33,7 +33,7 @@ ffmpeg -v error -i "$work/en-paragraph.wav" -f lavfi -i "anoisesrc=color=pink:am
 load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg)
 rows=()
 for f in en-sentence en-paragraph en-long en-noisy es-paragraph fr-paragraph it-paragraph; do
-  # No language: each model detects it, so every model is timed the same way (some refuse a language; see #23).
+  # No language: each model detects it, so every model is timed the same way.
   q="model=nova-3&punctuate=true"
   secs=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/$f.wav")
   post() {

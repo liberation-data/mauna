@@ -43,11 +43,12 @@ class FornaxVoiceEnginesTest {
         float[] samples;
         int sampleRate;
         String language;
+        Set<Capability> capabilities = Set.of(Capability.TRANSCRIPTION, Capability.LANGUAGE);
 
         StubTranscriber(Supplier<Transcription> answer) { this.answer = answer; }
 
         @Override public String id() { return "whisper"; }
-        @Override public Set<Capability> capabilities() { return Set.of(Capability.TRANSCRIPTION); }
+        @Override public Set<Capability> capabilities() { return capabilities; }
         @Override public Transcription transcribe(float[] samples, int sampleRate, String language) {
             this.samples = samples;
             this.sampleRate = sampleRate;
@@ -137,6 +138,18 @@ class FornaxVoiceEnginesTest {
         Audio got = engines(List.of(), null, s).speak("kokoro", "Hi there.", null, 0, 16000);
         assertEquals(16000, got.sampleRate());
         assertEquals(1600, got.samples().length);   // the same 0.1 s
+    }
+
+    @Test
+    void aLanguageGoesToAModelThatTakesOneAndIsLeftOutForOneThatDetectsIt() {
+        StubTranscriber whisper = new StubTranscriber(() -> new Transcription("hi", "en", List.of()));
+        engines(List.of(), whisper, null).transcribe("whisper", new float[160], 16000, "en");
+        assertEquals("en", whisper.language);
+
+        StubTranscriber qwen = new StubTranscriber(() -> new Transcription("hi", "en", List.of()));
+        qwen.capabilities = Set.of(Capability.TRANSCRIPTION);   // as Qwen3-ASR lists, and as any model on an old server
+        engines(List.of(), qwen, null).transcribe("whisper", new float[160], 16000, "en");
+        assertNull(qwen.language);
     }
 
     static Stream<Arguments> failures() {
