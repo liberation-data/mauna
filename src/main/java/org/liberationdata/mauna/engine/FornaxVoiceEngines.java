@@ -65,7 +65,13 @@ public final class FornaxVoiceEngines implements VoiceEngines {
         Set<VoiceModel.Kind> kinds = EnumSet.noneOf(VoiceModel.Kind.class);
         if (info.capabilities().contains(Capability.TRANSCRIPTION)) kinds.add(VoiceModel.Kind.TRANSCRIPTION);
         if (info.capabilities().contains(Capability.SPEECH)) kinds.add(VoiceModel.Kind.SPEECH);
-        return kinds.isEmpty() ? null : new VoiceModel(info.id(), kinds, info.state() == ModelInfo.State.LOADED);
+        if (kinds.isEmpty()) return null;
+        // A server's reply is anyone's: a voice without a name could never be asked for, so it isn't listed.
+        List<Voice> voices = info.voices() == null ? List.of() : info.voices().stream()
+                .filter(v -> v != null && !v.id().isBlank())
+                .map(v -> new Voice(v.id(), v.language(), v.gender()))
+                .toList();
+        return new VoiceModel(info.id(), kinds, info.state() == ModelInfo.State.LOADED, voices);
     }
 
     @Override

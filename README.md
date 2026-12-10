@@ -15,7 +15,9 @@ with no second copy on the GPU. It also runs on its own.
 > socket speaks Deepgram's protocol, and transcribes once Fornax4j releases streaming transcription; until then it
 > closes with 1011. The speak socket (`/v1/speak`) speaks each flush as linear16 at the `sample_rate` asked for,
 > 8000 to 48000 Hz (24000 unless asked), resampled from the model's own; its audio streams sentence by sentence once Fornax4j streams speech.
-> `POST /v1/speak` answers with the whole text spoken, in a WAV file.
+> `POST /v1/speak` answers with the whole text spoken, in a WAV file. Both take Deepgram's voices (`model=aura-2-thalia-en`)
+> or a local one (`model=kokoro-af_heart`); any other `model` is a 400 that names the voices on offer, and
+> `GET /v1/models` lists them all, with each voice's language and gender where the model says.
 
 ## What it will do
 
@@ -82,7 +84,7 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 | `MAUNA_API_KEY` | none | The master key, sent as `Authorization: Token <key>`. It mints short-lived tokens for clients (`POST /v1/auth/grant`, used as `Bearer <token>`), so a browser or device never holds the key. Without it, Mauna answers anyone on this machine. |
 | `MAUNA_LISTEN_MODEL` | the first loaded | The local model that transcribes for clients that name one of Deepgram's (`nova-3`). |
 | `MAUNA_SPEAK_MODEL` | the first loaded | The local model that speaks for clients that name one of Deepgram's voices (`aura-2-thalia-en`). |
-| `MAUNA_SPEAK_VOICE` | the model's default | The voice it speaks in (`af_heart` for Kokoro). A client naming another local model gets that model's default. |
+| `MAUNA_SPEAK_VOICE` | the model's default | The voice it speaks in (`af_heart` for Kokoro). A client naming another local model gets that model's default; one naming `<model>-<voice>` gets that voice. |
 | `MAUNA_ALLOWED_ORIGINS` | none | Web origins whose pages may call, comma-separated (`http://localhost:5173`), or `*`. Mauna refuses any other page, since a page you visit could otherwise reach a server on your own machine. On loopback it also refuses a request addressed to any name but `localhost` or a loopback address. |
 | `MAUNA_DATA_DIR` | `$XDG_DATA_HOME/mauna`, else `~/.local/share/mauna` (Linux), `~/Library/Application Support/Mauna` (macOS), `%LOCALAPPDATA%\Mauna` (Windows) | Where Mauna keeps per-user keys and usage. |
 | `MAUNA_MAX_SOCKETS_PER_KEY` | `8` | How many sockets (listen and speak together) a per-user key may hold open at once, the tokens it minted included. One more is refused with HTTP 429 before the upgrade. The server logs a warning naming the key by its id, never its secret: at a key's first refusal, then at most one a minute with the count while refusals go on, so a key's holder can't flood the log. `0` for no limit. |

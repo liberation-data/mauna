@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.liberationdata.mauna.engine.Audio;
 import org.liberationdata.mauna.engine.FakeVoiceEngines;
+import org.liberationdata.mauna.engine.Voice;
 import org.liberationdata.mauna.engine.VoiceModel;
 import org.liberationdata.mauna.http.Reply;
 import tools.jackson.databind.JsonNode;
@@ -215,5 +216,42 @@ class SpeakSocketTest {
         }
         // kokoro, named by its id, is the model the voice is configured for: the first loaded.
         assertEquals(List.of("bf_emma", "bf_emma"), engines.voices());
+    }
+
+    @Test
+    void aLocalVoiceAskedForByModelAndVoiceIsTheOneSpoken() throws Exception {
+        FakeVoiceEngines voiced = new FakeVoiceEngines(List.of(
+                new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true,
+                        List.of(new Voice("af_heart", "en-US", "female"), new Voice("bm_george", "en-GB", "male"))),
+                new VoiceModel("qwen3-tts", Set.of(VoiceModel.Kind.SPEECH), true, List.of(new Voice("ryan", null, null)))))
+                .speaking(text -> new Audio(new float[2400], 24000));
+        MaunaConfig config = new MaunaConfig("127.0.0.1", 0, null, null, Set.of(), "kokoro", "af_heart");
+        try (Mauna m = Mauna.start(config, voiced)) {
+            for (String model : List.of("kokoro-bm_george", "qwen3-tts-ryan")) {
+                Heard heard = new Heard();
+                WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws")
+                        + "/v1/speak?model=" + model), heard).join();
+                assertEquals("Metadata", heard.next());
+                ws.sendText("{\"type\":\"Speak\",\"text\":\"Hi.\"}", true).join();
+                ws.sendText("{\"type\":\"Flush\"}", true).join();
+                assertEquals("audio:4800", heard.next());
+                assertEquals("Flushed", heard.next());
+                // The voice chosen at open holds after a Clear.
+                ws.sendText("{\"type\":\"Clear\"}", true).join();
+                assertEquals("Cleared", heard.next());
+                ws.sendText("{\"type\":\"Speak\",\"text\":\"Again.\"}", true).join();
+                ws.sendText("{\"type\":\"Flush\"}", true).join();
+                assertEquals("audio:4800", heard.next());
+                ws.sendClose(1000, "").join();
+            }
+            // A voice that isn't here is refused before the socket opens, not spoken in another.
+            var failed = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws")
+                    + "/v1/speak?model=kokoro-nobody"), new Heard());
+            var e = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CompletionException.class,
+                    failed::join);
+            assertEquals(400, ((java.net.http.WebSocketHandshakeException) e.getCause()).getResponse().statusCode());
+        }
+        assertEquals(List.of("bm_george", "bm_george", "ryan", "ryan"), voiced.voices());
+        assertEquals(List.of("kokoro", "kokoro", "qwen3-tts", "qwen3-tts"), voiced.calls().stream().map(FakeVoiceEngines.Call::model).toList());
     }
 }

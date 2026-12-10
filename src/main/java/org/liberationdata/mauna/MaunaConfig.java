@@ -23,7 +23,8 @@ import java.util.stream.Collectors;
  * @param speakModel the local model that speaks for clients naming a Deepgram voice ({@code aura-2-thalia-en}), or
  *                  null for the first loaded one
  * @param speakVoice the voice it speaks in ({@code af_heart} for Kokoro), or null for the model's default; a client
- *                  naming another local model gets that model's default
+ *                  naming another local model gets that model's default, and one naming {@code <model>-<voice>} that
+ *                  voice
  * @param dataDir   where Mauna keeps what outlives a run (per-user keys), or null to keep nothing: no per-user keys
  * @param maxSocketsPerKey how many sockets a per-user key, with the tokens it minted, may hold open at once, listen and
  *                  speak together; 0 for no limit

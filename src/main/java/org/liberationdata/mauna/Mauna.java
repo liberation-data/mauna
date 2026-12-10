@@ -42,6 +42,7 @@ import org.liberationdata.mauna.engine.EngineException;
 import org.liberationdata.mauna.engine.VoiceModel;
 import org.liberationdata.mauna.listen.ListenSession;
 import org.liberationdata.mauna.listen.ModelChoice;
+import org.liberationdata.mauna.listen.ModelInfo;
 import org.liberationdata.mauna.listen.Prerecorded;
 import org.liberationdata.mauna.listen.StreamParams;
 import org.liberationdata.mauna.data.DataFile;
@@ -262,9 +263,10 @@ public final class Mauna implements AutoCloseable {
 
     /**
      * The routes: {@code GET /health}, {@code POST /v1/auth/grant} for a short-lived token, {@code POST /v1/listen}
-     * for a whole recording, {@code GET /v1/stats} for recent timings, and Deepgram's key routes under
-     * {@code /v1/projects} ({@link KeyRoutes}); the last two for the master key, an {@code admin} key, or anyone on a
-     * keyless loopback Mauna, never a token, but for the list of projects, which any valid key or token gets. Every
+     * for a whole recording, {@code GET /v1/models} for the models and voices here, {@code GET /v1/stats} for recent
+     * timings, and Deepgram's key routes under {@code /v1/projects} ({@link KeyRoutes}); the last two for the master
+     * key, an {@code admin} key, or anyone on a keyless loopback Mauna, never a token, but for the list of projects,
+     * which any valid key or token gets, as it gets the models. Every
      * request passes the Host and Origin guard first; {@code /v1} ones then need a credential, when Mauna has keys,
      * and the scope for what they ask. Not {@code NonBlocking}: transcription blocks, and each request has a virtual
      * thread of its own to block on.
@@ -365,13 +367,15 @@ public final class Mauna implements AutoCloseable {
                 return listen ? listenSocket(request, response, callback, caller)
                         : speakSocket(request, response, callback, caller);
             }
-            if (path.equals("/v1/projects") && (method.equals("GET") || method.equals("HEAD"))) {
-                // Any valid key may list, as on Deepgram: clients check a key this way.
+            if (LISTINGS.contains(path) && (method.equals("GET") || method.equals("HEAD"))) {
+                // Any valid key may list, as on Deepgram: clients check a key this way, and find what to ask for.
+                if (path.equals("/v1/models")) return send(response, callback, models());
                 if (keyRoutes != null) return send(response, callback, keyRoutes.projects());
                 ObjectNode none = Reply.JSON.createObjectNode();
                 none.putArray("projects");   // no data folder, so no project to manage keys in
                 return send(response, callback, Reply.ok(none));
             }
+            if (path.equals("/v1/models")) return notAllowed(response, callback, "GET, HEAD");
             if (KeyRoutes.routes(path)) {
                 if (!caller.may(Scope.ADMIN)) return send(response, callback, forbidden());
                 if (keyRoutes == null)
@@ -479,6 +483,23 @@ public final class Mauna implements AutoCloseable {
             out.put("expires_in", ttl);
             return Reply.ok(out);
         }
+
+        /** {@code GET /v1/models}: the models here, and each speech model's voices, as Deepgram lists its own. */
+        private Reply models() {
+            try {
+                return Reply.ok(ModelInfo.listing(engines.models()));
+            } catch (EngineException e) {
+                return Reply.failure(e);
+            } catch (RuntimeException e) {
+                // Jetty's error page would show the client the message, which may name paths on this machine.
+                LOG.log(System.Logger.Level.ERROR, "listing the models failed", e);
+                return Reply.error(HttpStatus.INTERNAL_SERVER_ERROR_500, "Internal Server Error",
+                        "listing the models failed; the server's log says why");
+            }
+        }
+
+        /** The lists any valid key or token may read, as on Deepgram: what it may ask for, by name. */
+        private static final Set<String> LISTINGS = Set.of("/v1/projects", "/v1/models");
 
         /**
          * Meters a request against who called: its per-user key, for a key's holder and the tokens it minted, or else

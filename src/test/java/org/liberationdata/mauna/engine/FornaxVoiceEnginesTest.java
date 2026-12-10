@@ -104,6 +104,22 @@ class FornaxVoiceEnginesTest {
     }
 
     @Test
+    void listsASpeechModelsVoicesInItsOrderWithWhatItSaysOfThem() {
+        ModelInfo kokoro = new ModelInfo("kokoro", Set.of(Capability.SPEECH), ModelInfo.State.LOADED, 0, -1, -1, false,
+                null, -1, -1, null, null, List.of(
+                        new org.liberationdata.fornax.api.Voice("af_heart", "en-US", "female"),
+                        new org.liberationdata.fornax.api.Voice("bm_george", "en-GB", "male"),
+                        new org.liberationdata.fornax.api.Voice("", null, null),   // a server's reply is anyone's
+                        new org.liberationdata.fornax.api.Voice("amy", null, null)));
+        assertEquals(List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true, List.of(
+                new Voice("af_heart", "en-US", "female"), new Voice("bm_george", "en-GB", "male"),
+                new Voice("amy", null, null)))), engines(List.of(kokoro), null, null).models());
+        // A model that doesn't say has none.
+        assertEquals(List.of(), engines(List.of(info("piper", ModelInfo.State.LOADED, Capability.SPEECH)), null, null)
+                .models().get(0).voices());
+    }
+
+    @Test
     void transcribesWithWordsAndNoProbabilityYet() {
         StubTranscriber t = new StubTranscriber(() -> new Transcription("Hello, world", "en",
                 List.of(new Transcription.Word("Hello,", 0.0, 0.4), new Transcription.Word("world", 0.5, 0.9))));
