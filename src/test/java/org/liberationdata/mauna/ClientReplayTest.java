@@ -153,6 +153,19 @@ class ClientReplayTest {
                 HttpResponse.BodyHandlers.ofString());
     }
 
+    /**
+     * {@code ws.close()} as the client calls it, right after its {@code CloseStream} or {@code Close}: Mauna may have
+     * closed the socket already in answer to that, and a browser's close is then a no-op, where the JDK's fails with
+     * "Output closed". Any other failure is still one.
+     */
+    private static void closeAsABrowserDoes(WebSocket ws) {
+        try {
+            ws.sendClose(WebSocket.NORMAL_CLOSURE, "").join();
+        } catch (java.util.concurrent.CompletionException e) {
+            if (!(e.getCause() instanceof java.io.IOException io && "Output closed".equals(io.getMessage()))) throw e;
+        }
+    }
+
     private static void await(BooleanSupplier done, String what) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (!done.getAsBoolean()) {
@@ -241,7 +254,7 @@ class ClientReplayTest {
 
             // A reply is due: CloseStream, and the socket closed at once, without waiting for the Metadata.
             ws.sendText("{\"type\":\"CloseStream\"}", true).join();
-            ws.sendClose(WebSocket.NORMAL_CLOSURE, "").join();
+            closeAsABrowserDoes(ws);
             await(stream::closed, "the stream closed");
             assertEquals(1, stream.finishes());
 
@@ -279,7 +292,7 @@ class ClientReplayTest {
             again.sendText("{\"type\":\"Speak\",\"text\":\"This will be cut short.\"}", true).join();
             again.sendText("{\"type\":\"Flush\"}", true).join();
             again.sendText("{\"type\":\"Close\"}", true).join();
-            again.sendClose(WebSocket.NORMAL_CLOSURE, "").join();
+            closeAsABrowserDoes(again);
 
             // Listening again, with the same key: the sockets before gave their places back.
             Heard heardAgain = new Heard();
@@ -288,7 +301,7 @@ class ClientReplayTest {
             relisten.sendBinary(ByteBuffer.wrap(frame), true).join();
             await(() -> engines.streams().get(1).samplesFed() == FRAME_SAMPLES, "the audio fed");
             relisten.sendText("{\"type\":\"CloseStream\"}", true).join();
-            relisten.sendClose(WebSocket.NORMAL_CLOSURE, "").join();
+            closeAsABrowserDoes(relisten);
             await(engines.streams().get(1)::closed, "the second stream closed");
         }
     }
