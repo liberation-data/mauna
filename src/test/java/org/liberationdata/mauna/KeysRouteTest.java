@@ -459,4 +459,51 @@ class KeysRouteTest {
                     .get("results").get(0).get("requests").asLong());
         }
     }
+
+    /** A socket that opened, as the client holds it, or the HTTP status that refused it. */
+    private static Object trySocket(Mauna m, String auth) {
+        URI uri = URI.create(m.url().replace("http", "ws") + "/v1/listen?encoding=linear16&sample_rate=16000");
+        try {
+            return HTTP.newWebSocketBuilder().header("Authorization", auth).buildAsync(uri, new WebSocket.Listener() {})
+                    .join();
+        } catch (java.util.concurrent.CompletionException e) {
+            if (e.getCause() instanceof java.net.http.WebSocketHandshakeException h) return h.getResponse().statusCode();
+            throw e;
+        }
+    }
+
+    @Test
+    void aKeyAndTheTokensItMintedShareItsSocketLimitAndAClosedSocketFreesItsPlace() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit", null, Set.of(), null, null, dir, 2, 3),
+                engines)) {
+            String p = project(m, "Token sekrit");
+            String secret = json(send(m, "POST", "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"comment\":\"kiosk\",\"scopes\":[\"member\"]}")).get("key").asString();
+            String token = json(send(m, "POST", "/v1/auth/grant", "Token " + secret, null)).get("access_token")
+                    .asString();
+            WebSocket first = (WebSocket) trySocket(m, "Token " + secret);
+            assertTrue(trySocket(m, "Bearer " + token) instanceof WebSocket);
+            assertEquals(429, trySocket(m, "Token " + secret), "the key's token took its second place");
+            assertEquals(429, trySocket(m, "Bearer " + token));
+            // the master key has its own
+            for (int i = 0; i < 3; i++) assertTrue(trySocket(m, "Token sekrit") instanceof WebSocket);
+            assertEquals(429, trySocket(m, "Token sekrit"));
+
+            first.sendClose(1000, "").join();
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            Object again;
+            do {
+                again = trySocket(m, "Token " + secret);
+            } while (!(again instanceof WebSocket) && System.nanoTime() < until);
+            assertTrue(again instanceof WebSocket, "a place again once one closed: " + again);
+        }
+    }
+
+    @Test
+    void aLimitOfZeroIsNone() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit", null, Set.of(), null, null, dir, 0, 0),
+                engines)) {
+            for (int i = 0; i < 20; i++) assertTrue(trySocket(m, "Token sekrit") instanceof WebSocket, "socket " + i);
+        }
+    }
 }

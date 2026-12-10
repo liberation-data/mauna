@@ -50,6 +50,7 @@ import org.liberationdata.mauna.keys.KeyStore;
 import org.liberationdata.mauna.socket.Connections;
 import org.liberationdata.mauna.socket.Protocol;
 import org.liberationdata.mauna.socket.Sink;
+import org.liberationdata.mauna.socket.SocketLimit;
 import org.liberationdata.mauna.speak.SpeakParams;
 import org.liberationdata.mauna.speak.SpeakSession;
 import org.liberationdata.mauna.speak.SpeechRequest;
@@ -296,6 +297,7 @@ public final class Mauna implements AutoCloseable {
         private final String speakVoice;
         private final KeyRoutes keyRoutes;
         private final Connections connections;
+        private final SocketLimit limit;
         private final Usage usage;
 
         Routes(MaunaConfig config, VoiceEngines engines, Authenticator auth, OriginGuard guard,
@@ -304,6 +306,7 @@ public final class Mauna implements AutoCloseable {
             this.usage = usage;
             this.keyRoutes = store == null ? null : new KeyRoutes(store, connections::close, usage);
             this.connections = connections;
+            this.limit = new SocketLimit(config.maxSocketsPerKey(), config.maxSocketsMaster());
             this.listenModel = config.listenModel();
             this.speakModel = config.speakModel();
             this.speakVoice = config.speakVoice();
@@ -571,13 +574,41 @@ public final class Mauna implements AutoCloseable {
             // A browser drops a socket whose handshake doesn't accept the subprotocol it authenticated with.
             Optional<Credential> offered = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION))
                     .isPresent() ? Optional.empty() : Credential.fromSubprotocols(subprotocols(request));
-            boolean upgraded = sockets.upgrade((req, resp, cb) -> {
-                // As the client spelt it: a browser matches the accepted name exactly.
-                offered.ifPresent(c -> subprotocols(request).stream().filter(p -> p.equalsIgnoreCase(c.protocol()))
-                        .findFirst().ifPresent(resp::setAcceptedSubProtocol));
-                return new ProtocolSocket(protocols, failure, caller.keyId(), connections, idle, SPEAK_WRITE_STALL);
-            }, request, response, callback);
+            Runnable slot = limit.take(caller.keyId(), caller.name());
+            if (slot == null) {
+                String who = caller.keyId() != null ? "key " + caller.keyId()
+                        : caller == Principal.ANONYMOUS ? "anyone on this machine (no key)"
+                        : "the " + caller.name() + " key";
+                LOG.log(System.Logger.Level.WARNING, who + " holds its limit of " + limit.limit(caller.keyId())
+                        + " sockets; refused another (" + (caller.keyId() != null ? "MAUNA_MAX_SOCKETS_PER_KEY"
+                                : "MAUNA_MAX_SOCKETS_MASTER") + ")");
+                return send(response, callback, Reply.error(HttpStatus.TOO_MANY_REQUESTS_429, "TOO_MANY_REQUESTS",
+                        "This key has as many sockets open as it may; close one first."));
+            }
+            // A 101 that fails to write, as when the client left mid-handshake, upgrades nothing, and Jetty tells the
+            // socket it made nothing either: its place comes back here, or the key would lose it for good.
+            Callback answered = new Callback.Nested(callback) {
+                @Override
+                public void failed(Throwable x) {
+                    slot.run();
+                    super.failed(x);
+                }
+            };
+            boolean upgraded;
+            try {
+                upgraded = sockets.upgrade((req, resp, cb) -> {
+                    // As the client spelt it: a browser matches the accepted name exactly.
+                    offered.ifPresent(c -> subprotocols(request).stream().filter(p -> p.equalsIgnoreCase(c.protocol()))
+                            .findFirst().ifPresent(resp::setAcceptedSubProtocol));
+                    return new ProtocolSocket(protocols, failure, caller.keyId(), connections, idle, SPEAK_WRITE_STALL,
+                            slot);
+                }, request, response, answered);
+            } catch (RuntimeException | Error e) {
+                slot.run();
+                throw e;
+            }
             if (upgraded) return true;
+            slot.run();
             return send(response, callback, Reply.badRequest("not a WebSocket handshake Mauna can accept"));
         }
 

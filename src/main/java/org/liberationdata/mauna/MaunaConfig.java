@@ -1,5 +1,7 @@
 package org.liberationdata.mauna;
 
+import org.liberationdata.mauna.socket.SocketLimit;
+
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Arrays;
@@ -23,9 +25,12 @@ import java.util.stream.Collectors;
  * @param speakVoice the voice it speaks in ({@code af_heart} for Kokoro), or null for the model's default; a client
  *                  naming another local model gets that model's default
  * @param dataDir   where Mauna keeps what outlives a run (per-user keys), or null to keep nothing: no per-user keys
+ * @param maxSocketsPerKey how many sockets a per-user key, with the tokens it minted, may hold open at once, listen and
+ *                  speak together; 0 for no limit
+ * @param maxSocketsMaster the same for the master key and its tokens, or for anyone when Mauna has no key; 0 for none
  */
 public record MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins,
-        String speakModel, String speakVoice, Path dataDir) {
+        String speakModel, String speakVoice, Path dataDir, int maxSocketsPerKey, int maxSocketsMaster) {
 
     /** Loopback, so nothing beyond this machine can connect unless the operator says so. */
     public static final String DEFAULT_HOST = "127.0.0.1";
@@ -42,12 +47,23 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
         if (listenModel != null && listenModel.isBlank()) throw new IllegalArgumentException("listenModel must not be blank");
         if (speakModel != null && speakModel.isBlank()) throw new IllegalArgumentException("speakModel must not be blank");
         if (speakVoice != null && speakVoice.isBlank()) throw new IllegalArgumentException("speakVoice must not be blank");
+        if (maxSocketsPerKey < 0)
+            throw new IllegalArgumentException("maxSocketsPerKey must be 0 or more, not " + maxSocketsPerKey);
+        if (maxSocketsMaster < 0)
+            throw new IllegalArgumentException("maxSocketsMaster must be 0 or more, not " + maxSocketsMaster);
         // Browsers send an origin's scheme and host in lower case.
         allowedOrigins = allowedOrigins.stream().map(o -> o.toLowerCase(java.util.Locale.ROOT))
                 .collect(Collectors.toUnmodifiableSet());
         for (String o : allowedOrigins)
             if (!o.equals("*") && !o.matches("https?://[^/\\s]+"))
                 throw new IllegalArgumentException("an allowed origin is * or scheme://host[:port], not \"" + o + "\"");
+    }
+
+    /** With the default socket limits ({@link SocketLimit#DEFAULT_PER_KEY}, {@link SocketLimit#DEFAULT_MASTER}). */
+    public MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins,
+            String speakModel, String speakVoice, Path dataDir) {
+        this(host, port, masterKey, listenModel, allowedOrigins, speakModel, speakVoice, dataDir,
+                SocketLimit.DEFAULT_PER_KEY, SocketLimit.DEFAULT_MASTER);
     }
 
     /** With no data folder. */
@@ -75,10 +91,12 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
     /**
      * From environment variables: {@code MAUNA_HOST}, {@code MAUNA_PORT}, {@code MAUNA_API_KEY},
      * {@code MAUNA_LISTEN_MODEL}, {@code MAUNA_ALLOWED_ORIGINS} (comma-separated), {@code MAUNA_SPEAK_MODEL} and
-     * {@code MAUNA_SPEAK_VOICE} and {@code MAUNA_DATA_DIR}, each falling back to its default when unset or empty.
+     * {@code MAUNA_SPEAK_VOICE}, {@code MAUNA_DATA_DIR}, {@code MAUNA_MAX_SOCKETS_PER_KEY} and
+     * {@code MAUNA_MAX_SOCKETS_MASTER}, each falling back to its default when unset or empty.
      * The data folder's default is the platform's place for an app's data ({@link #defaultDataDir}).
      *
-     * @throws IllegalArgumentException for a {@code MAUNA_PORT} that isn't a port number, or an origin that isn't one
+     * @throws IllegalArgumentException for a {@code MAUNA_PORT} that isn't a port number, an origin that isn't one, or
+     *         a socket limit that isn't a whole number from 0
      */
     public static MaunaConfig fromEnvironment(Map<String, String> env) {
         String host = value(env, "MAUNA_HOST");
@@ -96,7 +114,21 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
         String speak = value(env, "MAUNA_SPEAK_MODEL"), voice = value(env, "MAUNA_SPEAK_VOICE");
         return new MaunaConfig(host == null ? DEFAULT_HOST : host.strip(), p, value(env, "MAUNA_API_KEY"),
                 listen == null ? null : listen.strip(), allowed, speak == null ? null : speak.strip(),
-                voice == null ? null : voice.strip(), dataDir(env));
+                voice == null ? null : voice.strip(), dataDir(env),
+                limit(env, "MAUNA_MAX_SOCKETS_PER_KEY", SocketLimit.DEFAULT_PER_KEY),
+                limit(env, "MAUNA_MAX_SOCKETS_MASTER", SocketLimit.DEFAULT_MASTER));
+    }
+
+    private static int limit(Map<String, String> env, String name, int otherwise) {
+        String set = value(env, name);
+        if (set == null) return otherwise;
+        try {
+            int n = Integer.parseInt(set.strip());
+            if (n >= 0) return n;
+        } catch (NumberFormatException e) {
+            // refused below, as a negative is
+        }
+        throw new IllegalArgumentException(name + " must be a whole number from 0 (no limit), not \"" + set + "\"");
     }
 
     private static Path dataDir(Map<String, String> env) {
@@ -132,6 +164,6 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
         return "MaunaConfig[host=" + host + ", port=" + port + ", masterKey=" + (masterKey == null ? "none" : "set")
                 + ", listenModel=" + listenModel + ", allowedOrigins=" + allowedOrigins.stream().sorted().toList()
                 + ", speakModel=" + speakModel + ", speakVoice=" + speakVoice + ", dataDir=" + dataDir
-                + "]";
+                + ", maxSocketsPerKey=" + maxSocketsPerKey + ", maxSocketsMaster=" + maxSocketsMaster + "]";
     }
 }

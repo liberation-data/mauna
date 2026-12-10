@@ -235,4 +235,99 @@ class ListenSocketTest {
         assertTrue(fitted.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 123, fitted);
         assertTrue(fitted.endsWith("…"));
     }
+
+    /**
+     * A client that leaves while its handshake is handled: Jetty's 101 fails to write, so the socket never opens and
+     * Jetty tells it nothing. Its place must still come back, or a key loses one for good with each.
+     */
+    @Test
+    void aHandshakeWhoseClientLeftBeforeTheAnswerGivesItsPlaceBack() throws Exception {
+        java.util.concurrent.CountDownLatch asked = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean hold = new java.util.concurrent.atomic.AtomicBoolean();
+        VoiceEngines held = new VoiceEngines() {
+            @Override
+            public List<VoiceModel> models() {
+                if (hold.compareAndSet(true, false)) {
+                    asked.countDown();
+                    try {
+                        go.await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return engines.models();
+            }
+
+            @Override
+            public Transcript transcribe(String model, float[] samples, int sampleRate, String language) {
+                return engines.transcribe(model, samples, sampleRate, language);
+            }
+
+            @Override
+            public Audio speak(String model, String text, String voice, float speed, int sampleRate) {
+                return engines.speak(model, text, voice, speed, sampleRate);
+            }
+
+            @Override
+            public TranscriptionStream listen(String model, ListenOptions options, Consumer<ListenEvent> onEvent) {
+                return engines.listen(model, options, onEvent);
+            }
+        };
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null, null, Set.of(), null, null, null, 8, 1),
+                held)) {
+            hold.set(true);
+            try (java.net.Socket s = new java.net.Socket("127.0.0.1", m.port())) {
+                s.getOutputStream().write(("GET " + QUERY + " HTTP/1.1\r\nHost: 127.0.0.1:" + m.port()
+                        + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                        + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+                        .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                assertTrue(asked.await(10, TimeUnit.SECONDS), "the handshake reached the engine");
+                s.setSoLinger(true, 0);   // a reset, so the 101 can't be written
+            }
+            go.countDown();
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            Object again;
+            do {
+                try {
+                    again = connect(m, new Heard());
+                } catch (CompletionException e) {
+                    again = e.getCause();
+                    Thread.sleep(20);
+                }
+            } while (!(again instanceof WebSocket) && System.nanoTime() < until);
+            assertTrue(again instanceof WebSocket, "the place came back: " + again);
+        }
+    }
+
+    /** The status line a raw handshake gets back. */
+    private static String handshake(Mauna m, String headers) throws java.io.IOException {
+        try (java.net.Socket s = new java.net.Socket("127.0.0.1", m.port())) {
+            s.setSoTimeout(10_000);
+            s.getOutputStream().write(("GET " + QUERY + " HTTP/1.1\r\nHost: 127.0.0.1:" + m.port() + "\r\n" + headers
+                    + "\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            return new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream(),
+                    java.nio.charset.StandardCharsets.US_ASCII)).readLine();
+        }
+    }
+
+    /**
+     * A handshake Jetty turns down after the place was taken, whether it declines (no {@code Connection: Upgrade}) or
+     * throws (no {@code Sec-WebSocket-Key}), gives the place back: else any client could use up a key's limit for good.
+     */
+    @Test
+    void aHandshakeJettyTurnsDownGivesItsPlaceBack() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null, null, Set.of(), null, null, null, 8, 1),
+                engines)) {
+            for (int i = 0; i < 3; i++) {
+                String declined = handshake(m, "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+                        + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nConnection: close\r\n");
+                assertTrue(declined.startsWith("HTTP/1.1 400"), declined);
+                String thrown = handshake(m, "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                        + "Sec-WebSocket-Version: 13\r\n");
+                assertTrue(thrown.startsWith("HTTP/1.1 400"), thrown);
+            }
+            connect(m, new Heard()).sendClose(1000, "").join();
+        }
+    }
 }

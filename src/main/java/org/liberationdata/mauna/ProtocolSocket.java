@@ -51,6 +51,7 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
     private final AtomicLong unwritten = new AtomicLong();
     private final AtomicBoolean overflowed = new AtomicBoolean();
     private volatile Runnable unregister = () -> {};
+    private final Runnable slot;
     private Protocol protocol;
     private Session session;
 
@@ -60,7 +61,7 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
      *                  exception's own message
      */
     ProtocolSocket(Function<Sink, Protocol> protocols, String failure) {
-        this(protocols, failure, null, Connections.none(), null, null);
+        this(protocols, failure, null, Connections.none(), null, null, () -> {});
     }
 
     /**
@@ -70,9 +71,11 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
      * @param whileWriting the limit instead while audio is being written, or null for {@code idle}: a client that stops
      *                     reading mid-utterance holds that audio in memory until it is dropped, so it gets less time
      *                     than one that is merely quiet
+     * @param slot         what gives back its place under its key's socket limit, run once it ends
      */
     ProtocolSocket(Function<Sink, Protocol> protocols, String failure, String keyId, Connections connections,
-            Duration idle, Duration whileWriting) {
+            Duration idle, Duration whileWriting, Runnable slot) {
+        this.slot = slot;
         this.idle = idle;
         this.whileWriting = whileWriting;
         this.protocols = protocols;
@@ -185,6 +188,7 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
     @Override
     public void onWebSocketClose(int status, String reason, Callback callback) {
         unregister.run();
+        slot.run();
         if (protocol != null) protocol.closed();
         callback.succeed();
     }
@@ -192,6 +196,7 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
     @Override
     public void onWebSocketError(Throwable cause) {
         unregister.run();
+        slot.run();
         if (protocol != null) protocol.closed();
     }
 

@@ -64,7 +64,7 @@ class MaunaConfigTest {
         String s = new MaunaConfig("127.0.0.1", 0, "secret-key").toString();
         assertFalse(s.contains("secret-key"), s);
         assertEquals("MaunaConfig[host=127.0.0.1, port=0, masterKey=set, listenModel=null, allowedOrigins=[], "
-                + "speakModel=null, speakVoice=null, dataDir=null]", s);
+                + "speakModel=null, speakVoice=null, dataDir=null, maxSocketsPerKey=8, maxSocketsMaster=64]", s);
     }
 
     @Test
@@ -85,5 +85,18 @@ class MaunaConfigTest {
         // No home, as in some containers: no data folder, so no per-user keys, unless told where.
         assertNull(MaunaConfig.defaultDataDir(Map.of(), "Linux"));
         assertNull(MaunaConfig.defaultDataDir(Map.of("HOME", "/home/u"), "Windows 11"));
+    }
+
+    @Test
+    void socketLimitsComeFromTheEnvironmentAndDefaultLow() {
+        MaunaConfig unset = MaunaConfig.fromEnvironment(Map.of());
+        assertEquals(8, unset.maxSocketsPerKey());
+        assertEquals(64, unset.maxSocketsMaster());
+        MaunaConfig set = MaunaConfig.fromEnvironment(Map.of("MAUNA_MAX_SOCKETS_PER_KEY", " 2 ", "MAUNA_MAX_SOCKETS_MASTER", "0"));
+        assertEquals(2, set.maxSocketsPerKey());
+        assertEquals(0, set.maxSocketsMaster());
+        for (String bad : new String[] {"-1", "many", "1.5"})
+            assertThrows(IllegalArgumentException.class,
+                    () -> MaunaConfig.fromEnvironment(Map.of("MAUNA_MAX_SOCKETS_PER_KEY", bad)), bad);
     }
 }
