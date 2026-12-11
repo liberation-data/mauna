@@ -392,6 +392,18 @@ class ListenSessionTest {
     }
 
     @Test
+    void aFailedStreamClosesTheSocketWith1011AndTheStream() {
+        ListenSession s = open(CLIENT);
+        s.binary(seconds(0.1));
+        stream().emit(new ListenEvent.Failed(new IllegalStateException("fell behind")));
+        assertEquals(ListenSession.SERVER_ERROR, sink.closeCode);
+        assertEquals("transcription failed; the server's log says why", sink.closeReason);
+        assertTrue(stream().closed());
+        stream().emit(new ListenEvent.Final(text("late", 0, 1), 0, 1, true));
+        assertEquals(List.of(), sink.types());
+    }
+
+    @Test
     void theClientLeavingClosesTheStreamAndSilencesIt() {
         ListenSession s = open(CLIENT);
         s.closed();
@@ -421,6 +433,22 @@ class ListenSessionTest {
         assertEquals(2300, latency("speech_to_first_partial").get("ms").get("p50").asDouble(), 1e-6);
         assertEquals(500, latency("end_of_speech_to_final").get("ms").get("p50").asDouble(), 1e-6);
         assertEquals("whisper", latency("partial_lag").get("model").asString());
+    }
+
+    @Test
+    void endOfSpeechToFinalIsTimedFromWhereTheSpeechStoppedNotTheEndpoint() {
+        ListenSession s = open(CLIENT);
+        s.binary(seconds(1.0));                    // audio to 1.0 s arrives at t = 0
+        clockNanos.set(1_000_000_000L);
+        s.binary(seconds(1.0));                    // audio to 2.0 s arrives at t = 1 s
+        stream().emit(new ListenEvent.SpeechStarted(0.2));
+        stream().emit(new ListenEvent.SpeechEnded(0.4));   // a pause shorter than the endpointing...
+        stream().emit(new ListenEvent.SpeechStarted(0.6));   // ...so speech goes on, and that end doesn't count
+        stream().emit(new ListenEvent.SpeechEnded(0.9));   // the speech stops in the first second's audio
+        clockNanos.set(1_400_000_000L);
+        // the Final ends after the endpointing silence, in the second second's audio
+        stream().emit(new ListenEvent.Final(text("Hi there.", 0.2, 1.2), 0.2, 1.2, true));
+        assertEquals(1400, latency("end_of_speech_to_final").get("ms").get("p50").asDouble(), 1e-6);
     }
 
     @Test

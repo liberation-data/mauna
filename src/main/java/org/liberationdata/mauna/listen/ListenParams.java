@@ -20,7 +20,8 @@ import java.util.Map;
  *                       {@code paragraphs} or {@code smart_format}); Deepgram gives plain lower case without them
  * @param paragraphs     whether to add {@code paragraphs} ({@code paragraphs} or {@code smart_format})
  * @param replacements   {@code replace=find:replacement} pairs, in order; a bare {@code find} removes the term
- * @param keyterms       terms to bias recognition toward ({@code keyterm}); not used by whole-clip transcription yet
+ * @param keyterms       terms to bias recognition toward: each {@code keyterm}, then each of the older
+ *                       {@code keywords} without its {@code :intensifier}; not used by whole-clip transcription yet
  * @param encoding       the raw audio's encoding, or null for a container (WAV) that says
  * @param sampleRate     the raw audio's rate, or 0 when not given
  * @param channels       the raw audio's channels (1 unless given)
@@ -76,13 +77,34 @@ public record ListenParams(String model, String language, boolean detectLanguage
                 })
                 .filter(r -> !r.find().isEmpty())
                 .toList();
-        List<String> keyterms = query.getOrDefault("keyterm", List.of()).stream().filter(k -> !k.isBlank()).toList();
+        List<String> keyterms = java.util.stream.Stream.concat(
+                        query.getOrDefault("keyterm", List.of()).stream(),
+                        query.getOrDefault("keywords", List.of()).stream().map(ListenParams::keyword))
+                .filter(k -> k != null && !k.isBlank())
+                .toList();
         String encoding = first(query, "encoding");
         boolean paragraphs = flag(query, "paragraphs") || flag(query, "smart_format");
         return new ListenParams(first(query, "model"), language, detectLanguage, languageUnsaid, punctuate || paragraphs,
                 paragraphs, replacements, keyterms,
                 encoding == null ? null : encoding.toLowerCase(Locale.ROOT), number(query, "sample_rate", 0),
                 number(query, "channels", 1));
+    }
+
+    /**
+     * A {@code keywords} entry's term: {@code word:2} is {@code word}. One with an intensifier of zero or less asks for
+     * the word to be heard less, which a vocabulary can't do: null, left out.
+     */
+    private static String keyword(String entry) {
+        int colon = entry.lastIndexOf(':');
+        if (colon < 0) return entry.strip();
+        String suffix = entry.substring(colon + 1).strip();
+        if (suffix.isEmpty()) return entry.substring(0, colon).strip();
+        try {
+            double intensifier = Double.parseDouble(suffix);
+            return intensifier > 0 ? entry.substring(0, colon).strip() : null;
+        } catch (NumberFormatException e) {
+            return entry.strip();   // a colon in the term itself
+        }
     }
 
     private static String first(Map<String, List<String>> query, String name) {

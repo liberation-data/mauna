@@ -2,17 +2,28 @@ package org.liberationdata.mauna.engine;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.Test;
@@ -34,6 +45,7 @@ import org.liberationdata.fornax.api.Transcriber;
 import org.liberationdata.fornax.api.Transcription;
 import org.liberationdata.fornax.api.UnexpectedReplyException;
 import org.liberationdata.fornax.api.UnknownModelException;
+import org.liberationdata.fornax.api.UnsupportedByServerException;
 import org.liberationdata.fornax.api.UnsupportedCapabilityException;
 
 class FornaxVoiceEnginesTest {
@@ -120,7 +132,15 @@ class FornaxVoiceEnginesTest {
     }
 
     @Test
-    void transcribesWithWordsAndNoProbabilityYet() {
+    void aWordsProbabilityPassesThroughWhereTheModelGivesOne() {
+        StubTranscriber t = new StubTranscriber(() -> new Transcription("Hi there", "en",
+                List.of(new Transcription.Word("Hi", 0.0, 0.2, 0.75), new Transcription.Word("there", 0.3, 0.6))));
+        assertEquals(List.of(new Transcript.Word("Hi", 0.0, 0.2, 0.75), new Transcript.Word("there", 0.3, 0.6, null)),
+                engines(List.of(), t, null).transcribe("whisper", new float[] {0f}, 16000, null).words());
+    }
+
+    @Test
+    void transcribesWithWordsWithoutAProbabilityWhereTheModelGivesNone() {
         StubTranscriber t = new StubTranscriber(() -> new Transcription("Hello, world", "en",
                 List.of(new Transcription.Word("Hello,", 0.0, 0.4), new Transcription.Word("world", 0.5, 0.9))));
         float[] audio = {0.1f, -0.2f};
@@ -252,5 +272,218 @@ class FornaxVoiceEnginesTest {
         try (Fornax fornax = Fornax.open(FornaxConfig.local())) {
             assertEquals(List.of(), FornaxVoiceEngines.of(fornax).models());
         }
+    }
+
+    // Live transcription: Mauna's listen on Fornax4j's.
+
+    private static final float[] TENTH = new float[1600];
+
+    private static FornaxVoiceEngines listening(Transcriber t) { return new FornaxVoiceEngines(List::of, id -> t, id -> null); }
+
+    private static ListenOptions options(String language, List<String> vocabulary, Integer endpointingMs,
+            boolean interim) {
+        return new ListenOptions(16000, language, vocabulary, endpointingMs, interim);
+    }
+
+    /** Opens a stream whose events, and the threads they came on, go to the lists given. */
+    private static TranscriptionStream listen(FornaxVoiceEngines e, ListenOptions o, List<ListenEvent> events,
+            List<Thread> threads) {
+        return e.listen("whisper", o, ev -> {
+            threads.add(Thread.currentThread());
+            events.add(ev);
+        });
+    }
+
+    @Test
+    void listenGivesFornaxTheRateLanguageVocabularyEndpointingAndInterim() {
+        FakeFornaxTranscriber t = new FakeFornaxTranscriber(Capability.TRANSCRIPTION, Capability.LANGUAGE);
+        try (TranscriptionStream _ = listening(t).listen("whisper",
+                new ListenOptions(48000, "de", List.of(" Mauna ", "Kea", "Mauna", ""), 750, false), e -> { })) {
+            assertEquals(new org.liberationdata.fornax.api.ListenOptions(48000, "de", List.of("Mauna", "Kea"), 750,
+                    false), t.options);
+        }
+    }
+
+    @Test
+    void listenLeavesOutTheLanguageForAModelThatDetectsIt() {
+        FakeFornaxTranscriber t = new FakeFornaxTranscriber(Capability.TRANSCRIPTION);
+        try (TranscriptionStream _ = listening(t).listen("whisper", options("en", List.of(), null, true), e -> { })) {
+            assertNull(t.options.language());
+            assertNull(t.options.endpointingMs());   // endpointing=false: none
+            assertTrue(t.options.interim());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0, 100", "10, 100", "99, 100", "100, 100", "500, 500", "10000, 10000", "10001, 10000",
+            "60000, 10000"})
+    void endpointingIsHeldWithinFornaxsBounds(int asked, int given) {
+        FakeFornaxTranscriber t = new FakeFornaxTranscriber(Capability.TRANSCRIPTION);
+        try (TranscriptionStream _ = listening(t).listen("whisper", options(null, List.of(), asked, true), e -> { })) {
+            assertEquals(given, t.options.endpointingMs());
+        }
+    }
+
+    @Test
+    void theVocabularyIsTheFirstTermsThatFitFornaxsLimit() {
+        List<String> terms = new java.util.ArrayList<>();
+        for (int i = 0; i < 60; i++) terms.add(String.format("term%06d", i));   // 10 characters each
+        terms.add(49, "x".repeat(20));   // the 50th: doesn't fit after 49 others, and ends the list there
+        List<String> kept = FornaxVoiceEngines.vocabulary(terms);
+        assertEquals(terms.subList(0, 49), kept);
+        assertEquals(List.of("a", "b"), FornaxVoiceEngines.vocabulary(List.of("a", "a\0", " ", "b", "a")));
+        assertEquals(FornaxVoiceEngines.MAX_VOCABULARY,
+                FornaxVoiceEngines.vocabulary(List.of("y".repeat(500))).get(0).length());
+
+        FakeFornaxTranscriber t = new FakeFornaxTranscriber(Capability.TRANSCRIPTION);
+        try (TranscriptionStream _ = listening(t).listen("whisper", options(null, terms, 10, true), e -> { })) {
+            assertEquals(terms.subList(0, 49), t.options.vocabulary());   // and Fornax4j took it
+        }
+    }
+
+    @Test
+    void theVocabularyLimitIsInclusiveAndATermOverItIsLeftOut() {
+        List<String> fits = new java.util.ArrayList<>();
+        for (int i = 0; i < 50; i++) fits.add(String.format("term%06d", i));   // 500 characters in all
+        assertEquals(fits, FornaxVoiceEngines.vocabulary(fits));
+        fits.add("z");
+        assertEquals(fits.subList(0, 50), FornaxVoiceEngines.vocabulary(fits));
+        assertEquals(List.of(), FornaxVoiceEngines.vocabulary(List.of("y".repeat(501), "ok")));
+    }
+
+    @Test
+    void eachFornaxEventIsMaunasWithTheSameTimesOnTheStreamsThread() throws Exception {
+        FakeFornaxTranscriber t = new FakeFornaxTranscriber(Capability.TRANSCRIPTION);
+        List<ListenEvent> events = new CopyOnWriteArrayList<>();
+        List<Thread> threads = new CopyOnWriteArrayList<>();
+        try (TranscriptionStream s = listen(listening(t), options(null, List.of(), 500, true), events, threads)) {
+            FakeFornaxTranscriber.Stream f = t.stream();
+            f.emit(new org.liberationdata.fornax.api.ListenEvent.SpeechStarted(0.25));
+            f.emit(new org.liberationdata.fornax.api.ListenEvent.Partial("hello wor", 0.25, 0.9));
+            f.emit(new org.liberationdata.fornax.api.ListenEvent.SpeechEnded(1.25));
+            f.emit(new org.liberationdata.fornax.api.ListenEvent.Final(new Transcription("Hello, world.", "en",
+                    List.of(new Transcription.Word("Hello,", 0.3, 0.6, 0.9), new Transcription.Word("world.", 0.7, 1.2))),
+                    0.25, 1.25, true));
+            f.emit(new org.liberationdata.fornax.api.ListenEvent.Final(new Transcription("Uh", null), 2.0, 2.5, false));
+            s.finish().get(5, TimeUnit.SECONDS);   // after the events before it
+        }
+        assertEquals(List.of(new ListenEvent.SpeechStarted(0.25), new ListenEvent.Partial("hello wor", 0.25, 0.9),
+                new ListenEvent.SpeechEnded(1.25),
+                new ListenEvent.Final(new Transcript("Hello, world.", "en", List.of(
+                        new Transcript.Word("Hello,", 0.3, 0.6, 0.9), new Transcript.Word("world.", 0.7, 1.2, null))),
+                        0.25, 1.25, true),
+                new ListenEvent.Final(new Transcript("Uh", null, List.of()), 2.0, 2.5, false)), events);
+        assertEquals(Set.of(t.stream().callbackThread()), Set.copyOf(threads));
+        assertNotSame(Thread.currentThread(), t.stream().callbackThread());
+    }
+
+    @Test
+    void feedFinishAndCloseAreTheStreams() throws Exception {
+        FakeFornaxTranscriber t = new FakeFornaxTranscriber(Capability.TRANSCRIPTION);
+        t.onFinish = () -> List.of(new org.liberationdata.fornax.api.ListenEvent.Final(
+                new Transcription("Done.", "en"), 0, 0.1, false));
+        List<ListenEvent> events = new CopyOnWriteArrayList<>();
+        TranscriptionStream s = listen(listening(t), options(null, List.of(), 500, true), events, new ArrayList<>());
+        float[] audio = {0.25f, -0.5f};
+        s.feed(audio);
+        assertArrayEquals(audio, t.stream().fed.get(0));
+        s.finish().get(5, TimeUnit.SECONDS);
+        // Complete only once the callback has had the Final the finish causes.
+        assertEquals(List.of(new ListenEvent.Final(new Transcript("Done.", "en", List.of()), 0, 0.1, false)), events);
+        s.close();
+        assertTrue(t.stream().closed());
+        s.close();   // again: nothing more
+        t.stream().emit(new org.liberationdata.fornax.api.ListenEvent.SpeechStarted(1));
+        assertEquals(1, events.size());   // nothing after close()
+    }
+
+    @Test
+    void aFailureIsMaunasFailedAndFailsTheFinish() {
+        FakeFornaxTranscriber t = new FakeFornaxTranscriber(Capability.TRANSCRIPTION);
+        List<ListenEvent> events = new CopyOnWriteArrayList<>();
+        try (TranscriptionStream s = listen(listening(t), options(null, List.of(), 500, true), events,
+                new ArrayList<>())) {
+            ModelFailedException failure = new ModelFailedException("the GPU went away");
+            t.stream().fail(failure);
+            ExecutionException got = assertThrows(ExecutionException.class,
+                    () -> s.finish().get(5, TimeUnit.SECONDS));
+            assertSame(failure, got.getCause());
+            assertEquals(List.of(new ListenEvent.Failed(failure)), events);
+        }
+    }
+
+    @Test
+    void closingFromTheCallbackReturnsAtOnceAndNothingFollows() {
+        FakeFornaxTranscriber t = new FakeFornaxTranscriber(Capability.TRANSCRIPTION);
+        List<ListenEvent> events = new CopyOnWriteArrayList<>();
+        CountDownLatch closed = new CountDownLatch(1);
+        AtomicReference<TranscriptionStream> stream = new AtomicReference<>();
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+            stream.set(listening(t).listen("whisper", options(null, List.of(), 500, true), e -> {
+                events.add(e);
+                stream.get().close();   // on the stream's own thread
+                closed.countDown();
+            }));
+            t.stream().emit(new org.liberationdata.fornax.api.ListenEvent.SpeechStarted(0.1));
+            t.stream().emit(new org.liberationdata.fornax.api.ListenEvent.SpeechEnded(0.5));
+            closed.await();
+        });
+        assertEquals(List.of(t.stream().callbackThread()), t.stream().closedFrom);
+        assertEquals(List.of(new ListenEvent.SpeechStarted(0.1)), events);
+    }
+
+    @Test
+    void aModelThatCantListenIsUnsupported() {
+        // A transcriber with Fornax4j's default listen, as every engine without live transcription has.
+        StubTranscriber whole = new StubTranscriber(() -> new Transcription("hi", "en"));
+        EngineException got = assertThrows(EngineException.class,
+                () -> listening(whole).listen("whisper", options(null, List.of(), 500, true), e -> { }));
+        assertEquals(EngineException.Reason.UNSUPPORTED, got.reason());
+        assertEquals("whisper doesn't transcribe live audio here", got.getMessage());
+        assertTrue(got.getCause() instanceof UnsupportedCapabilityException);
+    }
+
+    @Test
+    void aFornaxServerThatCantListenIsUnsupported() {
+        FornaxVoiceEngines e = new FornaxVoiceEngines(List::of, id -> new Transcriber() {
+            @Override public String id() { return id; }
+            @Override public Set<Capability> capabilities() { return Set.of(Capability.TRANSCRIPTION); }
+            @Override public Transcription transcribe(float[] samples, int rate, String language) { return null; }
+            @Override public org.liberationdata.fornax.api.TranscriptionStream listen(
+                    org.liberationdata.fornax.api.ListenOptions o, java.util.function.Consumer<
+                            org.liberationdata.fornax.api.ListenEvent> onEvent) {
+                throw new UnsupportedByServerException("no live transcription on http://s", "http://s", "listen");
+            }
+        }, id -> null);
+        assertEquals(EngineException.Reason.UNSUPPORTED, assertThrows(EngineException.class,
+                () -> e.listen("whisper", options(null, List.of(), 500, true), ev -> { })).reason());
+    }
+
+    static Stream<Arguments> listenFailures() {
+        return Stream.of(
+                Arguments.of(new UnknownModelException("no model nova-9"), EngineException.Reason.UNKNOWN_MODEL),
+                Arguments.of(new UnsupportedCapabilityException("kokoro", Capability.TRANSCRIPTION,
+                        Set.of(Capability.SPEECH)), EngineException.Reason.UNKNOWN_MODEL),
+                Arguments.of(new NoRoomException("whisper needs 2 GB", "whisper", 2L << 30, 1L << 30, List.of()),
+                        EngineException.Reason.NO_ROOM),
+                Arguments.of(new ModelFailedException("failed to load"), EngineException.Reason.FAILED));
+    }
+
+    @ParameterizedTest
+    @MethodSource("listenFailures")
+    void aModelThatCantBeHadIsRefusedAsForWholeAudio(RuntimeException thrown, EngineException.Reason reason) {
+        FornaxVoiceEngines e = new FornaxVoiceEngines(List::of, id -> { throw thrown; }, id -> null);
+        EngineException got = assertThrows(EngineException.class,
+                () -> e.listen("whisper", options(null, List.of(), 500, true), ev -> { }));
+        assertEquals(reason, got.reason());
+        assertSame(thrown, got.getCause());
+    }
+
+    @Test
+    void aLanguageFornaxRefusesIsABadRequest() {
+        FakeFornaxTranscriber t = new FakeFornaxTranscriber(Capability.TRANSCRIPTION, Capability.LANGUAGE);
+        assertEquals(EngineException.Reason.BAD_REQUEST, assertThrows(EngineException.class,
+                () -> listening(t).listen("whisper", options("e\0n", List.of(), 500, true), ev -> { })).reason());
+        assertEquals(List.of(), t.streams);
     }
 }

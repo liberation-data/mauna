@@ -36,10 +36,15 @@ Events, with times in seconds from the start of the stream:
 | `Partial(text, start, end)` | Text so far; may still change |
 | `Final(transcription, start, end, endOfSpeech)` | Text that won't change. `endOfSpeech` is true when the endpointer heard the speaker stop |
 | `SpeechEnded(at)` | Voice activity stopped (raw, from the voice-activity detector) |
+| `Failed(error)` | The stream failed (the model, or falling too far behind); its last event, and its `finish()`es fail |
 
 Behaviour:
 
 - **Order and threads.** Events arrive in order, on one thread per stream. The callback should return quickly.
+  `finish()`'s future completes on that thread, so the callback must not wait for it. `close()` from the callback
+  returns at once; from another thread it waits for a callback under way. Mauna's callback only queues the event for
+  the socket's session and returns, and the session closes the stream from its own thread, so neither waits on the
+  other.
 - **Falling behind.** If decoding falls behind the audio, Partials coalesce (the latest wins). Finals are never dropped.
 - **`finish()`** completes after the last Final it causes.
 - **Endpointing** uses the Silero voice-activity detector already in Fornax4j's catalogue. With `endpointingMs` null,
@@ -101,8 +106,8 @@ streaming route. Mauna runs them in-process.
 | Binary audio frames (`encoding=linear16`, `sample_rate`, `channels=1`) | Decoded to float samples, `feed` |
 | `language=<code>` | `ListenOptions.language`; absent means English for a Deepgram model name or none, detect for a local model named by its id; `multi` and `detect_language=true` detect |
 | `interim_results=true` | `ListenOptions.interim` |
-| `endpointing=<ms>` | `ListenOptions.endpointingMs` |
-| `keyterm=<term>` | `ListenOptions.vocabulary` |
+| `endpointing=<ms>` | `ListenOptions.endpointingMs`, held to Fornax4j's 100 to 10000 ms; `endpointing=false` is null |
+| `keyterm=<term>`, `keywords=<term>:<n>` | `ListenOptions.vocabulary`: the first terms that fit its 500 characters |
 | `utterance_end_ms=<ms>` | Mauna's own, timed in audio: sends `UtteranceEnd` once the audio fed runs that long past the last word heard |
 | `replace=<find>:<replace>` | Applied by Mauna to the text of each `Results` |
 | `punctuate`, `smart_format` | Mauna's text formatting (the models already punctuate) |
@@ -112,6 +117,8 @@ streaming route. Mauna runs them in-process.
 | `SpeechStarted` event | Sent as `SpeechStarted` when `vad_events=true` |
 | `Partial` event | `Results` with `is_final: false` |
 | `Final` event | `Results` with `is_final: true`, and `speech_final` = `endOfSpeech` |
+| `SpeechEnded` event | Checks whether `UtteranceEnd` is due |
+| `Failed` event | The socket closes with 1011 |
 | Missing confidence | 1.0 |
 | `model=<id>` | Mapped to a local transcription model by Mauna's configuration |
 

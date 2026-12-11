@@ -89,6 +89,8 @@ public final class ListenSession implements Protocol {
     private final ArrayDeque<long[]> arrivals = new ArrayDeque<>();
     private boolean awaitingFirstPartial;
     private double speechStartedAt;
+    /** Where the latest speech stopped, as the detector heard it; NaN once speech starts again. */
+    private double speechEndedAt = Double.NaN;
     private int finals;
 
     private TranscriptionStream stream;
@@ -306,6 +308,7 @@ public final class ListenSession implements Protocol {
             case ListenEvent.SpeechStarted s -> {
                 awaitingFirstPartial = true;
                 speechStartedAt = s.at();
+                speechEndedAt = Double.NaN;
                 if (params.vadEvents()) {
                     ObjectNode m = Reply.JSON.createObjectNode();
                     m.put("type", "SpeechStarted");
@@ -326,12 +329,21 @@ public final class ListenSession implements Protocol {
             }
             case ListenEvent.Final f -> {
                 finals++;
-                lag(f.endOfSpeech() ? "end_of_speech_to_final" : "final_lag", f.end());
+                // A turn's Final ends where the endpointing silence did: its lag is timed from where the speech
+                // stopped, before that silence, as a caller waits from then; with no SpeechEnded, from its end.
+                if (f.endOfSpeech())
+                    lag("end_of_speech_to_final", Double.isNaN(speechEndedAt) ? f.end() : speechEndedAt);
+                else
+                    lag("final_lag", f.end());
                 heard(f.transcript().text(), f.end());
                 sink.text(results(f.transcript().text(), f.transcript().words(), f.start(), f.end(), true,
                         f.endOfSpeech()));
             }
-            case ListenEvent.SpeechEnded e -> utteranceEndIfDue();
+            case ListenEvent.SpeechEnded e -> {
+                speechEndedAt = e.at();
+                utteranceEndIfDue();
+            }
+            case ListenEvent.Failed f -> failed(f.error());
         }
     }
 
@@ -437,8 +449,9 @@ public final class ListenSession implements Protocol {
     }
 
     /**
-     * An event from the engine or a finish threw: closes the socket rather than leave it stuck. A client's message
-     * needs no such care: what it throws reaches the socket, which closes.
+     * The engine's stream failed ({@link ListenEvent.Failed}), or an event from the engine or a finish threw: closes
+     * the socket rather than leave it stuck. A client's message needs no such care: what it throws reaches the socket,
+     * which closes.
      */
     private void failed(Throwable t) {
         LOG.log(System.Logger.Level.ERROR, "transcription failed", t);
