@@ -28,4 +28,14 @@ public sealed interface ListenEvent {
 
     /** Voice activity stopped. */
     record SpeechEnded(double at) implements ListenEvent {}
+
+    /**
+     * The stream failed, and this is its last event: the model failed, or the stream fell too far behind. Its
+     * {@link TranscriptionStream#finish()}es fail too; the stream still wants closing.
+     */
+    record Failed(Throwable error) implements ListenEvent {
+        public Failed {
+            Objects.requireNonNull(error, "error");
+        }
+    }
 }

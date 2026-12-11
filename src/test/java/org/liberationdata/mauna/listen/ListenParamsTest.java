@@ -42,6 +42,13 @@ class ListenParamsTest {
     }
 
     @Test
+    void keywordsJoinTheKeytermsWithoutTheirIntensifiers() {
+        ListenParams p = ListenParams.of(Map.of("keyterm", List.of("Mauna Kea"), "keywords",
+                List.of("Hilo:2", "Kona", "um:-5", "uh:0", "ratio:1:3", " : ", "Waimea:1.5")));
+        assertEquals(List.of("Mauna Kea", "Hilo", "Kona", "ratio:1", "Waimea"), p.keyterms());
+    }
+
+    @Test
     void paragraphsComeFromParagraphsOrSmartFormat() {
         assertTrue(ListenParams.of(Map.of("paragraphs", List.of("true"))).paragraphs());
         assertTrue(ListenParams.of(Map.of("smart_format", List.of("true"))).paragraphs());

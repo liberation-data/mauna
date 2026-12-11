@@ -7,8 +7,8 @@ import java.util.function.Consumer;
 /**
  * The speech engines Mauna serves from: what models there are, whole-clip transcription, and speech. Thread-safe.
  *
- * <p>{@link #listen} is Fornax4j's streaming transcription (fornax4j#679); until a Fornax4j release has it, the listen
- * socket is built and tested on a fake. Streamed speech joins this interface the same way.
+ * <p>{@link #listen} is Fornax4j's live transcription ({@code Transcriber.listen}). Streamed speech joins this
+ * interface the same way.
  *
  * <p>Every failure the caller can act on is an {@link EngineException} whose {@link EngineException.Reason} says which;
  * anything else is a bug.
@@ -86,9 +86,11 @@ public interface VoiceEngines {
     }
 
     /**
-     * Opens a live transcription; its events go to {@code onEvent}, in order, on one thread.
+     * Opens a live transcription; its events go to {@code onEvent}, in order, on one thread of the stream's own. The
+     * callback should return quickly, and must not wait for the stream's {@link TranscriptionStream#finish()}, whose
+     * future completes on that thread. A {@link ListenEvent.Failed} is the last event.
      *
-     * @throws EngineException as {@link #transcribe}, and UNSUPPORTED where the engines can't stream
+     * @throws EngineException as {@link #transcribe}, and UNSUPPORTED for a model, or engines, that can't stream
      */
-    TranscriptionStream listen(String model, ListenOptions options, java.util.function.Consumer<ListenEvent> onEvent);
+    TranscriptionStream listen(String model, ListenOptions options, Consumer<ListenEvent> onEvent);
 }

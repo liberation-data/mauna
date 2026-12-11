@@ -1,9 +1,13 @@
 package org.liberationdata.mauna.engine;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.liberationdata.fornax.api.Capability;
@@ -22,6 +26,7 @@ import org.liberationdata.fornax.api.Transcriber;
 import org.liberationdata.fornax.api.Transcription;
 import org.liberationdata.fornax.api.UnexpectedReplyException;
 import org.liberationdata.fornax.api.UnknownModelException;
+import org.liberationdata.fornax.api.UnsupportedByServerException;
 import org.liberationdata.fornax.api.UnsupportedCapabilityException;
 
 /**
@@ -29,6 +34,8 @@ import org.liberationdata.fornax.api.UnsupportedCapabilityException;
  * plugins. Either way its models, and the memory they hold, are Fornax4j's.
  */
 public final class FornaxVoiceEngines implements VoiceEngines {
+
+    private static final System.Logger LOG = System.getLogger(FornaxVoiceEngines.class.getName());
 
     private final Supplier<List<ModelInfo>> models;
     private final Function<String, Transcriber> transcribers;
@@ -82,10 +89,7 @@ public final class FornaxVoiceEngines implements VoiceEngines {
             // by habit, so it is left out rather than answered with a 400. An older server lists LANGUAGE for no model:
             // detecting then is better than refusing. A language a model that takes one doesn't know is still refused.
             String hint = transcriber.capabilities().contains(Capability.LANGUAGE) ? language : null;
-            Transcription t = transcriber.transcribe(samples, sampleRate, hint);
-            return new Transcript(t.text(), t.language(), t.words().stream()
-                    .map(w -> new Transcript.Word(w.text(), w.start(), w.end(), null))
-                    .toList());
+            return transcript(transcriber.transcribe(samples, sampleRate, hint));
         });
     }
 
@@ -97,6 +101,13 @@ public final class FornaxVoiceEngines implements VoiceEngines {
             Speech s = speakers.apply(model).speak(text, voice, speed, sampleRate);
             return new Audio(s.samples(), s.sampleRate());
         });
+    }
+
+    /** Fornax4j's transcription as Mauna's: a word's probability where the model gives one, else none. */
+    private static Transcript transcript(Transcription t) {
+        return new Transcript(t.text(), t.language(), t.words().stream()
+                .map(w -> new Transcript.Word(w.text(), w.start(), w.end(), w.probability()))
+                .toList());
     }
 
     /**
@@ -124,11 +135,99 @@ public final class FornaxVoiceEngines implements VoiceEngines {
         }
     }
 
-    /** Fornax4j has no streaming transcription yet (0.3.13 included); it arrives with fornax4j#679. */
+    /**
+     * Live transcription on Fornax4j's {@link Transcriber#listen}. Its events are handed on as Mauna's, on Fornax4j's
+     * callback thread, their times as it gives them: seconds of audio fed.
+     *
+     * <ul>
+     *   <li><b>Language</b> goes to a model that takes one, as in {@link #transcribe}.</li>
+     *   <li><b>Vocabulary</b>: the first terms, in the order given, that fit Fornax4j's {@value #MAX_VOCABULARY}
+     *       characters in all; the rest are left out, as it is a hint, not a request a client can be refused.</li>
+     *   <li><b>Endpointing</b> is held within Fornax4j's 100 to 10000 ms: Deepgram's default of 10 ms is 100.</li>
+     * </ul>
+     *
+     * @throws EngineException UNSUPPORTED for a model, or a Fornax4j server, that doesn't transcribe live; otherwise as
+     *                         {@link #transcribe}
+     */
     @Override
-    public TranscriptionStream listen(String model, ListenOptions options,
-            java.util.function.Consumer<ListenEvent> onEvent) {
-        throw new EngineException(EngineException.Reason.UNSUPPORTED,
-                "live transcription needs a Fornax4j release with streaming transcription", null);
+    public TranscriptionStream listen(String model, ListenOptions options, Consumer<ListenEvent> onEvent) {
+        Objects.requireNonNull(options, "options");
+        Objects.requireNonNull(onEvent, "onEvent");
+        return call(() -> {
+            Transcriber transcriber = transcribers.apply(model);
+            String language = transcriber.capabilities().contains(Capability.LANGUAGE) ? options.language() : null;
+            var fornaxOptions = new org.liberationdata.fornax.api.ListenOptions(options.sampleRate(), language,
+                    vocabulary(options.vocabulary()), endpointing(options.endpointingMs()), options.interim());
+            try {
+                return new FornaxStream(transcriber.listen(fornaxOptions, e -> onEvent.accept(event(e))));
+            } catch (UnsupportedCapabilityException | UnsupportedByServerException e) {
+                // The model transcribes, but not live (every model's default), or not from a server: no model by this
+                // name will, so the stream is refused as one the engines can't give, not as a wrong name.
+                throw new EngineException(EngineException.Reason.UNSUPPORTED,
+                        model + " doesn't transcribe live audio here", e);
+            }
+        });
+    }
+
+    /** The most characters of vocabulary Fornax4j's {@code ListenOptions} takes, its terms counted together. */
+    static final int MAX_VOCABULARY = 500;
+
+    /**
+     * The terms Fornax4j is given: trimmed, each once, without blanks or NULs (which it refuses), and the first that
+     * fit in {@link #MAX_VOCABULARY} characters. A client lists the terms it cares most for first, as Deepgram's
+     * keyterm limit makes it.
+     */
+    static List<String> vocabulary(List<String> terms) {
+        Set<String> wanted = new LinkedHashSet<>();
+        for (String t : terms) {
+            String term = t.strip();
+            if (!term.isEmpty() && term.indexOf('\0') < 0) wanted.add(term);
+        }
+        List<String> kept = new ArrayList<>();
+        int length = 0;
+        for (String term : wanted) {
+            if (length + term.length() > MAX_VOCABULARY) break;
+            kept.add(term);
+            length += term.length();
+        }
+        if (kept.size() < wanted.size())
+            LOG.log(System.Logger.Level.INFO, "a live stream asked for {0} terms; the first {1} fit Fornax4j''s {2} "
+                    + "characters of vocabulary, the rest are left out", wanted.size(), kept.size(), MAX_VOCABULARY);
+        return kept;
+    }
+
+    /** Endpointing within Fornax4j's bounds; null, none, stays none. */
+    static Integer endpointing(Integer ms) {
+        if (ms == null) return null;
+        return Math.clamp(ms, org.liberationdata.fornax.api.ListenOptions.MIN_ENDPOINTING_MS,
+                org.liberationdata.fornax.api.ListenOptions.MAX_ENDPOINTING_MS);
+    }
+
+    /** Fornax4j's event as Mauna's: the same event, with the same times. */
+    private static ListenEvent event(org.liberationdata.fornax.api.ListenEvent e) {
+        return switch (e) {
+            case org.liberationdata.fornax.api.ListenEvent.SpeechStarted s -> new ListenEvent.SpeechStarted(s.at());
+            case org.liberationdata.fornax.api.ListenEvent.Partial p ->
+                    new ListenEvent.Partial(p.text(), p.start(), p.end());
+            case org.liberationdata.fornax.api.ListenEvent.Final f ->
+                    new ListenEvent.Final(transcript(f.transcription()), f.start(), f.end(), f.endOfSpeech());
+            case org.liberationdata.fornax.api.ListenEvent.SpeechEnded s -> new ListenEvent.SpeechEnded(s.at());
+            case org.liberationdata.fornax.api.ListenEvent.Failed f -> new ListenEvent.Failed(f.error());
+        };
+    }
+
+    /**
+     * Fornax4j's stream, as Mauna's. Its own rules hold, and Mauna keeps to them: {@link #finish()}'s future completes
+     * on the callback's thread, so nothing waits for it there; {@link #close()} from the callback returns at once, and
+     * from any other thread waits for a callback under way to return, so a callback never waits on the thread closing.
+     */
+    private record FornaxStream(org.liberationdata.fornax.api.TranscriptionStream stream)
+            implements TranscriptionStream {
+
+        @Override public void feed(float[] samples) { stream.feed(samples); }
+
+        @Override public CompletableFuture<Void> finish() { return stream.finish(); }
+
+        @Override public void close() { stream.close(); }
     }
 }

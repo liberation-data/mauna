@@ -52,8 +52,9 @@ KeepAlive every 8 s, and a close without waiting for `Metadata`. It then sends s
 Flushed, Close on the speak socket, with barge-in. Every field the client reads is there.
 
 Known differences:
-- **Live transcription** needs Fornax4j's streaming transcription (#26). Until then the listen socket closes with
-  1011, and a client that reconnects on errors gives up.
+- **Live transcription** runs on Fornax4j's live transcription, for a model whose engine transcribes live. For one
+  that doesn't, the listen socket closes with 1011, and a client that reconnects on errors gives up.
+- **`endpointing`** is held to 100 to 10000 ms, Fornax4j's bounds: Deepgram's default of 10 ms waits 100 ms of silence.
 - **No `language`.** Deepgram assumes English for its model names; Mauna lets the model detect the language (#69).
   Until that's fixed, send `language=en`.
 - **The voice list** has no `metadata.display_name` or `accent` yet (#70), so a picker that builds names from them
