@@ -6,8 +6,8 @@ Mauna serves live speech to text and text to speech over a Deepgram-compatible A
 own GPU through [Fornax4j](https://fornax4j.org). Point a voice app's WebSockets at Mauna instead of a cloud service,
 and it hears and speaks with the same code: the audio never leaves the machine.
 
-Mauna is planned as a plugin for the Fornax4j server: it runs inside it and uses the models it already has loaded,
-with no second copy on the GPU. It also runs on its own.
+Mauna runs as a plugin in a Fornax4j server: inside it, with the models it already has loaded, so there is no
+second copy on the GPU ([docs/fornax4j-plugin.md](docs/fornax4j-plugin.md)). It also runs on its own.
 
 *Mauna* is the Hawaiian word for mountain, from the same Austronesian root as Māori *maunga* and Samoan *mauga*.
 
@@ -90,6 +90,16 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 | `MAUNA_DATA_DIR` | `$XDG_DATA_HOME/mauna`, else `~/.local/share/mauna` (Linux), `~/Library/Application Support/Mauna` (macOS), `%LOCALAPPDATA%\Mauna` (Windows) | Where Mauna keeps per-user keys and usage. One Mauna per data folder at a time: a second on the same folder, standalone or in a Fornax4j server, refuses to start, so give each its own, and so does one that can't write the folder. `mauna keys` works on a folder in use. |
 | `MAUNA_MAX_SOCKETS_PER_KEY` | `8` | How many sockets (listen and speak together) a per-user key may hold open at once, the tokens it minted included. One more is refused with HTTP 429 before the upgrade. The server logs a warning naming the key by its id, never its secret: at a key's first refusal, then at most one a minute with the count while refusals go on, so a key's holder can't flood the log. `0` for no limit. |
 | `MAUNA_MAX_SOCKETS_MASTER` | `64` | The same for the master key and its tokens, or for anyone on this machine when Mauna has no key. |
+
+### In a Fornax4j server
+
+`./gradlew pluginJar` builds `build/libs/mauna-<version>-fornax-plugin.jar` (`./gradlew build` does too): Mauna as a
+plugin for a Fornax4j server, which a server's operator lists in its plugins file with the jar's SHA-256. Mauna then
+speaks and listens with the server's models, on a listener of its own, loopback unless the plugins file says
+otherwise. Its settings are the plugins file's `plugin.mauna.NAME` lines, under the variables' names above
+(`plugin.mauna.MAUNA_SPEAK_MODEL = kokoro`), except where it listens, which the server sets, and the web origins it
+allows, which are the server's (`--cors`). Each of the server's API keys opens it, as the master key does on its own.
+[docs/fornax4j-plugin.md](docs/fornax4j-plugin.md) has the rest.
 
 ## Keys
 

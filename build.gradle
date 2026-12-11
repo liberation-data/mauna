@@ -24,7 +24,11 @@ tasks.withType(JavaCompile).configureEach {
 configurations {
     // the versions they share with Mauna's own runtime (SLF4J's API) are the same ones, so the distribution has one
     standalone { shouldResolveConsistentlyWith(runtimeClasspath) }
+    // What the plugin jar carries besides Mauna's own runtime: SLF4J's binding for Jetty, as the distribution has
+    pluginExtras { shouldResolveConsistentlyWith(runtimeClasspath); transitive = false }
 }
+// Jetty logs through SLF4J: send it to java.util.logging, where Mauna's own System.Logger lines go
+def slf4jJdk = 'org.slf4j:slf4j-jdk14:2.0.20'
 def nativesFor = System.getProperty('os.name').startsWith('Mac') ? 'macos-aarch64-metal' : 'linux-x86_64-vulkan'
 def natives = findProperty('mauna.natives') ?: nativesFor
 
@@ -35,8 +39,8 @@ dependencies {
     standalone 'org.fornax4j:fornax-llama'
     standalone 'org.fornax4j:fornax-tts'
     standalone "org.fornax4j:fornax-natives-${natives}"
-    // Jetty logs through SLF4J: send it to java.util.logging, where Mauna's own System.Logger lines go
-    standalone 'org.slf4j:slf4j-jdk14:2.0.20'
+    standalone slf4jJdk
+    pluginExtras slf4jJdk
 
     implementation platform('org.eclipse.jetty:jetty-bom:12.1.16')
     implementation 'org.eclipse.jetty:jetty-server'
@@ -72,6 +76,98 @@ distributions {
 jar {
     manifest { attributes 'Implementation-Title': 'Mauna', 'Implementation-Version': project.version }
 }
+
+// Mauna as a Fornax4j server plugin (docs/fornax4j-plugin.md): one jar holding Mauna and the libraries it runs with,
+// since the server gives a plugin's class loader the JDK and fornax-api alone. Never fornax-api itself, which is
+// compileOnly so not in the runtime classpath (the server refuses a jar packing it), and no Class-Path, which it refuses
+// too. Plain Gradle rather than a shading plugin: nothing needs relocating, as that class loader keeps the plugin's
+// Jetty and Jackson apart from anything else in the server, and the only merging is of service files and licences,
+// done here.
+def pluginLibraries = configurations.runtimeClasspath + configurations.pluginExtras
+def pluginMeta = tasks.register('pluginMeta') {
+    description = "The plugin jar's META-INF: its service files merged, and each library's licence and notice."
+    def resources = sourceSets.main.output.resourcesDir
+    def out = layout.buildDirectory.dir('plugin-meta')
+    inputs.files(pluginLibraries).withPropertyName('libraries')
+    inputs.files(sourceSets.main.output).withPropertyName('mauna')
+    outputs.dir(out)
+    doLast {
+        def root = out.get().asFile
+        root.deleteDir()
+        // a service's providers, from every jar that names some, Mauna's own first
+        def services = new TreeMap<String, List<String>>()
+        def addService = { String name, String text ->
+            def lines = services.computeIfAbsent(name) { [] }
+            text.readLines().each { line -> if (line.strip() && !lines.contains(line.strip())) lines << line.strip() }
+        }
+        new File(resources, 'META-INF/services').listFiles()?.each { addService(it.name, it.getText('UTF-8')) }
+        pluginLibraries.files.each { lib ->
+            new java.util.zip.ZipFile(lib).withCloseable { zip ->
+                zip.entries().each { e ->
+                    if (e.directory) return
+                    def text = { zip.getInputStream(e).getText('UTF-8') }
+                    if (e.name.startsWith('META-INF/services/')) addService(e.name - 'META-INF/services/', text())
+                    // licences each under the library's name, as several are named alike (META-INF/LICENSE)
+                    else if (e.name ==~ /META-INF\/[^\/]*(LICENSE|NOTICE)[^\/]*/) {
+                        def to = new File(root, "META-INF/licenses/${lib.name - '.jar'}/${e.name - 'META-INF/'}")
+                        to.parentFile.mkdirs()
+                        to.text = text()
+                    }
+                }
+            }
+        }
+        services.each { name, providers ->
+            def to = new File(root, "META-INF/services/$name")
+            to.parentFile.mkdirs()
+            to.setText(providers.join('\n') + '\n', 'UTF-8')
+        }
+    }
+}
+def pluginJar = tasks.register('pluginJar', Jar) {
+    description = 'Builds Mauna as a Fornax4j server plugin: one jar, with the libraries it runs with.'
+    group = 'build'
+    archiveClassifier = 'fornax-plugin'
+    from(sourceSets.main.output) { exclude 'META-INF/services/**' }
+    from(pluginMeta)
+    from({ pluginLibraries.files.collect { zipTree(it) } }) {
+        // the manifests, module descriptors and signatures are each jar's own, and pluginMeta has the rest of META-INF
+        exclude 'META-INF/MANIFEST.MF', '**/module-info.class', 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA',
+                'META-INF/*.EC', 'META-INF/maven/**', 'META-INF/services/**', 'META-INF/*LICENSE*', 'META-INF/*NOTICE*'
+    }
+    from('LICENSE') { into 'META-INF' }
+    // two jars with the same file would leave one of them out without a word
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    includeEmptyDirs = false
+    // Jackson's core carries classes for newer JDKs, under META-INF/versions
+    manifest {
+        attributes 'Implementation-Title': 'Mauna', 'Implementation-Version': project.version, 'Multi-Release': 'true'
+    }
+}
+tasks.named('assemble') { dependsOn pluginJar }
+
+// The plugin in a real Fornax4j server, loaded from the plugin jar (src/pluginTest). A source set of its own: the
+// server brings Fornax4j's engines, which the unit tests keep off their classpath, and Mauna's classes stay off this
+// one, so what runs is the jar's.
+sourceSets { pluginTest }
+dependencies {
+    pluginTestImplementation "org.fornax4j:fornax-server:${fornaxVersion}"
+    pluginTestImplementation platform('org.junit:junit-bom:6.1.3')
+    pluginTestImplementation 'org.junit.jupiter:junit-jupiter'
+    pluginTestRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+def pluginTest = tasks.register('pluginTest', Test) {
+    description = 'Runs Mauna as a plugin in a Fornax4j server, from the plugin jar.'
+    group = 'verification'
+    testClassesDirs = sourceSets.pluginTest.output.classesDirs
+    classpath = sourceSets.pluginTest.runtimeClasspath
+    def plugin = pluginJar.flatMap { it.archiveFile }
+    inputs.file(plugin).withPropertyName('pluginJar')
+    jvmArgumentProviders.add({ ["-Dmauna.pluginJar=${plugin.get().asFile}".toString()] } as CommandLineArgumentProvider)
+    systemProperty 'mauna.version', project.version.toString()
+    useJUnitPlatform()
+    testLogging { events 'failed'; exceptionFormat = 'full' }
+}
+tasks.named('check') { dependsOn pluginTest }
 
 test {
     useJUnitPlatform { excludeTags 'compat' }

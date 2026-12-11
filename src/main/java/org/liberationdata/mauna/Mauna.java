@@ -28,6 +28,7 @@ import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.Fields;
 import org.eclipse.jetty.util.thread.VirtualThreadPool;
 import org.eclipse.jetty.websocket.server.ServerWebSocketContainer;
+import org.liberationdata.mauna.auth.Access;
 import org.liberationdata.mauna.auth.AccessTokens;
 import org.liberationdata.mauna.auth.Authenticator;
 import org.liberationdata.mauna.auth.Credential;
@@ -99,18 +100,26 @@ public final class Mauna implements AutoCloseable {
     /**
      * Watches the key file, so a key revoked by {@code mauna keys revoke}, or one that expires, shuts its sockets
      * within {@link #KEY_CHECK}, not when its holder hangs up. A file gone bad is logged and the keys last read kept:
-     * dropping them would open a keyed Mauna to anyone. Adds usage to its file every {@link #USAGE_FLUSH} too.
+     * dropping them would open a keyed Mauna to anyone. On the same tick, asks again of each socket whose caller was
+     * let in by something else that can stop ({@link Access#stillValid}) whether it still does, shutting those it
+     * doesn't (a Fornax4j server's key revoked in its keys file, or the token minted with one). Adds usage to its file
+     * every {@link #USAGE_FLUSH} too.
+     *
+     * @param store the key file, or null for none (no data folder), nor usage then
      */
     private static Ticker watch(KeyStore store, Connections connections, Usage usage) {
         long flushEvery = USAGE_FLUSH.toMillis() / KEY_CHECK.toMillis();
         long[] tick = {0};
         return new Ticker("mauna-keys", KEY_CHECK, () -> {
-            try {
-                connections.close(store.refresh());
-            } catch (RuntimeException e) {
-                LOG.log(System.Logger.Level.ERROR, "couldn't check the key file", e);
+            if (store != null) {
+                try {
+                    connections.close(store.refresh());
+                } catch (RuntimeException e) {
+                    LOG.log(System.Logger.Level.ERROR, "couldn't check the key file", e);
+                }
             }
-            if (++tick[0] % flushEvery == 0) usage.flush();
+            connections.recheck();
+            if (usage != null && ++tick[0] % flushEvery == 0) usage.flush();
         });
     }
 
@@ -168,8 +177,8 @@ public final class Mauna implements AutoCloseable {
      * default folder, and two serving one set of keys and usage would each report only part of it. It holds the folder
      * until {@link #close}; a second refuses to start. The {@code mauna keys} command may still change keys meanwhile.
      *
-     * @param keys  who holds a key, or null for {@code config}'s master key, so a configured key is never dropped; with
-     *              neither, loopback only
+     * @param keys  who holds a key besides {@code config}'s master key, which is never dropped: both are taken. Null for
+     *              that key alone; with neither, loopback only
      * @param guard the Host and Origin rules, or null for Mauna's own ({@link LocalOriginGuard}) from {@code config}
      * @throws IllegalArgumentException for a host that doesn't resolve, or a non-loopback host with no keys
      * @throws IllegalStateException    if another Mauna is using the data folder, or its key file can't be read
@@ -178,7 +187,10 @@ public final class Mauna implements AutoCloseable {
     public static Mauna start(MaunaConfig config, VoiceEngines engines, KeyCheck keys, OriginGuard guard)
             throws IOException {
         java.util.Objects.requireNonNull(engines, "engines");
-        if (keys == null && config.masterKey() != null) keys = KeyCheck.master(config.masterKey());
+        if (config.masterKey() != null) {
+            KeyCheck master = KeyCheck.master(config.masterKey());
+            keys = keys == null ? master : keys.or(master);
+        }
         InetAddress address = resolve(config.host());
         FolderLock folder = config.dataDir() == null ? null : FolderLock.take(config.dataDir());
         try {
@@ -229,8 +241,8 @@ public final class Mauna implements AutoCloseable {
             stopQuietly(server);
             throw new IOException("Mauna could not start on " + config.host() + ":" + config.port() + ": " + e.getMessage(), e);
         }
-        Mauna mauna = new Mauna(server, connector, engines, store == null ? null : watch(store, connections, usage),
-                usage, folder);
+        Mauna mauna = new Mauna(server, connector, engines,
+                store == null && keys == null ? null : watch(store, connections, usage), usage, folder);
         LOG.log(System.Logger.Level.INFO, "Mauna {0} listening on {1}", version(), mauna.url());
         return mauna;
     }
@@ -368,11 +380,13 @@ public final class Mauna implements AutoCloseable {
                 return send(response, callback, new Reply(HttpStatus.OK_200,
                         "{\"status\":\"ok\",\"version\":\"" + version() + "\"}"));
             }
+            Access access = null;
             Principal caller = null;
             if (path.startsWith("/v1/")) {
-                Optional<Principal> who = auth.authenticate(credential(request, path));
+                Optional<Access> who = auth.authenticate(credential(request, path));
                 if (who.isEmpty()) return send(response, callback, Reply.error(401, "INVALID_AUTH", "Invalid credentials."));
-                caller = who.get();
+                access = who.get();
+                caller = access.principal();
             }
             if (path.equals("/v1/stats")) {
                 if (!method.equals("GET") && !method.equals("HEAD")) return notAllowed(response, callback, "GET, HEAD");
@@ -384,13 +398,13 @@ public final class Mauna implements AutoCloseable {
             }
             if (path.equals("/v1/auth/grant")) {
                 if (!method.equals("POST")) return notAllowed(response, callback, "POST");
-                return send(response, callback, grant(request, caller));
+                return send(response, callback, grant(request, access));
             }
             if (opensSocket(request, path)) {
                 boolean listen = path.equals("/v1/listen");
                 if (!caller.may(listen ? Scope.LISTEN : Scope.SPEAK)) return send(response, callback, forbidden());
-                return listen ? listenSocket(request, response, callback, caller)
-                        : speakSocket(request, response, callback, caller);
+                return listen ? listenSocket(request, response, callback, access)
+                        : speakSocket(request, response, callback, access);
             }
             if (LISTINGS.contains(path) && (method.equals("GET") || method.equals("HEAD"))) {
                 // Any valid key may list, as on Deepgram: clients check a key this way, and find what to ask for.
@@ -409,6 +423,9 @@ public final class Mauna implements AutoCloseable {
                 byte[] body = body(request, MAX_KEY_BYTES);
                 if (body.length > MAX_KEY_BYTES) return send(response, callback,
                         Reply.badRequest("the body is over " + MAX_KEY_BYTES + " bytes"));
+                // A key revoked while the body came in makes and revokes nothing: a key it made would outlive it.
+                if (!access.holds())
+                    return send(response, callback, Reply.error(401, "INVALID_AUTH", "Invalid credentials."));
                 Reply reply;
                 try {
                     reply = keyRoutes.handle(method, path, query(request), body, caller);
@@ -477,8 +494,8 @@ public final class Mauna implements AutoCloseable {
          * {@code {"ttl_seconds": n}}, 1 to 3600, default 30. A token can't mint another, so a {@code Bearer} caller
          * is refused unless it is a key presented that way.
          */
-        private Reply grant(Request request, Principal caller) throws IOException {
-            if (!caller.may(Scope.GRANT)) return forbidden();
+        private Reply grant(Request request, Access caller) throws IOException {
+            if (!caller.principal().may(Scope.GRANT)) return forbidden();
             Optional<Credential> presented = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION));
             if (auth.keyed() && presented.map(c -> c.scheme() == Credential.Scheme.BEARER).orElse(false)
                     && auth.tokenHolder(presented.get().secret()).isPresent()) return forbidden();
@@ -503,8 +520,16 @@ public final class Mauna implements AutoCloseable {
                     ttl = t.asLong();
                 }
             }
+            // A key revoked while the body came in gets no token: one minted now would be dead on arrival anyway.
+            if (!caller.holds()) return Reply.error(401, "INVALID_AUTH", "Invalid credentials.");
+            String token;
+            try {
+                token = auth.grant(caller, Duration.ofSeconds(ttl));
+            } catch (IllegalStateException e) {
+                return Reply.error(HttpStatus.TOO_MANY_REQUESTS_429, "TOO_MANY_REQUESTS", e.getMessage());
+            }
             ObjectNode out = Reply.JSON.createObjectNode();
-            out.put("access_token", auth.grant(caller, Duration.ofSeconds(ttl)));
+            out.put("access_token", token);
             out.put("expires_in", ttl);
             return Reply.ok(out);
         }
@@ -573,7 +598,7 @@ public final class Mauna implements AutoCloseable {
          * {@code GET /v1/listen} as a WebSocket: its parameters and model checked first, so what Mauna can't serve is
          * refused with an HTTP answer, as Deepgram's are, rather than a socket that opens and closes.
          */
-        private boolean listenSocket(Request request, Response response, Callback callback, Principal caller) {
+        private boolean listenSocket(Request request, Response response, Callback callback, Access caller) {
             StreamParams params;
             String model;
             try {
@@ -584,12 +609,12 @@ public final class Mauna implements AutoCloseable {
                 return refuse(response, callback, e, "the listen socket");
             }
             return openSocket(request, response, callback, sink -> new ListenSession(engines, model, params, sink,
-                    InstantSource.system(), stats, System::nanoTime, meter(caller, "listen")),
+                    InstantSource.system(), stats, System::nanoTime, meter(caller.principal(), "listen")),
                     "transcription failed", caller, LISTEN_IDLE);
         }
 
         /** {@code GET /v1/speak} as a WebSocket, checked as the listen socket is. */
-        private boolean speakSocket(Request request, Response response, Callback callback, Principal caller) {
+        private boolean speakSocket(Request request, Response response, Callback callback, Access caller) {
             SpeakParams params;
             ModelChoice.Speaker speaker;
             try {
@@ -599,7 +624,7 @@ public final class Mauna implements AutoCloseable {
                 return refuse(response, callback, e, "the speak socket");
             }
             return openSocket(request, response, callback, sink -> new SpeakSession(engines, speaker.model(),
-                    speaker.voice(), params, sink, stats, System::nanoTime, meter(caller, "speak")),
+                    speaker.voice(), params, sink, stats, System::nanoTime, meter(caller.principal(), "speak")),
                     "speech failed", caller, SPEAK_IDLE);
         }
 
@@ -618,10 +643,11 @@ public final class Mauna implements AutoCloseable {
 
         /** Upgrades to a socket speaking {@code protocols}' protocol, accepting the subprotocol it authenticated by. */
         private boolean openSocket(Request request, Response response, Callback callback,
-                java.util.function.Function<Sink, Protocol> protocols, String failure, Principal caller, Duration idle) {
+                java.util.function.Function<Sink, Protocol> protocols, String failure, Access access, Duration idle) {
             // A browser drops a socket whose handshake doesn't accept the subprotocol it authenticated with.
             Optional<Credential> offered = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION))
                     .isPresent() ? Optional.empty() : Credential.fromSubprotocols(subprotocols(request));
+            Principal caller = access.principal();
             Runnable slot = limit.take(caller.keyId(), caller.name());
             if (slot == null) {
                 String who = caller.keyId() != null ? "key " + caller.keyId()
@@ -648,8 +674,8 @@ public final class Mauna implements AutoCloseable {
                     // As the client spelt it: a browser matches the accepted name exactly.
                     offered.ifPresent(c -> subprotocols(request).stream().filter(p -> p.equalsIgnoreCase(c.protocol()))
                             .findFirst().ifPresent(resp::setAcceptedSubProtocol));
-                    return new ProtocolSocket(protocols, failure, caller.keyId(), connections, idle, SPEAK_WRITE_STALL,
-                            slot);
+                    return new ProtocolSocket(protocols, failure, access, connections, idle,
+                            SPEAK_WRITE_STALL, slot);
                 }, request, response, answered);
             } catch (RuntimeException | Error e) {
                 slot.run();

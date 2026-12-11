@@ -23,7 +23,7 @@ class AccessTokensTest {
     void aTokenNamesItsHolderAndScopesUntilItExpires() {
         String t = tokens.mint("master", EnumSet.of(Scope.LISTEN, Scope.SPEAK), Duration.ofSeconds(30));
         assertEquals(3, t.split("\\.").length);
-        Principal p = tokens.verify(t).orElseThrow();
+        Principal p = tokens.verify(t).orElseThrow().principal();
         assertEquals("master", p.name());
         assertEquals(Set.of(Scope.LISTEN, Scope.SPEAK), p.scopes());
         now.set(now.get().plusSeconds(29));
@@ -74,5 +74,61 @@ class AccessTokensTest {
         assertTrue(tokens.verify(t).isPresent());
         now.set(now.get().plusMillis(1));
         assertTrue(tokens.verify(t).isEmpty());
+    }
+
+    @Test
+    void aTokenTiedToAKeysCheckWorksOnlyWhileTheKeyHolds() {
+        java.util.concurrent.atomic.AtomicBoolean key = new java.util.concurrent.atomic.AtomicBoolean(true);
+        String t = tokens.mint("master", EnumSet.of(Scope.LISTEN), null, key::get, Duration.ofSeconds(30));
+        String untied = tokens.mint("master", EnumSet.of(Scope.LISTEN), Duration.ofSeconds(30));
+        assertTrue(tokens.verify(t).isPresent());
+        java.util.function.BooleanSupplier held = tokens.verify(t).orElseThrow().stillValid();
+        assertTrue(held.getAsBoolean());
+        // the raw key is never in it: only a random id
+        assertTrue(new String(Base64.getUrlDecoder().decode(t.split("\\.")[1])).matches(".*\"gid\":\"[A-Za-z0-9_-]{22}\".*"));
+        key.set(false);
+        assertTrue(tokens.verify(t).isEmpty());
+        assertTrue(!held.getAsBoolean());
+        // a token tied to nothing has nothing to ask again; one not this server's opens nothing
+        assertEquals(null, tokens.verify(untied).orElseThrow().stillValid());
+        assertTrue(tokens.verify("not-a-token").isEmpty());
+        assertTrue(new AccessTokens(clock).verify(t).isEmpty());
+    }
+
+    @Test
+    void aCheckThatFailsIsANo() {
+        String t = tokens.mint("master", EnumSet.of(Scope.LISTEN), null, () -> {
+            throw new IllegalStateException("can't tell");
+        }, Duration.ofSeconds(30));
+        assertTrue(tokens.verify(t).isEmpty());
+    }
+
+    @Test
+    void anExpiredTokensCheckIsDroppedAndASocketItOpenedStillAsksItsKey() {
+        java.util.concurrent.atomic.AtomicBoolean key = new java.util.concurrent.atomic.AtomicBoolean(true);
+        String t = tokens.mint("master", EnumSet.of(Scope.LISTEN), null, key::get, Duration.ofSeconds(30));
+        java.util.function.BooleanSupplier socket = tokens.verify(t).orElseThrow().stillValid();
+        now.set(now.get().plusSeconds(30));
+        // dropped by the next mint, which finds it expired
+        tokens.mint("master", EnumSet.of(Scope.LISTEN), null, () -> true, Duration.ofSeconds(30));
+        assertTrue(tokens.verify(t).isEmpty());
+        // a socket outlives its token, and is still asked what the token was tied to, never left unchecked
+        assertTrue(socket.getAsBoolean());
+        key.set(false);
+        assertTrue(!socket.getAsBoolean());
+    }
+
+    @Test
+    void tiedTokensAreBoundedUntilSomeExpire() {
+        for (int i = 0; i < AccessTokens.MAX_HELD; i++)
+            tokens.mint("master", EnumSet.of(Scope.LISTEN), null, () -> true, Duration.ofSeconds(30 + i % 2));
+        assertThrows(IllegalStateException.class,
+                () -> tokens.mint("master", EnumSet.of(Scope.LISTEN), null, () -> true, Duration.ofSeconds(30)));
+        // untied ones cost nothing kept, so aren't bounded
+        tokens.mint("master", EnumSet.of(Scope.LISTEN), Duration.ofSeconds(30));
+        now.set(now.get().plusSeconds(30));
+        // half have expired
+        String t = tokens.mint("master", EnumSet.of(Scope.LISTEN), null, () -> true, Duration.ofSeconds(30));
+        assertTrue(tokens.verify(t).isPresent());
     }
 }
