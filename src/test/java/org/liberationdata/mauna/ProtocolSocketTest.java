@@ -13,6 +13,8 @@ import java.util.function.Consumer;
 import org.eclipse.jetty.websocket.api.Callback;
 import org.eclipse.jetty.websocket.api.Session;
 import org.junit.jupiter.api.Test;
+import org.liberationdata.mauna.auth.Access;
+import org.liberationdata.mauna.auth.Principal;
 import org.liberationdata.mauna.socket.Connections;
 import org.liberationdata.mauna.socket.Protocol;
 import org.liberationdata.mauna.socket.Sink;
@@ -63,7 +65,7 @@ class ProtocolSocketTest {
                 @Override public void text(String message) {}
                 @Override public void closed() {}
             };
-        }, "failed", null, Connections.none(), IDLE, STALL, () -> {});
+        }, "failed", Access.ANONYMOUS, Connections.none(), IDLE, STALL, () -> {});
         socket.onWebSocketOpen(fake.session);
         return sink[0];
     }
@@ -136,7 +138,8 @@ class ProtocolSocketTest {
                 @Override public void binary(ByteBuffer data) {}
                 @Override public void text(String message) {}
                 @Override public void closed() {}
-            }, "failed", "k1", Connections.none(), IDLE, STALL, limit.take("k1", "k1"));
+            }, "failed", new Access(new Principal("k1", java.util.Set.of(), "k1"), null), Connections.none(), IDLE,
+                    STALL, limit.take("k1", "k1"));
             socket.onWebSocketOpen(new FakeSession().session);
             assertNull(limit.take("k1", "k1"), "the socket holds the key's one place");
             if (error) socket.onWebSocketError(new java.io.IOException("reset"));

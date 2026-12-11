@@ -24,9 +24,17 @@ final class Standalone {
      * @throws IOException as {@link Mauna#start}
      */
     static Mauna start(MaunaConfig config, Fornax fornax) throws IOException {
+        warnIfNoModels(fornax);
+        return Mauna.start(config, FornaxVoiceEngines.of(fornax));
+    }
+
+    /**
+     * Says in the log if {@code fornax} has no model that transcribes, or none that speaks: here, and for the
+     * {@link MaunaPlugin}, whose server's models are listed the same way.
+     */
+    static void warnIfNoModels(Fornax fornax) {
         warnIfNone(fornax, Capability.TRANSCRIPTION, "transcribes");
         warnIfNone(fornax, Capability.SPEECH, "speaks");
-        return Mauna.start(config, FornaxVoiceEngines.of(fornax));
     }
 
     private static void warnIfNone(Fornax fornax, Capability capability, String does) {

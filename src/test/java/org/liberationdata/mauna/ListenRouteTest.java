@@ -87,6 +87,18 @@ class ListenRouteTest {
     }
 
     @Test
+    void keysFromWhoeverRunsMaunaDontDropAConfiguredMasterKey() throws Exception {
+        // a Fornax4j server's keys, and Mauna's own as well
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines(),
+                org.liberationdata.mauna.auth.KeyCheck.accepting("server-key"::equals), null)) {
+            assertEquals(200, post(m, "/v1/listen", "Token server-key", WAV).statusCode());
+            assertEquals(200, post(m, "/v1/listen", "Token sekrit", WAV).statusCode());
+            assertEquals(401, post(m, "/v1/listen", "Token other", WAV).statusCode());
+            assertEquals(401, post(m, "/v1/listen", null, WAV).statusCode());
+        }
+    }
+
+    @Test
     void aBodyDeclaredOverTheCapIsRefusedBeforeItIsRead() throws Exception {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines());
                 Socket s = new Socket("127.0.0.1", m.port())) {

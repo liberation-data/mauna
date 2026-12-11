@@ -6,6 +6,7 @@ import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /**
  * Turns a presented credential into who's calling. With no key configured, Mauna listens on loopback only and
@@ -45,42 +46,58 @@ public final class Authenticator {
      */
     public boolean keyed() { return keys != null || (store != null && store.inUse()); }
 
-    /** The caller, or empty when its credential (or the lack of one) isn't accepted. */
-    public Optional<Principal> authenticate(Optional<Credential> credential) {
-        if (!keyed()) return Optional.of(Principal.ANONYMOUS);
+    /**
+     * The caller, and what says whether what let it in still does ({@link Access}), or empty when its credential (or
+     * the lack of one) isn't accepted.
+     */
+    public Optional<Access> authenticate(Optional<Credential> credential) {
+        if (!keyed()) return Optional.of(Access.ANONYMOUS);
         if (credential.isEmpty()) return Optional.empty();
         Credential c = credential.get();
         return switch (c.scheme()) {
             case TOKEN -> keyHolder(c.secret());
-            // A token minted from a per-user key dies with it.
-            case BEARER -> tokens.verify(c.secret()).filter(p -> p.keyId() == null || (store != null
-                    && store.live(p.keyId()))).or(() -> keyHolder(c.secret()));
+            case BEARER -> tokens.verify(c.secret()).flatMap(this::withItsKey).or(() -> keyHolder(c.secret()));
         };
     }
 
+    /** A token minted from a per-user key dies with it: let in only while it lives, and asked again of it too. */
+    private Optional<Access> withItsKey(Access token) {
+        String kid = token.principal().keyId();
+        if (kid == null) return Optional.of(token);
+        if (store == null || !store.live(kid)) return Optional.empty();
+        BooleanSupplier tie = token.stillValid();
+        return Optional.of(new Access(token.principal(),
+                tie == null ? () -> store.live(kid) : () -> tie.getAsBoolean() && store.live(kid)));
+    }
+
     /** The holder of a long-lived key: the master's, or a per-user key's, which may also mint tokens. */
-    private Optional<Principal> keyHolder(String secret) {
+    private Optional<Access> keyHolder(String secret) {
         Optional<Principal> master = keys == null ? Optional.empty() : keys.holder(secret);
-        if (master.isPresent() || store == null) return master;
+        if (master.isPresent()) return Optional.of(new Access(master.get(), keys.held(secret)));
+        if (store == null) return Optional.empty();
         return store.holder(secret).map(k -> {
             Set<Scope> scopes = EnumSet.copyOf(k.scopes().isEmpty() ? EnumSet.noneOf(Scope.class) : k.scopes());
             scopes.add(Scope.GRANT);
-            return new Principal(k.id(), scopes, k.id());
+            return new Access(new Principal(k.id(), scopes, k.id()), () -> store.live(k.id()));
         });
     }
 
     /** The holder of a token this server minted, or empty: tells a token from a key presented as {@code Bearer}. */
-    public Optional<Principal> tokenHolder(String secret) { return tokens.verify(secret); }
+    public Optional<Principal> tokenHolder(String secret) { return tokens.verify(secret).map(Access::principal); }
 
     /**
      * A token for {@code holder}, who must hold a key ({@code Token}): a token can't mint another, or one leaked token
-     * would live forever. It carries the holder's voice scopes and no more.
+     * would live forever. It carries the holder's voice scopes and no more, and works only while what let the holder
+     * in still does: tied to {@link Access#stillValid}, or, for a per-user key, to that key by its id.
      *
      * @throws IllegalArgumentException for a ttl out of range
+     * @throws IllegalStateException    with too many tokens tied to keys alive ({@link AccessTokens#MAX_HELD})
      */
-    public String grant(Principal holder, Duration ttl) {
+    public String grant(Access holder, Duration ttl) {
+        Principal p = holder.principal();
         Set<Scope> scopes = EnumSet.noneOf(Scope.class);
-        for (Scope s : holder.scopes()) if (GRANTABLE.contains(s)) scopes.add(s);
-        return tokens.mint(holder.name(), scopes, holder.keyId(), ttl);
+        for (Scope s : p.scopes()) if (GRANTABLE.contains(s)) scopes.add(s);
+        // A per-user key's token carries its id, which verifying asks of the key file: nothing to keep per token.
+        return tokens.mint(p.name(), scopes, p.keyId(), p.keyId() == null ? holder.stillValid() : null, ttl);
     }
 }

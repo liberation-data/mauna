@@ -153,6 +153,143 @@ class KeysRouteTest {
     }
 
     @Test
+    void aKeyCheckThatStopsTakingAKeyShutsTheSocketsItOpened() throws Exception {
+        // as a Fornax4j server's key revoked in its keys file: with a data folder and without, as either runs the watch
+        for (Path data : java.util.Arrays.asList(dir, null)) {
+            Set<String> accepted = java.util.concurrent.ConcurrentHashMap.newKeySet();
+            accepted.addAll(List.of("server-a", "server-b"));
+            try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit", null, Set.of(), null, null, data),
+                    engines, org.liberationdata.mauna.auth.KeyCheck.accepting(accepted::contains), null)) {
+                CompletableFuture<Integer> a = openSocket(m, "Token server-a"), b = openSocket(m, "Token server-b"),
+                        own = openSocket(m, "Token sekrit");
+                accepted.remove("server-a");
+                assertEquals(1008, a.get(5, TimeUnit.SECONDS));
+                Thread.sleep(2 * Mauna.KEY_CHECK.toMillis());
+                // the others' keys still hold
+                assertFalse(b.isDone());
+                assertFalse(own.isDone());
+                accepted.clear();
+                assertEquals(1008, b.get(5, TimeUnit.SECONDS));
+                assertFalse(own.isDone());
+            }
+        }
+    }
+
+    @Test
+    void aTokenMintedWithAKeyCheckKeyDiesWithTheKeyAndShutsTheSocketsItOpened() throws Exception {
+        Set<String> accepted = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        accepted.add("server-a");
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit", null, Set.of(), null, null, null),
+                engines, org.liberationdata.mauna.auth.KeyCheck.accepting(accepted::contains), null)) {
+            String token = json(send(m, "POST", "/v1/auth/grant", "Token server-a", "{\"ttl_seconds\":600}"))
+                    .get("access_token").asString();
+            String byMaster = json(send(m, "POST", "/v1/auth/grant", "Token sekrit", "{\"ttl_seconds\":600}"))
+                    .get("access_token").asString();
+            CompletableFuture<Integer> header = openSocket(m, "Bearer " + token), own = openSocket(m, "Bearer " + byMaster);
+            // as a browser sends it
+            CompletableFuture<Integer> subprotocol = new CompletableFuture<>();
+            HTTP.newWebSocketBuilder().subprotocols("bearer", token).buildAsync(URI.create(m.url().replace("http", "ws")
+                    + "/v1/listen?encoding=linear16&sample_rate=16000"), new WebSocket.Listener() {
+                @Override
+                public CompletionStage<?> onClose(WebSocket ws, int code, String reason) {
+                    subprotocol.complete(code);
+                    return null;
+                }
+            }).join();
+            assertEquals(200, listen(m, "Bearer " + token));
+            accepted.clear();
+            assertEquals(1008, header.get(5, TimeUnit.SECONDS));
+            assertEquals(1008, subprotocol.get(5, TimeUnit.SECONDS));
+            assertEquals(401, listen(m, "Bearer " + token));
+            // the master key can't be revoked: its token and socket go on
+            assertFalse(own.isDone());
+            assertEquals(200, listen(m, "Bearer " + byMaster));
+        }
+    }
+
+    @Test
+    void aKeyCheckKeyRevokedWhileItsKeyRequestIsSentMakesNoKey() throws Exception {
+        // as a Fornax4j server's key, revoked while the client is still sending the body: asked again, as a per-user
+        // key making one is, so a revoked key leaves nothing behind that lives on
+        Set<String> accepted = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        accepted.add("server-a");
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit", null, Set.of(), null, null, dir),
+                engines, org.liberationdata.mauna.auth.KeyCheck.accepting(accepted::contains), null)) {
+            String p = project(m, "Token sekrit");
+            byte[] body = "{\"comment\":\"left behind\",\"scopes\":[\"admin\"]}".getBytes(
+                    java.nio.charset.StandardCharsets.UTF_8);
+            try (java.net.Socket s = new java.net.Socket("127.0.0.1", m.port())) {
+                var out = s.getOutputStream();
+                out.write(("POST /v1/projects/" + p + "/keys HTTP/1.1\r\nHost: 127.0.0.1:" + m.port()
+                        + "\r\nAuthorization: Token server-a\r\nContent-Type: application/json\r\nContent-Length: "
+                        + body.length + "\r\nConnection: close\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                out.write(body, 0, 5);
+                out.flush();
+                Thread.sleep(200);
+                accepted.clear();
+                out.write(body, 5, body.length - 5);
+                out.flush();
+                String status = new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream(),
+                        java.nio.charset.StandardCharsets.US_ASCII)).readLine();
+                assertEquals("HTTP/1.1 401 Unauthorized", status);
+            }
+            assertTrue(new KeyStore(dir, InstantSource.system()).list().isEmpty());
+        }
+    }
+
+    @Test
+    void aPerUserAdminKeyRevokedWhileItsKeyRequestIsSentIsRefusedEvenToRead() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            String p = project(m, "Token sekrit");
+            KeyStore cli = new KeyStore(dir, InstantSource.system());
+            KeyStore.Created admin = cli.create("a", EnumSet.of(Scope.ADMIN), List.of(), null);
+            Thread.sleep(1500);
+            assertEquals(200, send(m, "GET", "/v1/projects/" + p + "/keys", "Token " + admin.secret(), null)
+                    .statusCode());
+            try (java.net.Socket s = new java.net.Socket("127.0.0.1", m.port())) {
+                var out = s.getOutputStream();
+                out.write(("GET /v1/projects/" + p + "/keys HTTP/1.1\r\nHost: 127.0.0.1:" + m.port()
+                        + "\r\nAuthorization: Token " + admin.secret() + "\r\nContent-Length: 2\r\nConnection: close"
+                        + "\r\n\r\n{").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                out.flush();
+                Thread.sleep(200);
+                cli.revoke(admin.key().id());
+                Thread.sleep(1500);   // the key watch sees it
+                out.write('}');
+                out.flush();
+                String status = new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream(),
+                        java.nio.charset.StandardCharsets.US_ASCII)).readLine();
+                assertEquals("HTTP/1.1 401 Unauthorized", status);
+            }
+        }
+    }
+
+    @Test
+    void aKeyRevokedWhileItsGrantRequestIsSentGetsNoToken() throws Exception {
+        try (Mauna m = start("sekrit")) {
+            KeyStore cli = new KeyStore(dir, InstantSource.system());
+            KeyStore.Created member = cli.create("m", EnumSet.of(Scope.LISTEN), List.of(), null);
+            Thread.sleep(1500);
+            assertEquals(200, send(m, "POST", "/v1/auth/grant", "Token " + member.secret(), null).statusCode());
+            try (java.net.Socket s = new java.net.Socket("127.0.0.1", m.port())) {
+                var out = s.getOutputStream();
+                out.write(("POST /v1/auth/grant HTTP/1.1\r\nHost: 127.0.0.1:" + m.port()
+                        + "\r\nAuthorization: Token " + member.secret() + "\r\nContent-Length: 2\r\nConnection: close"
+                        + "\r\n\r\n{").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                out.flush();
+                Thread.sleep(200);
+                cli.revoke(member.key().id());
+                Thread.sleep(1500);   // the key watch sees it
+                out.write('}');
+                out.flush();
+                String status = new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream(),
+                        java.nio.charset.StandardCharsets.US_ASCII)).readLine();
+                assertEquals("HTTP/1.1 401 Unauthorized", status);
+            }
+        }
+    }
+
+    @Test
     void routesRefuseWhatIsntThere() throws Exception {
         try (Mauna m = start("sekrit")) {
             String p = project(m, "Token sekrit");

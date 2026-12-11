@@ -51,4 +51,60 @@ class ConnectionsTest {
         c.close(new java.util.LinkedHashSet<>(java.util.List.of("k", "other")));
         assertEquals(Set.of("second", "other"), shut);
     }
+
+    @Test
+    void aSocketWhoseCheckStopsHoldingIsShutAtTheNextRecheckOnce() {
+        java.util.concurrent.atomic.AtomicBoolean held = new java.util.concurrent.atomic.AtomicBoolean(true);
+        AtomicInteger shut = new AtomicInteger(), other = new AtomicInteger();
+        Connections c = Connections.none();
+        c.registerHeld(held::get, shut::incrementAndGet);
+        c.registerHeld(() -> true, other::incrementAndGet);
+        c.recheck();
+        assertEquals(0, shut.get());
+        held.set(false);
+        c.recheck();
+        c.recheck();
+        assertEquals(1, shut.get());
+        assertEquals(0, other.get());
+    }
+
+    @Test
+    void aSocketRegisteredAfterItsCheckStoppedHoldingIsShutAtOnce() {
+        AtomicInteger shut = new AtomicInteger();
+        Connections c = Connections.none();
+        c.registerHeld(() -> false, shut::incrementAndGet);
+        assertEquals(1, shut.get());
+        c.recheck();
+        assertEquals(1, shut.get());
+    }
+
+    @Test
+    void anUnregisteredCheckedSocketIsLeftAlone() {
+        AtomicInteger shut = new AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean held = new java.util.concurrent.atomic.AtomicBoolean(true);
+        Connections c = Connections.none();
+        c.registerHeld(held::get, shut::incrementAndGet).run();
+        held.set(false);
+        c.recheck();
+        assertEquals(0, shut.get());
+    }
+
+    @Test
+    void aCheckThatFailsShutsItsSocketAndTheOthersAreStillAsked() {
+        Set<String> shut = new HashSet<>();
+        java.util.concurrent.atomic.AtomicBoolean broken = new java.util.concurrent.atomic.AtomicBoolean();
+        Connections c = Connections.none();
+        c.registerHeld(() -> {
+            if (broken.get()) throw new IllegalStateException("can't tell");
+            return true;
+        }, () -> shut.add("unknown"));
+        c.registerHeld(() -> !broken.get(), () -> {
+            shut.add("revoked");
+            throw new IllegalStateException("already gone");
+        });
+        c.registerHeld(() -> !broken.get(), () -> shut.add("also revoked"));
+        broken.set(true);
+        c.recheck();
+        assertEquals(Set.of("unknown", "revoked", "also revoked"), shut);
+    }
 }

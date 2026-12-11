@@ -70,7 +70,8 @@ record SpeechChunk(float[] samples, int sampleRate, String text)   // text: the 
 ## Inside a Fornax4j server: the plugin SPI
 
 Mauna runs inside a Fornax4j server as a plugin, sharing its loaded models and memory budget, or on its own with the
-same code. The plugin SPI is [fornax4j#681](https://github.com/liberation-data/fornax4j/issues/681); the shape agreed:
+same code ([fornax4j-plugin.md](fornax4j-plugin.md) says how to run it). The plugin SPI is
+[fornax4j#681](https://github.com/liberation-data/fornax4j/issues/681); the shape agreed:
 
 - **Lifecycle.** `start(PluginContext)` and `stop()`. `stop()` runs before the model pool closes, within a deadline (10 s
   by default). A plugin that throws in `start()` stops the server from starting, naming the plugin.

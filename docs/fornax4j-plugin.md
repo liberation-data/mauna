@@ -1,0 +1,103 @@
+# Mauna in a Fornax4j server
+
+Mauna runs inside a [Fornax4j](https://fornax4j.org) server as one of its
+[plugins](https://fornax4j.org/docs/guides/server-plugins/). It then listens and speaks with the models the server has
+loaded, so no model is loaded twice, and its work counts against the server's one memory budget, as a request's does.
+It starts and stops with the server.
+
+Mauna keeps a listener of its own, beside the server's: its WebSockets need one the server's listener can't be. The
+server says where it binds, and holds it to the server's own request checks.
+
+## The plugin jar
+
+```
+./gradlew pluginJar     # build/libs/mauna-<version>-fornax-plugin.jar; ./gradlew build makes it too
+```
+
+It is one jar holding Mauna and the libraries it runs with (Jetty, Jackson, SLF4J and its binding to
+`java.util.logging`), as the server gives a plugin's class loader nothing but the JDK and Fornax4j's API. It doesn't
+carry Fornax4j's API itself: the server brings that.
+
+## Installing it
+
+List the plugin in the server's plugins file, with the jar's SHA-256, and start the server with that file:
+
+```sh
+sha256sum mauna-0.1.0-fornax-plugin.jar      # 3f5a...  mauna-0.1.0-fornax-plugin.jar
+fornax server -m whisper-base.en -m kokoro --plugins /etc/fornax/plugins.properties
+```
+
+```properties
+plugin.mauna.jar = mauna-0.1.0-fornax-plugin.jar
+plugin.mauna.sha256 = 3f5a...
+# where Mauna listens (default 127.0.0.1:0: loopback, any free port)
+plugin.mauna.listen = 127.0.0.1:54155
+# Mauna's own settings, under its environment variables' names
+plugin.mauna.MAUNA_LISTEN_MODEL = whisper-base.en
+plugin.mauna.MAUNA_SPEAK_MODEL = kokoro
+plugin.mauna.MAUNA_SPEAK_VOICE = af_heart
+```
+
+The server's `GET /health` lists Mauna once it runs, with where it listens:
+`"plugins": [{"name": "mauna", "version": "0.1.0", "url": "http://127.0.0.1:54155/"}]`. Point a Deepgram client at
+that URL. Mauna's own log lines go to the server's log, as `plugin mauna: ...`.
+
+## Settings
+
+A setting is `plugin.mauna.NAME = value`, where `NAME` is the environment variable that sets it when Mauna runs on its
+own (see the [README](../README.md#build-and-run)), read the same way, with the same defaults:
+
+| Setting | Means |
+|---|---|
+| `MAUNA_API_KEY` | A master key of Mauna's own, besides the server's keys (below). |
+| `MAUNA_LISTEN_MODEL` | The server's model that transcribes for clients that name one of Deepgram's (`nova-3`). |
+| `MAUNA_SPEAK_MODEL` | The server's model that speaks for clients that name one of Deepgram's voices. |
+| `MAUNA_SPEAK_VOICE` | The voice it speaks in. |
+| `MAUNA_DATA_DIR` | Where Mauna keeps per-user keys and usage. By default the same folder as on its own, found from the server's environment, so the keys made with `mauna keys` work in both. |
+| `MAUNA_MAX_SOCKETS_PER_KEY`, `MAUNA_MAX_SOCKETS_MASTER` | The socket limits. |
+
+Two of Mauna's variables aren't settings here, as the server decides them, and a plugins file that sets either is
+refused, as is a name Mauna doesn't know, rather than ignored:
+
+- **`MAUNA_HOST` and `MAUNA_PORT`:** where Mauna listens is `plugin.mauna.listen`, as for any plugin.
+- **`MAUNA_ALLOWED_ORIGINS`:** the web origins the server allows (`--cors`) are the ones Mauna allows.
+
+The process's own `MAUNA_*` environment variables are not read: the plugins file is the one place Mauna's settings
+are.
+
+## Keys
+
+- **A server with API keys** (`--api-key`, `--keys`): each of its keys opens Mauna as its master key does on its own,
+  so one key opens both. A key added to or revoked from the server's keys file is seen within a second, as the
+  server's own routes see it, and a revoked one's open sockets are shut then too (close code 1008), as a revoked
+  per-user key's are. So are the short-lived tokens it minted (`/v1/auth/grant`): a revoked key's tokens stop
+  working, and the sockets they opened are shut, in the same second. (Mauna holds each such token's tie to its key
+  until the token expires, at most 100,000 at once; past that, `/v1/auth/grant` answers 429 until some expire.) Clients send it as they send a Deepgram key
+  (`Authorization: Token <key>`, or a socket's subprotocol).
+- **`MAUNA_API_KEY`**, if set, opens Mauna too, for as long as it runs: revoking the same key from the server's keys
+  file shuts nothing it opened.
+- **Per-user keys** in Mauna's data folder, and the short-lived tokens it mints (`/v1/auth/grant`), work as on its own.
+  A server's key may make and revoke them, as the master key may; a key it made stays until revoked itself
+  (`mauna keys revoke`), even once the server's key that made it is revoked.
+- **A server without keys and no `MAUNA_API_KEY`:** Mauna lets in everyone the server's checks let in, as the server
+  does. It is then on loopback, since the server refuses a plugin bound past loopback unless it has keys.
+
+## Who may call it
+
+- **Loopback by default.** Mauna binds to `127.0.0.1` on a free port unless `plugin.mauna.listen` says otherwise. The
+  server refuses to start with Mauna set to any other address unless the server has an API key, which Mauna then
+  requires.
+- **The server's guard.** Each request to Mauna is held to the server's own checks, by the server's code: on
+  loopback, its `Host` must be a loopback name or address with Mauna's port, which refuses DNS rebinding; a request
+  from a web page (an `Origin`) only from an origin the server allows (`--cors`), which gets the server's CORS headers;
+  and a CORS preflight is answered. The guard's key check is the one part Mauna leaves out and does itself, as its
+  callers send their credential Deepgram's way.
+
+## Not yet
+
+- **Live transcription** waits for streaming transcription in Fornax4j, in the plugin as on its own: the listen
+  socket closes with 1011 until then. Pre-recorded transcription and speech work.
+- **The server's own port.** Mauna serves on a listener of its own until Fornax4j lets a plugin add routes to the
+  server's.
+- **One process for Mauna on its own**, a Fornax4j server with this plugin in it, comes next: the same command, the
+  same settings and the same exit codes.

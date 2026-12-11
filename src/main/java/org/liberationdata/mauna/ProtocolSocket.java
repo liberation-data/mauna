@@ -9,6 +9,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import org.liberationdata.mauna.auth.Access;
 import org.liberationdata.mauna.socket.Connections;
 import org.liberationdata.mauna.socket.Protocol;
 import org.liberationdata.mauna.socket.Sink;
@@ -46,7 +47,7 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
     /** Audio writes not yet done; guarded by itself, so the idle limit is set in the order writes start and end. */
     private final int[] writing = {0};
     private final String failure;
-    private final String keyId;
+    private final Access access;
     private final Connections connections;
     private final AtomicLong unwritten = new AtomicLong();
     private final AtomicBoolean overflowed = new AtomicBoolean();
@@ -61,26 +62,27 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
      *                  exception's own message
      */
     ProtocolSocket(Function<Sink, Protocol> protocols, String failure) {
-        this(protocols, failure, null, Connections.none(), null, null, () -> {});
+        this(protocols, failure, Access.ANONYMOUS, Connections.none(), null, null, () -> {});
     }
 
     /**
-     * @param keyId        the per-user key the caller opened it with, or null
-     * @param connections  where it is registered under that key, so revoking the key shuts it
+     * @param access       the caller that opened it: shut by its per-user key's id, if it has one, or else once its
+     *                     {@link Access#stillValid} says no (the key watch asks a per-user key the same)
+     * @param connections  where it is registered under that key, or that check, so revoking the key shuts it
      * @param idle         how long the socket may go with no traffic before Jetty drops it, or null for the server's
      * @param whileWriting the limit instead while audio is being written, or null for {@code idle}: a client that stops
      *                     reading mid-utterance holds that audio in memory until it is dropped, so it gets less time
      *                     than one that is merely quiet
      * @param slot         what gives back its place under its key's socket limit, run once it ends
      */
-    ProtocolSocket(Function<Sink, Protocol> protocols, String failure, String keyId, Connections connections,
+    ProtocolSocket(Function<Sink, Protocol> protocols, String failure, Access access, Connections connections,
             Duration idle, Duration whileWriting, Runnable slot) {
         this.slot = slot;
         this.idle = idle;
         this.whileWriting = whileWriting;
         this.protocols = protocols;
         this.failure = failure;
-        this.keyId = keyId;
+        this.access = access;
         this.connections = connections;
     }
 
@@ -124,10 +126,13 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
                 public void close(int code, String reason) { session.close(code, fit(reason), Callback.NOOP); }
             });
             protocol.open();
-            unregister = connections.register(keyId, () -> {
+            Runnable revoked = () -> {
                 protocol.closed();
                 session.close(POLICY, "the key was revoked or has expired", Callback.NOOP);
-            });
+            };
+            String keyId = access.principal().keyId();
+            unregister = keyId != null ? connections.register(keyId, revoked)
+                    : access.stillValid() != null ? connections.registerHeld(access.stillValid(), revoked) : () -> {};
         } catch (RuntimeException e) {
             failed(e);
         }
