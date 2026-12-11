@@ -3,8 +3,9 @@ package org.liberationdata.mauna.engine;
 import java.util.Objects;
 
 /**
- * A call to an engine that failed in a way the caller can tell its client about: in its own words when the client can
- * fix it, else in a fixed reason ({@link #clientMessage()}), its message going to the log.
+ * A call to an engine that failed in a way the caller can tell its client about ({@link #clientMessage()}): in words
+ * Mauna wrote when the client can fix it, else in a fixed reason, its message going to the log. An engine's own message
+ * is written for its operator and may name files on the server, so it never reaches a client.
  */
 public final class EngineException extends RuntimeException {
 
@@ -27,10 +28,21 @@ public final class EngineException extends RuntimeException {
     private static final long serialVersionUID = 1L;
 
     private final Reason reason;
+    private final String clientText;
 
+    /** In Mauna's own words, which the client is told if it is the client's to fix. */
     public EngineException(Reason reason, String message, Throwable cause) {
+        this(reason, message, message, cause);
+    }
+
+    /**
+     * With the engine's own words as its message, for the log, and {@code clientText}, what the client is told if it
+     * is the client's to fix: Mauna's words, and nothing of the engine's.
+     */
+    public EngineException(Reason reason, String message, String clientText, Throwable cause) {
         super(message, cause);
         this.reason = Objects.requireNonNull(reason, "reason");
+        this.clientText = clientText;
     }
 
     public Reason reason() { return reason; }
@@ -46,13 +58,13 @@ public final class EngineException extends RuntimeException {
         };
     }
 
-    /** What the client is told: the message, for a failure that's the client's to fix; else a fixed reason. */
+    /** What the client is told: Mauna's words, for a failure that's the client's to fix; else a fixed reason. */
     public String clientMessage() {
         return switch (reason) {
             case NO_ROOM -> "no room for the model now; try again later";
             case NOT_LOADED -> "the model isn't loaded; the server's log says why";
             case FAILED -> "the model failed; the server's log says why";
-            case UNKNOWN_MODEL, BAD_REQUEST, UNSUPPORTED -> getMessage();
+            case UNKNOWN_MODEL, BAD_REQUEST, UNSUPPORTED -> clientText;
         };
     }
 }

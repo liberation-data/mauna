@@ -62,7 +62,7 @@ public final class FornaxVoiceEngines implements VoiceEngines {
 
     @Override
     public List<VoiceModel> models() {
-        return call(() -> models.get().stream()
+        return call(Asked.LISTING, () -> models.get().stream()
                 .map(FornaxVoiceEngines::voiceModel)
                 .filter(m -> m != null)
                 .toList());
@@ -83,7 +83,7 @@ public final class FornaxVoiceEngines implements VoiceEngines {
 
     @Override
     public Transcript transcribe(String model, float[] samples, int sampleRate, String language) {
-        return call(() -> {
+        return call(Asked.transcribing(model), () -> {
             Transcriber transcriber = transcribers.apply(model);
             // A model without LANGUAGE detects the language itself and refuses any; clients of Deepgram's API send one
             // by habit, so it is left out rather than answered with a 400. An older server lists LANGUAGE for no model:
@@ -95,7 +95,7 @@ public final class FornaxVoiceEngines implements VoiceEngines {
 
     @Override
     public Audio speak(String model, String text, String voice, float speed, int sampleRate) {
-        return call(() -> {
+        return call(Asked.speaking(model), () -> {
             // Fornax4j resamples the whole utterance, which is clean, as a chunk at a time wouldn't be; 0 is the
             // model's own rate, for it as for Mauna.
             Speech s = speakers.apply(model).speak(text, voice, speed, sampleRate);
@@ -111,15 +111,43 @@ public final class FornaxVoiceEngines implements VoiceEngines {
     }
 
     /**
+     * What a client is told when Fornax4j refuses a call as the client's to fix: Mauna's words and the model's id,
+     * which {@code GET /v1/models} lists. Not Fornax4j's words: they are written for a developer, and may name a file
+     * on the server (a model refused as it loaded, or a model named by its path).
+     */
+    private record Asked(String unknown, String refused, String bad) {
+
+        /**
+         * Listing the models asks nothing of the client's, so a refusal there is none the client can fix: it is
+         * {@code FAILED}, Fornax4j's words logged with it as the server's failure.
+         */
+        static final Asked LISTING = new Asked(null, null, null);
+
+        static Asked transcribing(String model) {
+            return of(model, "transcribe", "its audio, sample rate and language");
+        }
+
+        static Asked speaking(String model) { return of(model, "speak", "its text, voice, speed and sample rate"); }
+
+        private static Asked of(String model, String verb, String check) {
+            return new Asked("no model " + model + " here (GET /v1/models lists them)",
+                    "model " + model + " can't " + verb + " here (GET /v1/models lists the models that can)",
+                    "model " + model + " refused the request; check " + check);
+        }
+    }
+
+    /**
      * Runs a call into Fornax4j, turning the failures it documents into {@link EngineException}s. Fornax4j's own
      * exceptions extend {@link IllegalArgumentException} and {@link IllegalStateException}, so the specific ones are
-     * caught before those.
+     * caught before those. A refusal the client can fix is told in {@code asked}'s words; Fornax4j's go to the log,
+     * below ERROR, as a client's mistake is no fault of the server's. A refusal where {@code asked} has no words is
+     * none the client can fix, so {@code FAILED}.
      */
-    private static <T> T call(Supplier<T> work) {
+    private static <T> T call(Asked asked, Supplier<T> work) {
         try {
             return work.get();
         } catch (UnknownModelException e) {
-            throw new EngineException(EngineException.Reason.UNKNOWN_MODEL, e.getMessage(), e);
+            throw refusal(EngineException.Reason.UNKNOWN_MODEL, asked.unknown(), e);
         } catch (NoRoomException e) {
             throw new EngineException(EngineException.Reason.NO_ROOM, e.getMessage(), e);
         } catch (NotLoadedException e) {
@@ -129,10 +157,20 @@ public final class FornaxVoiceEngines implements VoiceEngines {
             throw new EngineException(EngineException.Reason.FAILED, e.getMessage(), e);
         } catch (ModelRefusedException | UnsupportedCapabilityException e) {
             // A model of another kind (a speech model named to transcribe): the name is wrong, not the audio.
-            throw new EngineException(EngineException.Reason.UNKNOWN_MODEL, e.getMessage(), e);
+            throw refusal(EngineException.Reason.UNKNOWN_MODEL, asked.refused(), e);
         } catch (IllegalArgumentException e) {
-            throw new EngineException(EngineException.Reason.BAD_REQUEST, e.getMessage(), e);
+            throw refusal(EngineException.Reason.BAD_REQUEST, asked.bad(), e);
         }
+    }
+
+    /**
+     * A refusal the client can fix, told in {@code clientText}, Fornax4j's own words logged; with no
+     * {@code clientText}, the server's failure, which its caller logs.
+     */
+    private static EngineException refusal(EngineException.Reason reason, String clientText, RuntimeException e) {
+        if (clientText == null) return new EngineException(EngineException.Reason.FAILED, e.getMessage(), e);
+        LOG.log(System.Logger.Level.INFO, "Fornax4j refused a request: {0}", e.getMessage());
+        return new EngineException(reason, e.getMessage(), clientText, e);
     }
 
     /**
@@ -153,7 +191,7 @@ public final class FornaxVoiceEngines implements VoiceEngines {
     public TranscriptionStream listen(String model, ListenOptions options, Consumer<ListenEvent> onEvent) {
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(onEvent, "onEvent");
-        return call(() -> {
+        return call(Asked.transcribing(model), () -> {
             Transcriber transcriber = transcribers.apply(model);
             String language = transcriber.capabilities().contains(Capability.LANGUAGE) ? options.language() : null;
             var fornaxOptions = new org.liberationdata.fornax.api.ListenOptions(options.sampleRate(), language,

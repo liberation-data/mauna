@@ -386,7 +386,8 @@ class ListenSessionTest {
 
     @Test
     void anEngineThatCantStreamClosesTheSocketWithItsReason() {
-        engines.failingToListen(new EngineException(EngineException.Reason.UNSUPPORTED, "no streaming here", null));
+        engines.failingToListen(new EngineException(EngineException.Reason.UNSUPPORTED,
+                "no listen in /srv/models/whisper.bin", "no streaming here", null));
         ListenSession[] opened = new ListenSession[1];
         assertEquals(List.of(), thrownLogged(() -> opened[0] = open(CLIENT)), "the client's to fix: not logged");
         ListenSession s = opened[0];

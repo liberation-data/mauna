@@ -24,4 +24,19 @@ class EngineExceptionTest {
         assertEquals(false, e.serverSide());
         assertEquals("no model nobody", e.clientMessage());
     }
+
+    @ParameterizedTest
+    @EnumSource(value = EngineException.Reason.class, names = {"UNKNOWN_MODEL", "BAD_REQUEST", "UNSUPPORTED"})
+    void anEnginesOwnWordsAreForTheLogAndMaunasForTheClient(EngineException.Reason reason) {
+        EngineException e = new EngineException(reason, OWN_WORDS, "no model nobody here", null);
+        assertEquals(OWN_WORDS, e.getMessage());
+        assertEquals("no model nobody here", e.clientMessage());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = EngineException.Reason.class, names = {"NO_ROOM", "NOT_LOADED", "FAILED"})
+    void aFailureOnTheServersSideIsToldInAFixedReasonWhateverMaunasWords(EngineException.Reason reason) {
+        assertEquals(new EngineException(reason, OWN_WORDS, null).clientMessage(),
+                new EngineException(reason, OWN_WORDS, "no model nobody here", null).clientMessage());
+    }
 }
