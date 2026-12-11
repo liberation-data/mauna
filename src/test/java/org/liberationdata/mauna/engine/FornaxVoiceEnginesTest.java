@@ -2,6 +2,7 @@ package org.liberationdata.mauna.engine;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -12,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -20,6 +22,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -232,14 +237,113 @@ class FornaxVoiceEnginesTest {
     void turnsFornaxFailuresIntoReasons(RuntimeException thrown, EngineException.Reason reason) {
         FornaxVoiceEngines e = new FornaxVoiceEngines(() -> { throw thrown; },
                 id -> new StubTranscriber(() -> { throw thrown; }), id -> new StubSpeaker(() -> { throw thrown; }));
+        Runnable listing = e::models;
         for (Runnable call : List.<Runnable>of(
-                e::models,
+                listing,
                 () -> e.transcribe("m", new float[] {0f}, 16000, null),
                 () -> e.speak("m", "hi", null, 0, 0))) {
             EngineException got = assertThrows(EngineException.class, call::run);
-            assertEquals(reason, got.reason());
+            // Listing asks nothing of the client's: a refusal there is none the client can fix.
+            boolean clientsToFix = !new EngineException(reason, "", null).serverSide();
+            assertEquals(call == listing && clientsToFix ? EngineException.Reason.FAILED : reason, got.reason());
             assertSame(thrown, got.getCause());
             assertEquals(thrown.getMessage(), got.getMessage());
+        }
+    }
+
+    /** Fornax4j's refusals the client can fix, each in words that name a file on the server. */
+    static Stream<Arguments> refusalsNamingAPath() {
+        String path = "/srv/models/x.gguf";
+        return Stream.of(
+                Arguments.of(new UnknownModelException("no model " + path + " here (models() lists them)"),
+                        EngineException.Reason.UNKNOWN_MODEL, "no model %s here"),
+                Arguments.of(new ModelRefusedException("java.lang.IllegalArgumentException: " + path + " isn't a GGUF"),
+                        EngineException.Reason.UNKNOWN_MODEL, "model %s can't %s here"),
+                Arguments.of(new UnsupportedCapabilityException(path, Capability.TRANSCRIPTION,
+                        Set.of(Capability.CHAT)), EngineException.Reason.UNKNOWN_MODEL, "model %s can't %s here"),
+                Arguments.of(new IllegalArgumentException("bad header in " + path),
+                        EngineException.Reason.BAD_REQUEST, "model %s refused the request; check its"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("refusalsNamingAPath")
+    void aRefusalTheClientCanFixIsToldInMaunasWordsAndFornaxsAreLogged(RuntimeException thrown,
+            EngineException.Reason reason, String told) {
+        // From the model's lookup, as Fornax4j's in-process provider refuses a model it can't load.
+        FornaxVoiceEngines e = new FornaxVoiceEngines(List::of, id -> { throw thrown; }, id -> { throw thrown; });
+        record Call(String model, String verb, Runnable run) {}
+        for (Call call : List.of(
+                new Call("whisper", "transcribe", () -> e.transcribe("whisper", new float[] {0f}, 16000, "en")),
+                new Call("whisper", "transcribe",
+                        () -> e.listen("whisper", options("en", List.of(), 500, true), ev -> { })),
+                new Call("kokoro", "speak", () -> e.speak("kokoro", "hi", "af_heart", 0, 0)))) {
+            List<LogRecord> logged = new ArrayList<>();
+            EngineException got = logging(logged, () -> assertThrows(EngineException.class, call.run()::run));
+            assertEquals(reason, got.reason());
+            assertFalse(got.serverSide());
+            assertTrue(got.clientMessage().startsWith(told.formatted(call.model(), call.verb())), got.clientMessage());
+            assertFalse(got.clientMessage().contains("/srv"), got.clientMessage());
+            // The log has Fornax4j's words, the exception its message and cause for any caller that logs it.
+            assertEquals(thrown.getMessage(), got.getMessage());
+            assertSame(thrown, got.getCause());
+            assertEquals(1, logged.size());
+            assertEquals(java.util.logging.Level.INFO, logged.get(0).getLevel(), "a client's mistake: not an error");
+            assertTrue(java.text.MessageFormat.format(logged.get(0).getMessage(), logged.get(0).getParameters())
+                    .contains(thrown.getMessage()));
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("refusalsNamingAPath")
+    void aRefusalToListTheModelsIsTheServersFailure(RuntimeException thrown, EngineException.Reason reason,
+            String told) {
+        // Listing asks nothing of the client's, so nothing the client can fix: a 500 in a fixed reason, Fornax4j's
+        // words in the log at ERROR (Reply.failure logs it), not at INFO here as well.
+        FornaxVoiceEngines e = new FornaxVoiceEngines(() -> { throw thrown; }, id -> null, id -> null);
+        List<LogRecord> logged = new ArrayList<>();
+        EngineException got = logging(logged, () -> assertThrows(EngineException.class, e::models));
+        assertEquals(EngineException.Reason.FAILED, got.reason());
+        assertTrue(got.serverSide());
+        assertEquals(new EngineException(EngineException.Reason.FAILED, "", null).clientMessage(), got.clientMessage());
+        assertEquals(thrown.getMessage(), got.getMessage());
+        assertSame(thrown, got.getCause());
+        assertEquals(List.of(), logged);
+    }
+
+    @Test
+    void aRefusalFromALiveStreamIsToldInMaunasWords() {
+        // From the stream's opening, the model already had: Fornax4j's words name a file.
+        FornaxVoiceEngines e = new FornaxVoiceEngines(List::of, id -> new Transcriber() {
+            @Override public String id() { return id; }
+            @Override public Set<Capability> capabilities() { return Set.of(Capability.TRANSCRIPTION); }
+            @Override public Transcription transcribe(float[] samples, int rate, String language) { return null; }
+            @Override public org.liberationdata.fornax.api.TranscriptionStream listen(
+                    org.liberationdata.fornax.api.ListenOptions o, java.util.function.Consumer<
+                            org.liberationdata.fornax.api.ListenEvent> onEvent) {
+                throw new IllegalArgumentException("no vocabulary in /srv/models/whisper.bin");
+            }
+        }, id -> null);
+        EngineException got = assertThrows(EngineException.class,
+                () -> e.listen("whisper", options(null, List.of(), 500, true), ev -> { }));
+        assertEquals(EngineException.Reason.BAD_REQUEST, got.reason());
+        assertEquals("model whisper refused the request; check its audio, sample rate and language",
+                got.clientMessage());
+    }
+
+    /** What {@code body} returns, the records FornaxVoiceEngines' log got while it ran added to {@code logged}. */
+    private static <T> T logging(List<LogRecord> logged, Supplier<T> body) {
+        Logger logger = Logger.getLogger(FornaxVoiceEngines.class.getName());
+        List<LogRecord> records = Collections.synchronizedList(logged);
+        Handler handler = new Handler() {
+            @Override public void publish(LogRecord record) { records.add(record); }
+            @Override public void flush() {}
+            @Override public void close() {}
+        };
+        logger.addHandler(handler);
+        try {
+            return body.get();
+        } finally {
+            logger.removeHandler(handler);
         }
     }
 

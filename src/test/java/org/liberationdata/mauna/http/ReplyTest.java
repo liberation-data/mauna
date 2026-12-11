@@ -41,6 +41,15 @@ class ReplyTest {
         assertEquals(List.of(), logged);
     }
 
+    @ParameterizedTest
+    @CsvSource({"UNKNOWN_MODEL, 400", "BAD_REQUEST, 400", "UNSUPPORTED, 501"})
+    void aRefusalInTheEnginesOwnWordsIsToldInMaunas(EngineException.Reason reason, int status) {
+        Reply r = Reply.failure(new EngineException(reason, OWN_WORDS, "no model nobody here", null));
+        assertEquals(status, r.status());
+        assertEquals("no model nobody here", Reply.JSON.readTree(r.json()).get("err_msg").asString());
+        assertFalse(r.json().contains("/srv"), r.json());
+    }
+
     /** What {@code body} returns, the records Reply's log got while it ran added to {@code logged}. */
     private static Reply logging(List<LogRecord> logged, java.util.function.Supplier<Reply> body) {
         Logger logger = Logger.getLogger(Reply.class.getName());

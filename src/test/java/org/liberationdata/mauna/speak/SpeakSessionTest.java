@@ -536,7 +536,7 @@ class SpeakSessionTest {
         s.text("{\"type\":\"Flush\"}");
         assertEquals(List.of(), thrownLogged(() -> {
             speech(0).future.completeExceptionally(new EngineException(EngineException.Reason.BAD_REQUEST,
-                    "no voice af_nobody", null));
+                    "no voice af_nobody in /srv/models/kokoro.onnx", "no voice af_nobody", null));
             sink.awaitClose();
         }), "the client's to fix: not logged");
         assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
