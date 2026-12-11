@@ -125,10 +125,12 @@ class ModelsRouteTest {
     @Test
     void enginesThatCantListAnswerAsTheirFailureSays() throws Exception {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), new Unlisted(new EngineException(
-                EngineException.Reason.FAILED, "the server can't be reached", null)))) {
+                EngineException.Reason.FAILED, "can't reach http://10.0.0.7:8080/v1/models", null)))) {
             HttpResponse<String> r = send(m, "GET", "/v1/models", null);
             assertEquals(500, r.statusCode());
-            assertTrue(r.body().contains("the model failed: the server can't be reached"), r.body());
+            // The engine's own words are the operator's: the client gets a fixed reason.
+            assertTrue(r.body().contains("the model failed; the server's log says why"), r.body());
+            assertFalse(r.body().contains("10.0.0.7"), r.body());
         }
         // Anything else is a bug, whose message may name paths on this machine: it stays in the log.
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), new Unlisted(

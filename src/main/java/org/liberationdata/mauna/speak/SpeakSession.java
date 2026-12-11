@@ -363,7 +363,7 @@ public final class SpeakSession implements Protocol {
                 : failure;
         if (cause != null && !(cause instanceof CancellationException)) {
             if (cause instanceof EngineException e) {
-                fail(e.getMessage(), null);
+                fail(e.clientMessage(), e.serverSide() ? e : null);
             } else {
                 // Its message may name paths on this machine: the log has it, the client a generic reason.
                 fail("speech failed; the server's log says why", cause);

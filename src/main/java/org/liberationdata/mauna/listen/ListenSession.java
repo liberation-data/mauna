@@ -222,7 +222,8 @@ public final class ListenSession implements Protocol {
             stream = engines.listen(model, new ListenOptions(common.sampleRate(), common.languageFor(model),
                     common.keyterms(), params.endpointingMs(), params.interim()), e -> events.post(() -> event(e)));
         } catch (EngineException e) {
-            end(SERVER_ERROR, e.getMessage());
+            if (e.serverSide()) LOG.log(System.Logger.Level.ERROR, "transcription failed to start", e);
+            end(SERVER_ERROR, e.clientMessage());
             return;
         }
         state = State.LISTENING;

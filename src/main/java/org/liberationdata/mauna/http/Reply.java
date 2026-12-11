@@ -14,6 +14,7 @@ public record Reply(int status, String json) {
 
     /** The JSON mapper every reply is written with. Thread-safe. */
     public static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final System.Logger LOG = System.getLogger(Reply.class.getName());
 
     public Reply {
         Objects.requireNonNull(json, "json");
@@ -40,13 +41,17 @@ public record Reply(int status, String json) {
                 e.getMessage());
     }
 
-    /** What an engine's failure means to the client: its own fault, the server busy, or the server broken. */
+    /**
+     * What an engine's failure means to the client: its own fault, the server busy, or the server broken. A failure on
+     * the server's side is logged, and the client gets only {@link EngineException#clientMessage()}.
+     */
     public static Reply failure(EngineException e) {
+        if (e.serverSide()) LOG.log(System.Logger.Level.ERROR, "the engine failed", e);
         return switch (e.reason()) {
-            case UNKNOWN_MODEL, BAD_REQUEST -> badRequest(e.getMessage());
-            case NO_ROOM, NOT_LOADED -> error(503, "Service Unavailable", e.getMessage());
-            case FAILED -> error(500, "Internal Server Error", "the model failed: " + e.getMessage());
-            case UNSUPPORTED -> error(501, "Not Implemented", e.getMessage());
+            case UNKNOWN_MODEL, BAD_REQUEST -> badRequest(e.clientMessage());
+            case NO_ROOM, NOT_LOADED -> error(503, "Service Unavailable", e.clientMessage());
+            case FAILED -> error(500, "Internal Server Error", e.clientMessage());
+            case UNSUPPORTED -> error(501, "Not Implemented", e.clientMessage());
         };
     }
 }
