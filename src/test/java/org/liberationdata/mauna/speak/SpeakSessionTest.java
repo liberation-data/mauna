@@ -6,12 +6,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.Test;
 import org.liberationdata.mauna.engine.Audio;
 import org.liberationdata.mauna.engine.EngineException;
@@ -334,7 +338,7 @@ class SpeakSessionTest {
         speech(0).future.completeExceptionally(new EngineException(EngineException.Reason.NO_ROOM, "no room", null));
         sink.awaitClose();
         assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
-        assertEquals("no room", sink.closeReason);
+        assertEquals("no room for the model now; try again later", sink.closeReason);
         assertEquals(List.of("Metadata"), sink.kinds());
         assertEquals(List.of(), meter.spoke, "not spoken, so not counted");
         assertEquals(1, stats.snapshot().get("stats").get(0).get("failed").asInt());
@@ -510,14 +514,33 @@ class SpeakSessionTest {
     }
 
     @Test
-    void anEngineFailureClosesWith1011AndItsReason() throws Exception {
+    void anEngineFailureClosesWith1011AndAFixedReasonNotItsOwnWords() throws Exception {
+        // The engine's message is for the operator and may name files on the server: the client gets a fixed reason.
         SpeakSession s = open();
         s.text(speak("Hi."));
         s.text("{\"type\":\"Flush\"}");
-        speech(0).future.completeExceptionally(new EngineException(EngineException.Reason.NO_ROOM, "no room", null));
-        sink.awaitClose();
+        EngineException failure = new EngineException(EngineException.Reason.FAILED,
+                "can't load /srv/models/kokoro.onnx", null);
+        assertEquals(List.of(failure), thrownLogged(() -> {
+            speech(0).future.completeExceptionally(failure);
+            sink.awaitClose();
+        }), "the log has the engine's own words");
         assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
-        assertEquals("no room", sink.closeReason);
+        assertEquals("the model failed; the server's log says why", sink.closeReason);
+    }
+
+    @Test
+    void aFailureThatIsTheClientsToFixClosesWithItsReason() throws Exception {
+        SpeakSession s = open();
+        s.text(speak("Hi."));
+        s.text("{\"type\":\"Flush\"}");
+        assertEquals(List.of(), thrownLogged(() -> {
+            speech(0).future.completeExceptionally(new EngineException(EngineException.Reason.BAD_REQUEST,
+                    "no voice af_nobody", null));
+            sink.awaitClose();
+        }), "the client's to fix: not logged");
+        assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
+        assertEquals("no voice af_nobody", sink.closeReason);
     }
 
     @Test
@@ -649,5 +672,30 @@ class SpeakSessionTest {
         assertEquals(32767, b.getShort());
         assertEquals(-32767, b.getShort());
         assertEquals(16384, b.getShort());
+    }
+
+    /** What {@code body} may throw. */
+    private interface Body {
+        void run() throws Exception;
+    }
+
+    /** The throwables SpeakSession's log got while {@code body} ran. */
+    private static List<Throwable> thrownLogged(Body body) throws Exception {
+        Logger logger = Logger.getLogger(SpeakSession.class.getName());
+        List<Throwable> thrown = Collections.synchronizedList(new ArrayList<>());
+        Handler handler = new Handler() {
+            @Override public void publish(LogRecord record) {
+                if (record.getThrown() != null) thrown.add(record.getThrown());
+            }
+            @Override public void flush() {}
+            @Override public void close() {}
+        };
+        logger.addHandler(handler);
+        try {
+            body.run();
+        } finally {
+            logger.removeHandler(handler);
+        }
+        return List.copyOf(thrown);
     }
 }

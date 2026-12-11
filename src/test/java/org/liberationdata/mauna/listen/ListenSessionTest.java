@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +23,9 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.Test;
 import org.liberationdata.mauna.engine.EngineException;
 import org.liberationdata.mauna.engine.FakeVoiceEngines;
@@ -383,12 +387,25 @@ class ListenSessionTest {
     @Test
     void anEngineThatCantStreamClosesTheSocketWithItsReason() {
         engines.failingToListen(new EngineException(EngineException.Reason.UNSUPPORTED, "no streaming here", null));
-        ListenSession s = open(CLIENT);
+        ListenSession[] opened = new ListenSession[1];
+        assertEquals(List.of(), thrownLogged(() -> opened[0] = open(CLIENT)), "the client's to fix: not logged");
+        ListenSession s = opened[0];
         assertEquals(ListenSession.SERVER_ERROR, sink.closeCode);
         assertEquals("no streaming here", sink.closeReason);
         s.binary(seconds(0.1));
         s.text("{\"type\":\"CloseStream\"}");
         assertEquals(List.of(), sink.types());
+    }
+
+    @Test
+    void anEngineThatFailsToStartClosesWithAFixedReasonNotItsOwnWords() {
+        // The engine's message is for the operator and may name files on the server: the client gets a fixed reason.
+        EngineException failure = new EngineException(EngineException.Reason.FAILED,
+                "can't load /srv/models/whisper.bin", null);
+        engines.failingToListen(failure);
+        assertEquals(List.of(failure), thrownLogged(() -> open(CLIENT)), "the log has the engine's own words");
+        assertEquals(ListenSession.SERVER_ERROR, sink.closeCode);
+        assertEquals("the model failed; the server's log says why", sink.closeReason);
     }
 
     @Test
@@ -708,5 +725,25 @@ class ListenSessionTest {
         } finally {
             idleClock.shutdownNow();
         }
+    }
+
+    /** The throwables ListenSession's log got while {@code body} ran. */
+    private static List<Throwable> thrownLogged(Runnable body) {
+        Logger logger = Logger.getLogger(ListenSession.class.getName());
+        List<Throwable> thrown = Collections.synchronizedList(new ArrayList<>());
+        Handler handler = new Handler() {
+            @Override public void publish(LogRecord record) {
+                if (record.getThrown() != null) thrown.add(record.getThrown());
+            }
+            @Override public void flush() {}
+            @Override public void close() {}
+        };
+        logger.addHandler(handler);
+        try {
+            body.run();
+        } finally {
+            logger.removeHandler(handler);
+        }
+        return List.copyOf(thrown);
     }
 }
