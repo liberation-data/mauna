@@ -14,9 +14,21 @@ server says where it binds, and holds it to the server's own request checks.
 
 ## The plugin jar
 
+Each release is on Maven Central as the `fornax-plugin` classifier of `org.fornax4j:mauna`:
+
+```
+https://repo1.maven.org/maven2/org/fornax4j/mauna/0.1.0/mauna-0.1.0-fornax-plugin.jar
+```
+
+Its entry point is `org.liberationdata.mauna.MaunaPlugin`, named in its
+`META-INF/services/org.liberationdata.fornax.api.plugin.ServerPlugin`. To build one from source:
+
 ```
 ./gradlew pluginJar     # build/libs/mauna-<version>-fornax-plugin.jar; ./gradlew build makes it too
 ```
+
+The build is reproducible: the same commit, built with JDK 25 (the build's toolchain), gives the same jar, byte for
+byte, so its SHA-256 can be checked against the one on Central.
 
 It is one jar holding Mauna and the libraries it runs with (Jetty, Jackson, SLF4J and its binding to
 `java.util.logging`), as the server gives a plugin's class loader nothing but the JDK and Fornax4j's API. It doesn't
