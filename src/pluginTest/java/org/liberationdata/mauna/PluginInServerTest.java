@@ -24,6 +24,8 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
@@ -81,7 +83,7 @@ class PluginInServerTest {
         return m.group(2).replaceAll("/$", "");
     }
 
-    private static HttpResponse<byte[]> post(String url, String auth, String type, byte[] body, String... headers)
+    static HttpResponse<byte[]> post(String url, String auth, String type, byte[] body, String... headers)
             throws Exception {
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url)).header("Content-Type", type)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body));
@@ -90,17 +92,17 @@ class PluginInServerTest {
         return HTTP.send(b.build(), HttpResponse.BodyHandlers.ofByteArray());
     }
 
-    private static HttpResponse<byte[]> speak(String url, String auth) throws Exception {
+    static HttpResponse<byte[]> speak(String url, String auth) throws Exception {
         return post(url + "/v1/speak?model=aura-2-thalia-en&sample_rate=24000", auth, "application/json",
                 "{\"text\":\"Hello there.\"}".getBytes());
     }
 
-    private static HttpResponse<byte[]> listen(String url, String auth) throws Exception {
+    static HttpResponse<byte[]> listen(String url, String auth) throws Exception {
         return post(url + "/v1/listen?model=nova-3&punctuate=true", auth, "audio/wav", wav(new short[1600]));
     }
 
     /** A 16 kHz mono 16-bit WAV of {@code samples}. */
-    private static byte[] wav(short[] samples) {
+    static byte[] wav(short[] samples) {
         ByteBuffer b = ByteBuffer.allocate(44 + 2 * samples.length).order(ByteOrder.LITTLE_ENDIAN);
         b.put("RIFF".getBytes()).putInt(36 + 2 * samples.length).put("WAVE".getBytes());
         b.put("fmt ".getBytes()).putInt(16).putShort((short) 1).putShort((short) 1).putInt(16000).putInt(32000)
@@ -139,6 +141,17 @@ class PluginInServerTest {
         // Mauna's own log lines are the server's, under the plugin's name
         assertTrue(logged.stream().anyMatch(l -> l.startsWith("plugin mauna: ") && l.contains("listening on " + url)),
                 logged.toString());
+    }
+
+    @Test
+    void theJarCarriesNoFornax4jClassesNotEvenTheServerOrHubTheMaunaCommandUses() throws Exception {
+        // fornax-api is the server's own, and fornax-server and fornax-core are the mauna command's: none is bundled
+        try (JarFile jar = new JarFile(System.getProperty("mauna.pluginJar"))) {
+            List<String> fornax = jar.stream().map(JarEntry::getName)
+                    .filter(n -> n.startsWith("org/liberationdata/fornax/")).toList();
+            assertEquals(List.of(), fornax);
+            assertTrue(jar.getEntry("org/liberationdata/mauna/MaunaPlugin.class") != null);
+        }
     }
 
     @Test

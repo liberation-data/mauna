@@ -7,7 +7,8 @@ import org.liberationdata.mauna.engine.FornaxVoiceEngines;
 
 /**
  * Mauna on its own: its engines are a {@link Fornax} it opened itself, rather than the one a Fornax4j server gives its
- * plugins.
+ * plugins. {@code mauna} runs it so over a remote Fornax4j server ({@code FORNAX_SERVER}), which a server embedded in
+ * {@code mauna} ({@link EmbeddedServer}) couldn't serve from: it serves this machine's models alone.
  */
 final class Standalone {
 

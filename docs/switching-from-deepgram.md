@@ -37,8 +37,8 @@ this one doesn't need them.
 
 - **Allowed origins.** A browser sends an `Origin`. Mauna refuses any origin it isn't told to allow, so set
   `MAUNA_ALLOWED_ORIGINS` to the app's own (for a local backend, say `http://127.0.0.1:<port>`).
-- **Address.** Mauna listens on loopback unless `MAUNA_HOST` says otherwise, and it needs a key to bind anywhere else.
-  Give the backend `http://127.0.0.1:54155` (or the configured `MAUNA_PORT`) as the base URL.
+- **Address.** Mauna listens on loopback unless `MAUNA_HOST` says otherwise, and it needs `MAUNA_API_KEY` to bind
+  anywhere else. Give the backend `http://127.0.0.1:54155` (or the configured `MAUNA_PORT`) as the base URL.
 - **Models.** Clients name Deepgram's models (`nova-3`, `aura-2-thalia-en`); those map to `MAUNA_LISTEN_MODEL`,
   `MAUNA_SPEAK_MODEL` and `MAUNA_SPEAK_VOICE`. A client can also name a local voice directly (`kokoro-af_heart`) and
   list them with `GET /v1/models`.
