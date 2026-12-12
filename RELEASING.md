@@ -29,9 +29,12 @@ Each release attaches Mauna's docs as Markdown, for people who give a project's 
 `mauna-docs-<version>.zip` (the README, the pages in `docs/` and the changelog, at their paths in the repository) and
 `mauna-docs-<version>.md` (the same pages in one file), each with a `.sha256` that `sha256sum -c` checks.
 `scripts/docs-bundle.sh <version> <out dir>` makes them, the same bytes each time; the build job runs it, so a dry run
-checks them too, and fails if `CHANGELOG.md` has no `## <version>` entry for the release's notes. It also makes
-`llms.txt` and `llms-full.txt` for the Mauna page to serve: run it at the release's tag.
+checks them too. It also writes the release's notes, `notes.md`, from the version's `## <version>` entry in
+`CHANGELOG.md`, and fails without one. It also makes `llms.txt` and `llms-full.txt` for the Mauna page to serve: run it
+at the release's tag.
 
-If the upload to Central passed but the GitHub release step failed, make the release by hand from the run's `docs`
-artifact: `gh release create v<version> --verify-tag --title "Mauna <version>" --notes-file notes.md`, then
-`gh release upload v<version> mauna-docs-<version>.*`.
+If the upload to Central passed but the GitHub release step failed, don't rerun the job (the upload would fail, the
+version being on Central); make the release by hand from the run's `docs` artifact (`gh run download <run id> -n docs`,
+kept 7 days), or from `scripts/docs-bundle.sh <version> <out dir>` run at the tag, which gives the same files. In that
+folder: `gh release create v<version> --verify-tag --title "Mauna <version>" --notes-file notes.md`, unless the release
+is already there, then `gh release upload v<version> --clobber mauna-docs-<version>.*`.

@@ -6,6 +6,7 @@
 #   mauna-docs-<version>.md       the same pages in one file, each after a line naming its path
 #   <each>.sha256                 sha256sum's line for each of the two, which `sha256sum -c` checks
 #   llms.txt, llms-full.txt       for the Mauna page: an index of the pages at the release's tag, and the one file
+#   notes.md                      the release's notes: the version's CHANGELOG.md entry, under "## <version>"
 #
 # Usage: scripts/docs-bundle.sh <version> <out dir>. The same tree and version give the same files, byte for byte.
 set -euo pipefail
@@ -31,6 +32,8 @@ for p in "${pages[@]}"; do
     head -n 1 "$root/$p" | grep -q '^# .' || { echo "$p doesn't start with its title (# <title>)" >&2; exit 1; }
 done
 title() { head -n 1 "$root/$1" | sed 's/^# //'; }
+notes=$(awk -v v="$version" '$0 == "## " v {on=1; next} /^## / {on=0} on' "$root/CHANGELOG.md")
+grep -q '[^[:space:]]' <<< "$notes" || { echo "CHANGELOG.md has no entry for $version (## $version)" >&2; exit 1; }
 
 mkdir -p "$out"
 zip=mauna-docs-$version.zip
@@ -83,3 +86,4 @@ mv "$stage/$zip" "$out/$zip"
     for p in "${pages[@]}"; do echo "- [$(title "$p")]($raw/$p)"; done
 } > "$out/llms.txt"
 cp "$out/$md" "$out/llms-full.txt"
+printf '%s\n' "$notes" > "$out/notes.md"

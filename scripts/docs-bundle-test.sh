@@ -4,13 +4,13 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 d=$(mktemp -d); trap 'rm -rf "${d:?}"' EXIT
 fail() { echo "FAILED: $*"; exit 1; }
-v=9.9.9
+v=$(sed -n 's/^## \([0-9][0-9.]*\)$/\1/p' "$here/../CHANGELOG.md" | head -n 1)   # the newest entry's
 
 "$here/docs-bundle.sh" "$v" "$d/a"
-for f in mauna-docs-$v.zip mauna-docs-$v.zip.sha256 mauna-docs-$v.md mauna-docs-$v.md.sha256 llms.txt llms-full.txt; do
+for f in mauna-docs-$v.zip mauna-docs-$v.zip.sha256 mauna-docs-$v.md mauna-docs-$v.md.sha256 llms.txt llms-full.txt notes.md; do
     [ -s "$d/a/$f" ] || fail "$f wasn't made"
 done
-[ "$(ls "$d/a" | wc -l)" = 6 ] || fail "it made more than the six files: $(ls "$d/a")"
+[ "$(ls "$d/a" | wc -l)" = 7 ] || fail "it made more than the seven files: $(ls "$d/a")"
 (cd "$d/a" && sha256sum -c --quiet mauna-docs-$v.zip.sha256 mauna-docs-$v.md.sha256) || fail "a .sha256 doesn't check"
 
 # the zip holds each page, byte for byte, at its path in the repository, and nothing else
@@ -24,9 +24,9 @@ done
 cmp -s "$d/a/mauna-docs-$v.md" "$d/a/llms-full.txt" || fail "llms-full.txt isn't the one file"
 head -n 1 "$d/a/llms.txt" | grep -qx '# Mauna' || fail "llms.txt doesn't start with # Mauna"
 
-# made again, later and elsewhere, the files are the same
+# made again, later, elsewhere and with another umask, the files are the same
 sleep 1
-"$here/docs-bundle.sh" "$v" "$d/b"
+(umask 077 && "$here/docs-bundle.sh" "$v" "$d/b")
 for f in "$d"/a/*; do cmp -s "$f" "$d/b/$(basename "$f")" || fail "$(basename "$f") differs when made again"; done
 
 # refusals
@@ -50,5 +50,20 @@ grep -q 'docs/compatibility.md doesn.t start with its title' "$d/err" || fail "i
 rm "$copy/docs/compatibility.md"
 if "$copy/scripts/docs-bundle.sh" "$v" "$d/copy-out" 2> "$d/err"; then fail "it took a missing page"; fi
 grep -q 'docs/compatibility.md is missing' "$d/err" || fail "it didn't name the missing page: $(cat "$d/err")"
+
+# notes.md is the version's entry: up to the next "## ", its "### " sections kept, to the end for the last entry
+printf '# Changelog\n\n## 9.9.10\n\nnewer\n\n## 9.9.9\n\nThe entry.\n\n### Docs\n\n- a\n\n## 9.9.8\n\nolder\n' > "$copy/CHANGELOG.md"
+cp "$here/../docs/compatibility.md" "$copy/docs/"
+rm -rf "$d/copy-out"; "$copy/scripts/docs-bundle.sh" 9.9.9 "$d/copy-out" || fail "the copy should bundle 9.9.9"
+[ "$(cat "$d/copy-out/notes.md")" = "$(printf '\nThe entry.\n\n### Docs\n\n- a')" ] || fail "9.9.9's notes: $(cat "$d/copy-out/notes.md")"
+"$copy/scripts/docs-bundle.sh" 9.9.8 "$d/copy-out" || fail "the copy should bundle 9.9.8"
+[ "$(cat "$d/copy-out/notes.md")" = "$(printf '\nolder')" ] || fail "the last entry's notes: $(cat "$d/copy-out/notes.md")"
+# a version without an entry, or with an empty one, or only a heading that starts with it, is refused, making nothing
+for c in '## 9.9.7\n\n## 9.9.6\n\nx\n' '## 9.9.7 \n\nx\n' '## 9.9.70\n\nx\n'; do
+    printf "# Changelog\n\n$c" > "$copy/CHANGELOG.md"
+    if "$copy/scripts/docs-bundle.sh" 9.9.7 "$d/copy-none" 2> "$d/err"; then fail "it took 9.9.7 without an entry in: $c"; fi
+    grep -q 'CHANGELOG.md has no entry for 9.9.7' "$d/err" || fail "it didn't say there's no entry: $(cat "$d/err")"
+    [ ! -e "$d/copy-none" ] || fail "a run refused for its notes made its out dir"
+done
 
 echo "docs-bundle.sh: all passed"
