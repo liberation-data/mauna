@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks what a release would upload (RELEASING.md), as published into a local repository: Mauna's jar, its sources,
-# javadoc and plugin jar, the POM and Gradle's module file, each with its signature and no others; a POM with what
-# Maven Central asks for, and fornax-api as provided. The release workflow runs it on its dry-run signed repository.
+# javadoc and plugin jar, the POM and Gradle's module file, each with its signature and no others; each signature good,
+# by a key in gpg's keyring (GNUPGHOME's); a POM with what Maven Central asks for, and fornax-api as provided. The
+# release workflow runs it on its dry-run signed repository; scripts/check-publication-test.sh tests it.
 #
 #   scripts/check-publication.sh <local repository> <version>
 set -euo pipefail
@@ -22,6 +23,10 @@ if [ "$actual" != "$expected" ]; then
     diff <(echo "$expected") <(echo "$actual") >&2 || true
     fail=1
 fi
+for sig in "$dir/mauna-$version"*.asc; do
+    gpg --batch --quiet --verify "$sig" "${sig%.asc}" 2>/dev/null \
+        || { echo "${sig##*/} isn't a good signature of its file" >&2; fail=1; }
+done
 
 pom="$dir/mauna-$version.pom"
 for element in "<groupId>$group</groupId>" '<name>' '<description>' '<url>' '<license>' '<developer>' '<scm>' \
