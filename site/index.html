@@ -74,17 +74,17 @@ a{color:#2f8f72}a:hover{color:#1f6b55}
 <article style="background: #fff; border: 1px solid #e2d9c9; border-radius: 16px; padding: 28px">
 <svg width="34" height="34" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#2f8f72" stroke-width="1.8" stroke-linecap="round"><path d="M3 12h3l2-6 3 12 3-9 2 3h5"/></svg>
 <h3 style="margin: 14px 0 0; font-size: 22px">Realtime</h3>
-<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Partial words as they firm up, endpointing that knows when you have stopped, and speech streamed sentence by sentence. Once the model is loaded, first audio comes in about 140 ms on a Radeon 8060S.*</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Partial words as they firm up, endpointing that knows when you have stopped, and speech streamed sentence by sentence. First audio in about 140 ms on a Radeon 8060S, once the model is loaded.*</p>
 </article>
 <article style="background: #fff; border: 1px solid #e2d9c9; border-radius: 16px; padding: 28px">
 <svg width="34" height="34" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#2f8f72" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h11M4 7l3-3M4 7l3 3M20 17H9m11 0-3-3m3 3-3 3"/></svg>
-<h3 style="margin: 14px 0 0; font-size: 22px">Deepgram-compatible</h3>
-<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Speaks Deepgram’s listen, speak and pre-recorded protocol, tested with its Python and JavaScript SDKs: interim results, utterance ends, keyterms, flush and clear. Point the client at Mauna’s address.</p>
+<h3 style="margin: 14px 0 0; font-size: 22px">Drop-in</h3>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Compatible with Deepgram’s listen, speak and pre-recorded APIs, tested with their SDKs: interim results, utterance ends, keyterms, flush and clear. Change one URL; keep your code.</p>
 </article>
 <article style="background: #fff; border: 1px solid #e2d9c9; border-radius: 16px; padding: 28px">
 <svg width="34" height="34" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#2f8f72" stroke-width="1.8" stroke-linejoin="round"><path d="M3 20 10 8l4 6 3-4 4 10Z"/></svg>
 <h3 style="margin: 14px 0 0; font-size: 22px">Yours</h3>
-<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Open models on your own hardware, working offline. Short-lived scoped keys for browsers, per-user keys with limits, and many sessions at once.</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Open models, your hardware, and it works offline. Short-lived scoped keys for browsers, per-user keys with limits, and many sessions at once.</p>
 </article>
 </div>
 </section>
@@ -92,12 +92,12 @@ a{color:#2f8f72}a:hover{color:#1f6b55}
 <section id="code" style="background: #1d2529; color: #eef0ea; padding: 80px 24px">
 <div style="max-width: 1200px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 48px; align-items: center">
 <div style="flex: 1 1 340px; min-width: 0">
-<p style="margin: 0; font-size: 13px; letter-spacing: 2.5px; text-transform: uppercase; color: #d39b4a; font-weight: 700">Your client</p>
-<h2 style="margin: 12px 0 0; font-size: 38px; line-height: 1.15">Point it at Mauna.</h2>
-<p style="margin: 16px 0 0; font-size: 18px; line-height: 1.6; color: #c9cec6">Your client opens the same sockets with the same parameters and reads the same messages. The host is Mauna’s, and the key comes from your own server: Mauna mints short-lived tokens, so a browser never holds a long-lived secret.</p>
+<p style="margin: 0; font-size: 13px; letter-spacing: 2.5px; text-transform: uppercase; color: #d39b4a; font-weight: 700">Drop-in</p>
+<h2 style="margin: 12px 0 0; font-size: 38px; line-height: 1.15">Change one URL.</h2>
+<p style="margin: 16px 0 0; font-size: 18px; line-height: 1.6; color: #c9cec6">Your client opens the same sockets with the same parameters and reads the same messages. Only the host changes, and the key comes from your own server as a short-lived token.</p>
 </div>
 <pre style="flex: 1 1 520px; min-width: 0; margin: 0; overflow-x: auto; background: #141a1d; border: 1px solid #34403d; border-radius: 14px; padding: 24px; font-family: 'JetBrains Mono', monospace; font-size: 14px; line-height: 1.7; color: #d7dcd5"><span style="color: #7d8a85">// Mauna listens on this machine by default</span>
-const params = new URLSearchParams({ encoding: <span style="color: #9fd8c1">'linear16'</span>, sample_rate: <span style="color: #9fd8c1">'16000'</span> })
+const params = <span style="color: #9fd8c1">'encoding=linear16&amp;sample_rate=16000'</span>
 const socket = new WebSocket(
   <span style="color: #9fd8c1">`ws://localhost:54155/v1/listen?${params}`</span>,
   [<span style="color: #9fd8c1">'bearer'</span>, sessionToken],
@@ -121,7 +121,7 @@ socket.onmessage = (e) =&gt; {
 <div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; margin-top: 16px; padding: 18px 22px; border-radius: 12px; background: #e3d4bb"><strong style="font-size: 18px; min-width: 178px">Mauna, a plugin</strong><span style="flex: 1 1 280px; color: #3b3f3c; font-size: 16px">The protocol: listen and speak sockets, pre-recorded transcription, scoped keys, sessions.</span></div>
 <div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; margin-top: 10px; padding: 18px 22px; border-radius: 12px; background: #d8bf95"><strong style="font-size: 18px; min-width: 178px">Fornax4j engines</strong><span style="flex: 1 1 280px; color: #2a2620; font-size: 16px">Streaming transcription and sentence-streamed speech, in-process on the JVM.</span></div>
 </div>
-<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; padding: 22px 28px; background: #5a6662; color: #f4efe6"><strong style="font-size: 18px; min-width: 200px">Your GPU</strong><span style="flex: 1 1 300px; font-size: 16px">Through Fornax4j, on Vulkan (AMD, Intel, NVIDIA) and Metal. The weights stay loaded between calls.</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; padding: 22px 28px; background: #5a6662; color: #f4efe6"><strong style="font-size: 18px; min-width: 200px">Your GPU</strong><span style="flex: 1 1 300px; font-size: 16px">Vulkan (AMD, Intel, NVIDIA) or Metal, through Fornax4j. The weights stay loaded between calls.</span></div>
 </div>
 <h3 style="margin: 44px 0 0; font-size: 24px">Two ways to run it</h3>
 <div style="margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px">

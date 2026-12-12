@@ -1,6 +1,6 @@
 # Mauna
 
-![Dusk over layered mountain ridges](docs/brand/hero.jpg)
+![Dusk over the mountains](docs/brand/hero.jpg)
 
 **Realtime voice on your own hardware.**
 
