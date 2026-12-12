@@ -51,5 +51,9 @@ make; sed -i 's|<scm>.*</scm>||' "$dir_/mauna-$v.pom"; expect "the POM has no <s
 make; zip -qd "$dir_/mauna-$v-fornax-plugin.jar" 'META-INF/services/*'; expect "doesn't name MaunaPlugin"
 make; mkdir -p "$d/src/org/liberationdata/fornax/api"; echo x > "$d/src/org/liberationdata/fornax/api/A.class"
 (cd "$d/src" && zip -qr "$dir_/mauna-$v-fornax-plugin.jar" org/liberationdata/fornax); expect "carries fornax-api"
+# as big as the real plugin jar's list (thousands of entries), with fornax-api's first
+make; rm "$dir_/mauna-$v-fornax-plugin.jar"; mkdir -p "$d/src/org/liberationdata/fornax/api" "$d/src/z"
+echo x > "$d/src/org/liberationdata/fornax/api/A.class"; (cd "$d/src/z" && touch {1..10000}.class)
+(cd "$d/src" && zip -qr "$dir_/mauna-$v-fornax-plugin.jar" org META-INF z); expect "carries fornax-api"
 "$here/check-publication.sh" "$d/repo" 0.0.0 > /dev/null 2>&1 && fail "a version not in the repository passed"
 echo "check-publication.sh: all passed"
