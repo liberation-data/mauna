@@ -4,7 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mauna — realtime voice on your own hardware</title>
-<meta name="description" content="Live speech to text and text to speech over a Deepgram-compatible API, served by open models on your GPU through Fornax4j.">
+<meta name="description" content="Realtime voice on your own hardware: live speech to text and text to speech, served by open models on your GPU through Fornax4j.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Mauna — realtime voice on your own hardware">
+<meta property="og:description" content="Realtime voice on your own hardware: live speech to text and text to speech, served by open models on your GPU through Fornax4j.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
 <style>
@@ -45,7 +48,7 @@ a{color:#2f8f72}a:hover{color:#1f6b55}
 </div>
 <h1 style="margin: 28px 0 0; font-size: clamp(64px, 11vw, 132px); font-weight: 700; letter-spacing: 2px; line-height: 1">mauna</h1>
 <p style="margin: 14px 0 0; font-size: 22px; color: #3fae8c; font-weight: 500">Realtime voice on your own hardware</p>
-<p style="margin: 14px auto 0; max-width: 640px; font-size: 19px; line-height: 1.5; color: #c9cec6">Live speech to text and text to speech over a Deepgram-compatible API, with open models on your GPU through <a href="https://fornax4j.org" style="color: #9fd8c1">Fornax4j</a>.</p>
+<p style="margin: 14px auto 0; max-width: 640px; font-size: 19px; line-height: 1.5; color: #c9cec6">Live speech to text and text to speech, served by open models on your GPU through <a href="https://fornax4j.org" style="color: #9fd8c1">Fornax4j</a>.</p>
 <div style="display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 30px">
 <a href="#start" style="display: inline-flex; align-items: center; min-height: 46px; padding: 0 22px; border-radius: 999px; background: #3fae8c; color: #0f1a16; font-weight: 700; text-decoration: none">Get started</a>
 <a href="#how" style="display: inline-flex; align-items: center; min-height: 46px; padding: 0 22px; border-radius: 999px; border: 1px solid #56625e; color: #eef0ea; text-decoration: none">How it works</a>
@@ -64,7 +67,7 @@ a{color:#2f8f72}a:hover{color:#1f6b55}
 <p style="margin: 0; font-size: 13px; letter-spacing: 2.5px; text-transform: uppercase; color: #8a5a1c; font-weight: 700">Bedrock</p>
 <h2 style="margin: 12px 0 0; font-size: 42px; line-height: 1.15">The voice stays in the mountain.</h2>
 <p style="margin: 12px 0 0; font-size: 20px; color: #2f8f72; font-weight: 500">Audio never leaves the machine that hears it.</p>
-<p style="margin: 18px 0 0; font-size: 18px; line-height: 1.6; color: #444c4f">Mauna speaks Deepgram’s protocol for live transcription and speech. Point a voice app’s WebSockets at Mauna, and the same app hears and speaks with models running on your own GPU: words while the person is still talking, the end of each utterance, replies that start before they are finished, and cut short when someone talks over them.</p>
+<p style="margin: 18px 0 0; font-size: 18px; line-height: 1.6; color: #444c4f">Mauna gives voice apps live transcription and speech from models running on your own GPU: words while the person is still talking, the end of each utterance, replies that start before they are finished, and cut short when someone talks over them.</p>
 <p style="margin: 14px 0 0; font-size: 18px; line-height: 1.6; color: #444c4f">It runs as a plugin inside a Fornax4j server, with the models it already has loaded, so there is no second copy on the GPU. It runs on its own too.</p>
 </div>
 </section>
@@ -79,7 +82,7 @@ a{color:#2f8f72}a:hover{color:#1f6b55}
 <article style="background: #fff; border: 1px solid #e2d9c9; border-radius: 16px; padding: 28px">
 <svg width="34" height="34" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#2f8f72" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h11M4 7l3-3M4 7l3 3M20 17H9m11 0-3-3m3 3-3 3"/></svg>
 <h3 style="margin: 14px 0 0; font-size: 22px">Drop-in</h3>
-<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Compatible with Deepgram’s listen, speak and pre-recorded APIs, tested with their SDKs: interim results, utterance ends, keyterms, flush and clear. Change one URL; keep your code.</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Speaks the Deepgram protocol today, the first of its compatibility layers: listen, speak and pre-recorded, tested with Deepgram’s SDKs. Change one URL; keep your code.</p>
 </article>
 <article style="background: #fff; border: 1px solid #e2d9c9; border-radius: 16px; padding: 28px">
 <svg width="34" height="34" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#2f8f72" stroke-width="1.8" stroke-linejoin="round"><path d="M3 20 10 8l4 6 3-4 4 10Z"/></svg>
@@ -94,7 +97,7 @@ a{color:#2f8f72}a:hover{color:#1f6b55}
 <div style="flex: 1 1 340px; min-width: 0">
 <p style="margin: 0; font-size: 13px; letter-spacing: 2.5px; text-transform: uppercase; color: #d39b4a; font-weight: 700">Drop-in</p>
 <h2 style="margin: 12px 0 0; font-size: 38px; line-height: 1.15">Change one URL.</h2>
-<p style="margin: 16px 0 0; font-size: 18px; line-height: 1.6; color: #c9cec6">Your client opens the same sockets with the same parameters and reads the same messages. Only the host changes, and the key comes from your own server as a short-lived token.</p>
+<p style="margin: 16px 0 0; font-size: 18px; line-height: 1.6; color: #c9cec6">Mauna speaks the Deepgram protocol today, with room for more. A client opens the same sockets with the same parameters and reads the same messages: interim results, utterance ends, keyterms, flush and clear. Only the host changes, and the key comes from your own server as a short-lived token.</p>
 </div>
 <pre style="flex: 1 1 520px; min-width: 0; margin: 0; overflow-x: auto; background: #141a1d; border: 1px solid #34403d; border-radius: 14px; padding: 24px; font-family: 'JetBrains Mono', monospace; font-size: 14px; line-height: 1.7; color: #d7dcd5"><span style="color: #7d8a85">// Mauna listens on this machine by default</span>
 const params = <span style="color: #9fd8c1">'encoding=linear16&amp;sample_rate=16000'</span>
@@ -115,7 +118,7 @@ socket.onmessage = (e) =&gt; {
 <p style="margin: 0; text-align: center; font-size: 13px; letter-spacing: 2.5px; text-transform: uppercase; color: #8a5a1c; font-weight: 700">Strata</p>
 <h2 style="margin: 12px 0 36px; text-align: center; font-size: 38px">Layer on layer, down to the GPU.</h2>
 <div style="display: flex; flex-direction: column; border-radius: 18px; overflow: hidden; border: 1px solid #d6cbb7">
-<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; padding: 22px 28px; background: #efe6d6"><strong style="font-size: 18px; min-width: 200px">Your app</strong><span style="flex: 1 1 300px; color: #444c4f; font-size: 16px">Browser, phone or server, using Deepgram's SDKs or plain WebSockets.</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; padding: 22px 28px; background: #efe6d6"><strong style="font-size: 18px; min-width: 200px">Your app</strong><span style="flex: 1 1 300px; color: #444c4f; font-size: 16px">Browser, phone or server, using an SDK it already speaks (Deepgram’s, today) or plain WebSockets.</span></div>
 <div style="padding: 22px 28px; background: #c9a877">
 <div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline"><strong style="font-size: 18px; min-width: 200px">Fornax4j server</strong><span style="flex: 1 1 300px; color: #2a2620; font-size: 16px">Holds the models and the GPU's memory budget, for every app that uses it.</span></div>
 <div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; margin-top: 16px; padding: 18px 22px; border-radius: 12px; background: #e3d4bb"><strong style="font-size: 18px; min-width: 178px">Mauna, a plugin</strong><span style="flex: 1 1 280px; color: #3b3f3c; font-size: 16px">The protocol: listen and speak sockets, pre-recorded transcription, scoped keys, sessions.</span></div>
