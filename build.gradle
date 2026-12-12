@@ -74,7 +74,7 @@ dependencies {
 }
 
 application {
-    mainClass = 'org.liberationdata.mauna.Main'
+    mainClass = 'org.fornax4j.mauna.Main'
     applicationName = 'mauna'
     // Fornax4j calls its natives through the FFM API. The JDK HTTP server the embedded Fornax4j server runs on never
     // times out a client sending its request a byte at a time: these limit that, as `fornax server` sets them.

@@ -6,8 +6,8 @@
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import org.liberationdata.fornax.Audio;
-import org.liberationdata.fornax.tts.TtsModel;
+import org.fornax4j.Audio;
+import org.fornax4j.tts.TtsModel;
 
 /**
  * Makes the bench's speech: the same texts, voices and seed each time, spoken by Kokoro through Fornax4j, so every

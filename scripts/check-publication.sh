@@ -39,11 +39,11 @@ tr -d ' \n' < "$pom" | grep -qE '<artifactId>fornax-api</artifactId><version>[^<
 
 # the plugin jar names Mauna's plugin, and carries no fornax-api (a server refuses a plugin jar that does)
 plugin="$dir/mauna-$version-fornax-plugin.jar"
-unzip -p "$plugin" META-INF/services/org.liberationdata.fornax.api.plugin.ServerPlugin 2>/dev/null \
-    | grep -qx 'org.liberationdata.mauna.MaunaPlugin' || { echo "the plugin jar doesn't name MaunaPlugin" >&2; fail=1; }
+unzip -p "$plugin" META-INF/services/org.fornax4j.api.plugin.ServerPlugin 2>/dev/null \
+    | grep -qx 'org.fornax4j.mauna.MaunaPlugin' || { echo "the plugin jar doesn't name MaunaPlugin" >&2; fail=1; }
 # (the list read whole first: grep -q stopping at a match would end unzip by SIGPIPE, which pipefail counts as no match)
 entries=$(unzip -Z1 "$plugin" 2>/dev/null) || { echo "the plugin jar can't be read" >&2; fail=1; }
-if grep -q '^org/liberationdata/fornax/api/' <<< "$entries"; then
+if grep -q '^org/fornax4j/api/' <<< "$entries"; then
     echo "the plugin jar carries fornax-api" >&2; fail=1
 fi
 

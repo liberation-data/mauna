@@ -51,7 +51,7 @@ The streaming engines are Fornax4j library features, useful without Mauna. Mauna
 | Model | Does | Licence |
 |---|---|---|
 | Whisper | Speech to text, live and pre-recorded, many languages | MIT |
-| Qwen3-ASR | Speech to text, pre-recorded only: Fornax4j 0.3.15 doesn't transcribe it live, so the listen socket closes with 1011 for it | Apache-2.0 |
+| Qwen3-ASR | Speech to text, pre-recorded only: Fornax4j 0.4.0 doesn't transcribe it live, so the listen socket closes with 1011 for it | Apache-2.0 |
 | Kokoro | Text to speech, many voices | Apache-2.0 |
 
 ## Compatibility
