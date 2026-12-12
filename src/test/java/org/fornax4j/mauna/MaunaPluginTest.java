@@ -180,6 +180,9 @@ class MaunaPluginTest {
             mauna.log(Level.WARNING, "a {0} went wrong", "thing");
             mauna.log(Level.SEVERE, "failed", new IllegalStateException("why"));
             mauna.log(Level.FINE, "detail");   // under the logger's level: not logged at all
+            // Fornax4j's own loggers share Mauna's prefix, org.fornax4j: theirs stay the server's to handle
+            Logger.getLogger("org.fornax4j.server.FornaxServer").log(Level.WARNING, "the server's own");
+            Logger.getLogger("org.fornax4j").log(Level.WARNING, "Fornax4j's own");
         } finally {
             log.remove();
         }

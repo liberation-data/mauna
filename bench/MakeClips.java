@@ -1,7 +1,7 @@
 ///usr/bin/env jbang "$0" "$@" ; exit $?
 //JAVA 22+
-//DEPS org.fornax4j:fornax-tts:0.3.10
-//DEPS org.fornax4j:fornax-natives-${natives:linux-x86_64-vulkan}:0.3.10
+//DEPS org.fornax4j:fornax-tts:0.4.0
+//DEPS org.fornax4j:fornax-natives-${natives:linux-x86_64-vulkan}:0.4.0
 //RUNTIME_OPTIONS --enable-native-access=ALL-UNNAMED
 import java.nio.file.Files;
 import java.nio.file.Path;

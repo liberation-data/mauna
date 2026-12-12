@@ -15,6 +15,9 @@ against Fornax4j 0.4.0; nothing else changes.
   ([#5](https://github.com/liberation-data/mauna/issues/5)).
 - Code that uses Mauna's classes from Java changes its imports from `org.liberationdata.mauna` to
   `org.fornax4j.mauna`. The `mauna` command, its settings and its HTTP and WebSocket API are unchanged.
+- Mauna's log lines are now under `org.fornax4j.mauna`, so a level set for `org.liberationdata.mauna` in a logging
+  configuration goes under `org.fornax4j.mauna`, and one set for `org.fornax4j` (Fornax4j's own) applies to Mauna's
+  too.
 
 ## 0.1.0
 
