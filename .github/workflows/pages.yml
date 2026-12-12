@@ -1,0 +1,48 @@
+# Publishes the one-page site (site/) to GitHub Pages, where it is served under /mauna/ on the Liberation Data site.
+# The site is plain HTML with no build step. A pull request that touches it only checks it, without publishing.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'docs/brand/hero.jpg', '.github/workflows/pages.yml']
+  pull_request:
+    paths: ['site/**', 'docs/brand/hero.jpg', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publish at a time, never cut short; a pull request's check is cut short by its next push.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pages-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      # site/README.md: the site's hero is a copy of the README's, and the two stay the same.
+      - name: The site's hero matches docs/brand/hero.jpg
+        run: cmp site/hero.jpg docs/brand/hero.jpg
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
