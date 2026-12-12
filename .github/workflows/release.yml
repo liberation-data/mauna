@@ -1,7 +1,8 @@
 name: Release
 
 # Publishes Mauna to Maven Central (RELEASING.md). A v<version> tag builds and tests it, then waits in the `release`
-# environment for a maintainer's approval before the upload. A dry run (run by hand, the default there) builds, tests and
+# environment for a maintainer's approval before the upload, then makes the tag's GitHub release with the docs as
+# Markdown (scripts/docs-bundle.sh). A dry run (run by hand, the default there) builds, tests and
 # signs into a local repository with a key made for the run, and publishes nothing.
 
 on:
@@ -51,6 +52,22 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Build and test
         run: ./gradlew --no-daemon spotlessCheck build
+      # The docs as Markdown, which the publish job attaches to the release: built here, so a dry run checks them too.
+      - name: The docs download
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          scripts/docs-bundle.sh "$VERSION" "$RUNNER_TEMP/docs"
+          awk -v v="$VERSION" '$0 == "## " v {on=1; next} /^## / {on=0} on' CHANGELOG.md > "$RUNNER_TEMP/docs/notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/docs/notes.md" \
+            || { echo "::error::CHANGELOG.md has no entry for $VERSION (## $VERSION)"; exit 1; }
+          unzip -l "$RUNNER_TEMP/docs/mauna-docs-$VERSION.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs
+          path: ${{ runner.temp }}/docs
+          if-no-files-found: error
+          retention-days: 7
       # Signs every artifact as the upload will, with a key made for this run, into a local repository.
       - name: Sign into a local repository
         env:
@@ -89,6 +106,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: release
+    permissions:
+      contents: write   # the GitHub release, after the upload
     outputs:
       plugin_sha256: ${{ steps.sha.outputs.sha256 }}
     steps:
@@ -119,6 +138,24 @@ jobs:
             sha256sum build/libs/mauna-*-fornax-plugin.jar
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v8
+        with:
+          name: docs
+          path: ${{ runner.temp }}/docs
+      # After the upload, which can't be undone: a release whose files failed to attach is made again by running this
+      # job's steps from here by hand (RELEASING.md).
+      - name: The GitHub release, with the docs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cd "$RUNNER_TEMP/docs"
+          files=("mauna-docs-$VERSION.zip" "mauna-docs-$VERSION.zip.sha256" "mauna-docs-$VERSION.md" "mauna-docs-$VERSION.md.sha256")
+          sha256sum -c "mauna-docs-$VERSION.zip.sha256" "mauna-docs-$VERSION.md.sha256"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
+            || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "Mauna $VERSION" --notes-file notes.md
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
 
   # Central can take a while to serve a release: wait for the plugin jar there, and check it is the one uploaded, and
   # that the tag, built again, gives the same jar.

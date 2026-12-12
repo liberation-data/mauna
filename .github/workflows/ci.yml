@@ -27,6 +27,9 @@ jobs:
       # The release workflow's check of what it would upload
       - name: scripts/check-publication.sh
         run: scripts/check-publication-test.sh
+      # The docs download each release attaches, built from this tree
+      - name: scripts/docs-bundle.sh
+        run: scripts/docs-bundle-test.sh
 
   # Deepgram's own SDKs against Mauna, at the versions pinned in compat/.
   sdks:

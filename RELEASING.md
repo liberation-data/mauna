@@ -9,7 +9,7 @@ replace a version once it's there, so a release that goes wrong after the upload
 | 1 | **Version:** `gradle.properties` says the release's version (`0.2.0`, no `-SNAPSHOT`), and `CHANGELOG.md` has its entry, merged to main | CI is green on that commit |
 | 2 | **Dry run:** `gh workflow run release.yml --ref main` (a dry run by default) | it builds, tests and signs every artifact into a local repository with a key made for the run, checks them (`scripts/check-publication.sh`: the files, their signatures, the POM) and that the plugin jar builds again the same; its summary lists the artifacts and the plugin jar's SHA-256 |
 | 3 | **Tag:** push `v<version>` on that commit | the `build` job passes, checking the tag against `gradle.properties` |
-| 4 | **Upload:** a maintainer approves the `publish` job in the `release` environment | it uploads and releases through the Central Portal, and its summary gives the plugin jar's SHA-256 |
+| 4 | **Upload:** a maintainer approves the `publish` job in the `release` environment | it uploads and releases through the Central Portal, and its summary gives the plugin jar's SHA-256; then it makes the tag's GitHub release, its notes the version's `CHANGELOG.md` entry, with the docs download attached ([below](#the-docs-download)) |
 | 5 | **Check:** the `verify-central` job | Central serves the plugin jar, and it is the one uploaded and the tag's build, byte for byte |
 | 6 | **Next:** main goes to the next `-SNAPSHOT` | |
 
@@ -22,3 +22,16 @@ Once, before the first release: the group (`gradle.properties`) is a namespace v
 `SIGNING_KEY` is the ASCII-armoured secret key (`gpg --armor --export-secret-keys <key id>`), and its public key is on a
 key server Central reads, such as keys.openpgp.org, as Central refuses signatures it can't check.
 A run by hand that isn't a dry run must be on a `v*` tag; it publishes as a tag's push does.
+
+## The docs download
+
+Each release attaches Mauna's docs as Markdown, for people who give a project's docs to an assistant:
+`mauna-docs-<version>.zip` (the README, the pages in `docs/` and the changelog, at their paths in the repository) and
+`mauna-docs-<version>.md` (the same pages in one file), each with a `.sha256` that `sha256sum -c` checks.
+`scripts/docs-bundle.sh <version> <out dir>` makes them, the same bytes each time; the build job runs it, so a dry run
+checks them too, and fails if `CHANGELOG.md` has no `## <version>` entry for the release's notes. It also makes
+`llms.txt` and `llms-full.txt` for the Mauna page to serve: run it at the release's tag.
+
+If the upload to Central passed but the GitHub release step failed, make the release by hand from the run's `docs`
+artifact: `gh release create v<version> --verify-tag --title "Mauna <version>" --notes-file notes.md`, then
+`gh release upload v<version> mauna-docs-<version>.*`.
