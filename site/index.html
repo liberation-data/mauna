@@ -67,9 +67,10 @@ a{color:#2f8f72}a:hover{color:#1f6b55}
 <div style="max-width: 860px; margin: 0 auto; text-align: center">
 <p style="margin: 0; font-size: 13px; letter-spacing: 2.5px; text-transform: uppercase; color: #8a5a1c; font-weight: 700">Bedrock</p>
 <h2 style="margin: 12px 0 0; font-size: 42px; line-height: 1.15">The voice stays in the mountain.</h2>
-<p style="margin: 12px 0 0; font-size: 20px; color: #2f8f72; font-weight: 500">Audio never leaves the machine that hears it.</p>
-<p style="margin: 18px 0 0; font-size: 18px; line-height: 1.6; color: #444c4f">Mauna gives voice apps live transcription and speech from models running on your own GPU: words while the person is still talking, the end of each utterance, replies that start before they are finished, and cut short when someone talks over them.</p>
-<p style="margin: 14px 0 0; font-size: 18px; line-height: 1.6; color: #444c4f">It runs as a plugin inside a Fornax4j server, with the models it already has loaded, so there is no second copy on the GPU. It runs on its own too.</p>
+<p style="margin: 12px 0 0; font-size: 20px; color: #23705a; font-weight: 500">Your voice. Your hardware. Your rules.</p>
+<p style="margin: 18px 0 0; font-size: 18px; line-height: 1.6; color: #444c4f">Mauna brings real-time speech recognition and synthesis to your own infrastructure. Live transcription, natural turn-taking, streaming speech and interruption handling. Everything you need to build voice experiences that feel like conversation, not a sequence of requests.</p>
+<p style="margin: 14px 0 0; font-size: 18px; line-height: 1.6; color: #444c4f">Powered by open models running on your GPU. Deploy Mauna as a standalone server or alongside Fornax4j, sharing models already loaded in GPU memory.</p>
+<p style="margin: 18px 0 0; font-size: 18px; font-weight: 700; color: #22282b">No cloud required.</p>
 </div>
 </section>
 
@@ -78,17 +79,21 @@ a{color:#2f8f72}a:hover{color:#1f6b55}
 <article style="background: #fff; border: 1px solid #e2d9c9; border-radius: 16px; padding: 28px">
 <svg width="34" height="34" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#2f8f72" stroke-width="1.8" stroke-linecap="round"><path d="M3 12h3l2-6 3 12 3-9 2 3h5"/></svg>
 <h3 style="margin: 14px 0 0; font-size: 22px">Realtime</h3>
-<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Partial words as they firm up, endpointing that knows when you have stopped, and speech streamed sentence by sentence. First audio in about 140 ms on a Radeon 8060S, once the model is loaded.*</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Listen while people speak. Know when they’ve finished. Respond naturally, and yield when interrupted.</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">First audio in around 140&nbsp;ms on a Radeon 8060S, with the model already loaded.*</p>
 </article>
 <article style="background: #fff; border: 1px solid #e2d9c9; border-radius: 16px; padding: 28px">
 <svg width="34" height="34" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#2f8f72" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h11M4 7l3-3M4 7l3 3M20 17H9m11 0-3-3m3 3-3 3"/></svg>
 <h3 style="margin: 14px 0 0; font-size: 22px">Drop-in</h3>
-<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Speaks the Deepgram protocol today, the first of its compatibility layers: listen, speak and pre-recorded, tested with Deepgram’s SDKs. Change one URL; keep your code.</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Mauna speaks the Deepgram protocol today, the first of its compatibility layers: live transcription, pre-recorded transcription and speech synthesis, tested against Deepgram’s own SDKs.</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Keep your code. Change a URL. Run it yourself.</p>
 </article>
 <article style="background: #fff; border: 1px solid #e2d9c9; border-radius: 16px; padding: 28px">
 <svg width="34" height="34" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#2f8f72" stroke-width="1.8" stroke-linejoin="round"><path d="M3 20 10 8l4 6 3-4 4 10Z"/></svg>
 <h3 style="margin: 14px 0 0; font-size: 22px">Yours</h3>
-<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Open models, your hardware, and it works offline. Short-lived scoped keys for browsers, per-user keys with limits, and many sessions at once.</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Open models. Complete control.</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Run offline or within your own private infrastructure. Serve many sessions at once with scoped browser credentials and per-user API keys.</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Your conversations stay yours.</p>
 </article>
 </div>
 </section>
@@ -117,16 +122,20 @@ socket.onmessage = (e) =&gt; {
 <section id="how" style="padding: 80px 24px">
 <div style="max-width: 1000px; margin: 0 auto">
 <p style="margin: 0; text-align: center; font-size: 13px; letter-spacing: 2.5px; text-transform: uppercase; color: #8a5a1c; font-weight: 700">Strata</p>
-<h2 style="margin: 12px 0 36px; text-align: center; font-size: 38px">Layer on layer, down to the GPU.</h2>
+<h2 style="margin: 12px 0 0; text-align: center; font-size: 38px">Deep roots. Short paths.</h2>
+<p style="margin: 12px 0 32px; text-align: center; font-size: 20px; color: #23705a; font-weight: 500">One server. Shared models. In-process inference.</p>
 <div style="display: flex; flex-direction: column; border-radius: 18px; overflow: hidden; border: 1px solid #d6cbb7">
-<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; padding: 22px 28px; background: #efe6d6"><strong style="font-size: 18px; min-width: 200px">Your app</strong><span style="flex: 1 1 300px; color: #444c4f; font-size: 16px">Browser, phone or server, using an SDK it already speaks (Deepgram’s, today) or plain WebSockets.</span></div>
-<div style="padding: 22px 28px; background: #c9a877">
-<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline"><strong style="font-size: 18px; min-width: 200px">Fornax4j server</strong><span style="flex: 1 1 300px; color: #2a2620; font-size: 16px">Holds the models and the GPU's memory budget, for every app that uses it.</span></div>
-<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; margin-top: 16px; padding: 18px 22px; border-radius: 12px; background: #e3d4bb"><strong style="font-size: 18px; min-width: 178px">Mauna, a plugin</strong><span style="flex: 1 1 280px; color: #3b3f3c; font-size: 16px">The protocol: listen and speak sockets, pre-recorded transcription, scoped keys, sessions.</span></div>
-<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; margin-top: 10px; padding: 18px 22px; border-radius: 12px; background: #d8bf95"><strong style="font-size: 18px; min-width: 178px">Fornax4j engines</strong><span style="flex: 1 1 280px; color: #2a2620; font-size: 16px">Streaming transcription and sentence-streamed speech, in-process on the JVM.</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline; padding: 16px 24px; background: #efe6d6"><strong style="font-size: 17px; min-width: 190px">Your application</strong><span style="flex: 1 1 300px; line-height: 1.5; color: #444c4f; font-size: 16px">Browser, mobile or server. Connect using Deepgram’s SDKs or plain WebSockets.</span></div>
+<div style="padding: 16px 24px 20px; background: #c9a877">
+<div style="display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline"><strong style="font-size: 17px; min-width: 190px">Fornax4j server</strong><span style="flex: 1 1 300px; line-height: 1.5; color: #2a2620; font-size: 16px">One runtime managing models, inference and GPU memory across applications.</span></div>
+<div role="group" aria-label="Inside one Fornax4j server process" style="margin-top: 14px; padding: 12px; border-radius: 14px; border: 1.5px dashed rgba(42,38,32,.35); display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px">
+<div style="padding: 14px 18px; border-radius: 10px; background: #e3d4bb"><strong style="font-size: 17px; color: #22282b">Mauna</strong><p style="margin: 6px 0 0; font-size: 15px; line-height: 1.5; color: #3b3f3c">Real-time voice APIs, live and pre-recorded transcription, streaming speech, authentication and session management.</p></div>
+<div style="padding: 14px 18px; border-radius: 10px; background: #e3d4bb"><strong style="font-size: 17px; color: #22282b">Fornax4j engines</strong><p style="margin: 6px 0 0; font-size: 15px; line-height: 1.5; color: #3b3f3c">Streaming inference, in-process on the JVM. Shared models, no duplicate weights.</p></div>
 </div>
-<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; padding: 22px 28px; background: #5a6662; color: #f4efe6"><strong style="font-size: 18px; min-width: 200px">Your GPU</strong><span style="flex: 1 1 300px; font-size: 16px">Vulkan (AMD, Intel, NVIDIA) or Metal, through Fornax4j. The weights stay loaded between calls.</span></div>
 </div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline; padding: 16px 24px; background: #5a6662; color: #f4efe6"><strong style="font-size: 17px; min-width: 190px">Your GPU</strong><span style="flex: 1 1 300px; line-height: 1.5; font-size: 16px">AMD, Intel and NVIDIA through Vulkan. Apple Silicon through Metal. Models stay loaded between calls, and unload after 15 idle minutes.</span></div>
+</div>
+<p style="margin: 18px 0 0; text-align: center; font-size: 17px; color: #444c4f">No separate inference service. No unnecessary network hops.</p>
 <h3 style="margin: 44px 0 0; font-size: 24px">Two ways to run it</h3>
 <div style="margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px">
 <div style="background: #fff; border: 1px solid #e2d9c9; border-radius: 14px; padding: 22px 24px"><strong style="font-size: 17px">In a Fornax4j server</strong><p style="margin: 8px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Listed in a Fornax4j server’s plugins file, Mauna speaks and listens with the models the server already has loaded, on a listener of its own.</p></div>
