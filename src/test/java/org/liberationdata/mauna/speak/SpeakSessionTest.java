@@ -554,6 +554,44 @@ class SpeakSessionTest {
     }
 
     @Test
+    void aChunkAtAnotherRateAfterAGoodOneClosesWith1011AndStopsTheSpeech() throws Exception {
+        SpeakSession s = open();
+        s.text(speak("One. Two."));
+        s.text("{\"type\":\"Flush\"}");
+        FakeSpeech sp = speech(0);
+        sp.chunk(audio(2400));
+        sp.chunk(new Audio(new float[10], 22050));
+        assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
+        assertTrue(sink.closeReason.contains("22050 Hz"), sink.closeReason);
+        assertTrue(sp.future.isCancelled(), "the engine's call goes on");
+        assertEquals(List.of("Metadata", "audio"), sink.kinds());
+        assertEquals(1, stats.snapshot().get("stats").get(0).get("failed").asInt());
+    }
+
+    @Test
+    void aStreamedFlushsAudioIsSummedOverItsChunksAndItsFirstAudioTimedOnce() throws Exception {
+        SpeakSession s = open();
+        s.text(speak("One. Two."));
+        s.text("{\"type\":\"Flush\"}");
+        FakeSpeech sp = speech(0);
+        nanos.set(100_000_000);
+        sp.chunk(audio(12000));
+        nanos.set(300_000_000);
+        sp.chunk(audio(12000));
+        nanos.set(400_000_000);
+        sp.done();
+        sink.await(4);
+        assertEquals(List.of("Metadata", "audio", "audio", "Flushed"), sink.kinds());
+        JsonNode firstAudio = stats.snapshot().get("latency").get(0);
+        assertEquals(1, firstAudio.get("count").asInt());
+        assertEquals(100, firstAudio.get("ms").get("p50").asDouble(), 1e-6);
+        JsonNode speak = stats.snapshot().get("stats").get(0);
+        assertEquals(1.0, speak.get("audio_seconds").asDouble(), 1e-6);
+        assertEquals(400, speak.get("engine_ms").get("p50").asDouble(), 1e-6);
+        assertEquals(0.4, speak.get("rtf").get("p50").asDouble(), 1e-6);
+    }
+
+    @Test
     void theRateAskedForIsTheRateTheEngineIsAskedFor() throws Exception {
         SpeakSession s = new SpeakSession(engines, "kokoro", "af_heart",
                 SpeakParams.of(Map.of("encoding", List.of("linear16"), "sample_rate", List.of("16000"))), sink, stats,

@@ -2,9 +2,8 @@
 
 Mauna's live speech to text and text to speech sit on two Fornax4j library features:
 [fornax4j#679](https://github.com/liberation-data/fornax4j/issues/679) (streaming transcription) and
-[fornax4j#680](https://github.com/liberation-data/fornax4j/issues/680) (streamed speech). This page records the shape
-agreed for them, and how Mauna maps Deepgram's listen and speak messages onto it. Names may shift in review; the
-behaviour is what's agreed.
+[fornax4j#680](https://github.com/liberation-data/fornax4j/issues/680) (streamed speech). This page records their shape,
+and how Mauna maps Deepgram's listen and speak messages onto it.
 
 Both follow Fornax4j's existing style: events go to a `Consumer` callback, and work started off the calling thread is a
 `CompletableFuture` that cancels the work when it is cancelled (as `Chat.chatAsync` does).
@@ -65,8 +64,11 @@ CompletableFuture<Void> speakAsync(String text, String voice, float speed, int s
 record SpeechChunk(float[] samples, int sampleRate, String text)   // text: the sentence or piece it speaks
 ```
 
-- **Pieces.** The text is split at sentence ends, and a long first sentence also at a clause (comma, semicolon) past
-  about 60 characters, so the first audio comes quickly.
+- **Pieces.** The text is split at sentence ends, and a first sentence over 60 characters also at its first clause at
+  least 15 characters in, so the first audio comes quickly.
+- **Failures.** A call Fornax4j refuses (blank or overlong text, a speed or rate out of range) throws before anything is
+  spoken; a failure part-way fails the future with the exception itself. Mauna tells both as it tells `speak`'s, and an
+  exception its own callback throws fails the call as it is.
 - **Rate.** `sampleRate` is the rate wanted out; 0 means the model's own. The engine resamples each chunk. Kokoro's own
   rate is 24 kHz.
 - **Cancel.** `cancel(true)` on the future: no `onChunk` call comes after it returns. The engine stops at its next piece
@@ -94,8 +96,8 @@ same code ([fornax4j-plugin.md](fornax4j-plugin.md) says how to run it). The plu
 
 ## From a remote Fornax4j server
 
-Called through a `RemoteServer`, `listen` and `speakAsync` throw `UnsupportedByServerException` until the server has a
-streaming route. Mauna runs them in-process.
+Called through a `RemoteServer`, `listen` throws `UnsupportedByServerException` until the server has a streaming
+route; `speakAsync` streams through the server's own (`stream_format: "sse"`). Mauna runs them in-process.
 
 ## How Mauna maps Deepgram's messages
 
@@ -130,8 +132,8 @@ Clients rely on `speech_final` as the fast path, arriving about `endpointing` af
 | Deepgram | Mauna |
 |---|---|
 | `Speak` (text, possibly in pieces) | Appended to the socket's pending text |
-| `Flush` | `speakAsync` on the pending text; `Flushed` is sent when it completes. Text over the speaker's limit (4096 characters for `Speaker.speak`) is split at sentence ends into calls made one after another |
-| `Clear` | Cancels the call in flight, drops pending text, sends `Cleared` |
+| `Flush` | `speakAsync` on the pending text, each chunk sent as it is spoken; `Flushed` is sent once the last chunk's audio is written. Text over the speaker's limit (4096 characters for `Speaker.speak`) is split at sentence ends into calls made one after another |
+| `Clear` | Cancels the call in flight (no audio of it comes after), drops pending text, sends `Cleared` |
 | `Close` | Speaks what is left, as Deepgram does: waiting flushes (each answered with `Flushed`), then unflushed text (no `Flushed`); then closes |
 | `encoding=linear16`, `sample_rate` | Chunks as 16-bit PCM at `sampleRate` |
 | `speed` | `speakAsync`'s `speed` |
