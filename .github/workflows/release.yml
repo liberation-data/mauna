@@ -1,0 +1,130 @@
+name: Release
+
+# Publishes Mauna to Maven Central (RELEASING.md). A v<version> tag builds and tests it, then waits in the `release`
+# environment for a maintainer's approval before the upload. A dry run (run by hand, the default there) builds, tests and
+# signs into a local repository with a key made for the run, and publishes nothing.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build, test and sign locally only; publish nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6
+      # The version is gradle.properties' own: a release one, and the tag's, for a tag.
+      - name: Version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^version=//p' gradle.properties)
+          case "$version" in *-SNAPSHOT|'') echo "::error::gradle.properties' version is '$version', not a release"; exit 1;; esac
+          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "v$version" ]; then
+            echo "::error::the tag is $REF_NAME, but gradle.properties says $version"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build and test
+        run: ./gradlew --no-daemon spotlessCheck build
+      # Signs every artifact as the upload will, with a key made for this run, into a local repository.
+      - name: Sign into a local repository
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --quiet --pinentry-mode loopback --passphrase dry-run \
+            --quick-gen-key "Mauna release check <release-check@invalid>" ed25519 sign 1d
+          ORG_GRADLE_PROJECT_signingInMemoryKey="$(gpg --batch --pinentry-mode loopback --passphrase dry-run --armor --export-secret-keys)" \
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword=dry-run \
+            ./gradlew --no-daemon publishToMavenLocal -Dmaven.repo.local="$RUNNER_TEMP/m2"
+          {
+            echo '### Artifacts'
+            echo '```'
+            (cd "$RUNNER_TEMP/m2" && find . -path '*/mauna/*' -type f | sort)
+            echo '```'
+            echo '### The plugin jar'
+            echo '```'
+            sha256sum build/libs/mauna-*-fornax-plugin.jar
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - name: Publish to Maven Central
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.CENTRAL_PORTAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.CENTRAL_PORTAL_PASSWORD }}
+        run: ./gradlew --no-daemon publishAndReleaseToMavenCentral
+      - name: The plugin jar's SHA-256
+        run: |
+          {
+            echo '### The plugin jar, as uploaded'
+            echo '```'
+            sha256sum build/libs/mauna-*-fornax-plugin.jar
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Central can take a while to serve a release: wait for the plugin jar there, and check it is the one uploaded.
+  verify-central:
+    needs: [build, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - name: Build the plugin jar from the tag
+        run: ./gradlew --no-daemon pluginJar
+      - name: Wait for it on Maven Central and compare
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          group=$(sed -n 's/^group=//p' gradle.properties)
+          url="https://repo1.maven.org/maven2/${group//.//}/mauna/$VERSION/mauna-$VERSION-fornax-plugin.jar"
+          for i in $(seq 1 40); do
+            if curl -sfL --retry 3 -o central.jar "$url"; then break; fi
+            echo "not on Central yet ($i)"; sleep 120
+          done
+          [ -f central.jar ] || { echo "::error::$url wasn't served within 80 minutes"; exit 1; }
+          sha256sum central.jar build/libs/mauna-$VERSION-fornax-plugin.jar
+          [ "$(sha256sum < central.jar)" = "$(sha256sum < build/libs/mauna-$VERSION-fornax-plugin.jar)" ] \
+            || { echo "::error::Central's plugin jar differs from the tag's build"; exit 1; }
+          { echo '### On Maven Central'; echo "$url"; echo '```'; sha256sum central.jar; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

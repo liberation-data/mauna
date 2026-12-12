@@ -1,10 +1,16 @@
 // Mauna: realtime voice on your own hardware, over an API compatible with Deepgram's, on Fornax4j.
 
+import com.vanniktech.maven.publish.JavaLibrary
+import com.vanniktech.maven.publish.JavadocJar
+import com.vanniktech.maven.publish.SourcesJar
+
 plugins {
     id 'java'
     id 'application'
     // The format check: ./gradlew spotlessCheck, run in CI; ./gradlew spotlessApply fixes what it finds
     id 'com.diffplug.spotless' version '8.11.0'
+    // Publishing to Maven Central (RELEASING.md): signed, through the Central Portal
+    id 'com.vanniktech.maven.publish' version '0.37.0'
 }
 
 repositories { mavenCentral() }
@@ -172,6 +178,62 @@ def pluginJar = tasks.register('pluginJar', Jar) {
     }
 }
 tasks.named('assemble') { dependsOn pluginJar }
+
+// Maven Central (RELEASING.md): Mauna's jar with its sources and javadoc, and the plugin jar as its fornax-plugin
+// classifier, which is what a Fornax4j server is given. All signed; the release workflow gives the key and the Central
+// Portal's credentials as ORG_GRADLE_PROJECT_ variables. The group (gradle.properties) is a namespace verified on
+// Central.
+mavenPublishing {
+    configure(new JavaLibrary(new JavadocJar.Javadoc(), new SourcesJar.Sources()))
+    publishToMavenCentral()
+    signAllPublications()
+    coordinates(project.group.toString(), 'mauna', project.version.toString())
+    pom {
+        name = 'Mauna'
+        description = "Realtime voice on your own hardware: live speech to text and text to speech over an API " +
+                "compatible with Deepgram's, on Fornax4j. The fornax-plugin jar is Mauna as a Fornax4j server plugin."
+        inceptionYear = '2026'
+        url = 'https://github.com/liberation-data/mauna'
+        licenses {
+            license {
+                name = 'The Apache License, Version 2.0'
+                url = 'https://www.apache.org/licenses/LICENSE-2.0.txt'
+                distribution = 'repo'
+            }
+        }
+        developers {
+            developer {
+                id = 'jasperblues'
+                name = 'Jasper Blues'
+                url = 'https://github.com/jasperblues'
+            }
+        }
+        // fornax-api is compileOnly, as the Fornax4j server Mauna runs in brings its own: say so, and at which version
+        withXml {
+            def deps = asNode().dependencies[0] ?: asNode().appendNode('dependencies')
+            def api = deps.appendNode('dependency')
+            api.appendNode('groupId', 'org.fornax4j')
+            api.appendNode('artifactId', 'fornax-api')
+            api.appendNode('version', fornaxVersion)
+            api.appendNode('scope', 'provided')
+        }
+        scm {
+            url = 'https://github.com/liberation-data/mauna'
+            connection = 'scm:git:https://github.com/liberation-data/mauna.git'
+            developerConnection = 'scm:git:ssh://git@github.com/liberation-data/mauna.git'
+        }
+    }
+}
+publishing {
+    publications.withType(MavenPublication).configureEach { artifact(pluginJar) }
+}
+// The same jars from the same commit, byte for byte, so the plugin jar's SHA-256 can be checked against a build of the tag
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+// Javadoc's checks but one: the records and small types document their parts in their own comment, not with @param
+tasks.named('javadoc', Javadoc) { options.addBooleanOption('Xdoclint:all,-missing', true) }
 
 // Mauna in a real Fornax4j server (src/pluginTest): loaded from the plugin jar, and given to the server the mauna
 // command embeds. A source set of its own: the server brings Fornax4j's engines, which the unit tests keep off their

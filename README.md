@@ -110,7 +110,8 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 
 ### In a Fornax4j server
 
-`./gradlew pluginJar` builds `build/libs/mauna-<version>-fornax-plugin.jar` (`./gradlew build` does too): Mauna as a
+The plugin jar is on Maven Central, as the `fornax-plugin` classifier of `com.liberation-data:mauna`, and
+`./gradlew pluginJar` builds it as `build/libs/mauna-<version>-fornax-plugin.jar` (`./gradlew build` does too): Mauna as a
 plugin for a Fornax4j server, which a server's operator lists in its plugins file with the jar's SHA-256. Mauna then
 speaks and listens with the server's models, on a listener of its own, loopback unless the plugins file says
 otherwise. Its settings are the plugins file's `plugin.mauna.NAME` lines, under the variables' names above
