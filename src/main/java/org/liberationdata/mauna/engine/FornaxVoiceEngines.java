@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -22,6 +23,7 @@ import org.liberationdata.fornax.api.ServerRefusedException;
 import org.liberationdata.fornax.api.ServerUnreachableException;
 import org.liberationdata.fornax.api.Speaker;
 import org.liberationdata.fornax.api.Speech;
+import org.liberationdata.fornax.api.SpeechChunk;
 import org.liberationdata.fornax.api.Transcriber;
 import org.liberationdata.fornax.api.Transcription;
 import org.liberationdata.fornax.api.UnexpectedReplyException;
@@ -103,6 +105,50 @@ public final class FornaxVoiceEngines implements VoiceEngines {
         });
     }
 
+    /**
+     * Streamed speech on Fornax4j's {@link Speaker#speakAsync}: a chunk a sentence (a long first sentence cut at a
+     * clause), each handed on as Mauna's audio on Fornax4j's callback thread, at the rate asked for, as {@link #speak}
+     * gives it. Its failures, a call refused before anything is spoken or a failure part-way, are told as
+     * {@link #speak}'s are; an exception {@code onChunk} throws fails the future as it is, being the caller's and not
+     * Fornax4j's. Cancelling the future cancels Fornax4j's call, which drops the sentence being spoken.
+     */
+    @Override
+    public CompletableFuture<Void> speakStream(String model, String text, String voice, float speed, int sampleRate,
+            Consumer<Audio> onChunk) {
+        Objects.requireNonNull(onChunk, "onChunk");
+        Asked asked = Asked.speaking(model);
+        Delivery delivery = new Delivery();
+        Consumer<SpeechChunk> handOn = chunk -> delivery.deliver(() -> {
+            try {
+                onChunk.accept(new Audio(chunk.samples(), chunk.sampleRate()));
+            } catch (RuntimeException | Error e) {
+                // Failed first, as it is: Fornax4j fails its own future with it too, which would tell it as a refusal.
+                delivery.completeExceptionally(e);
+                throw e;
+            }
+        });
+        CompletableFuture<Void> speaking;
+        try {
+            speaking = call(asked, () -> speakers.apply(model).speakAsync(text, voice, speed, sampleRate, handOn));
+        } catch (RuntimeException | Error e) {
+            // Refused before anything was spoken: told through the future, as the seam tells every failure. An Error
+            // too (a native library failing to link, say), as the default speakStream tells it.
+            delivery.completeExceptionally(e);
+            return delivery;
+        }
+        speaking.whenComplete((ok, failure) -> {
+            if (failure == null) {
+                delivery.complete(null);
+            } else if (!delivery.isDone()) {
+                Throwable cause = failure instanceof CompletionException && failure.getCause() != null
+                        ? failure.getCause() : failure;
+                delivery.completeExceptionally(cause instanceof RuntimeException r ? failure(asked, r) : cause);
+            }
+        });
+        delivery.cancels(speaking);
+        return delivery;
+    }
+
     /** Fornax4j's transcription as Mauna's: a word's probability where the model gives one, else none. */
     private static Transcript transcript(Transcription t) {
         return new Transcript(t.text(), t.language(), t.words().stream()
@@ -137,30 +183,36 @@ public final class FornaxVoiceEngines implements VoiceEngines {
     }
 
     /**
-     * Runs a call into Fornax4j, turning the failures it documents into {@link EngineException}s. Fornax4j's own
-     * exceptions extend {@link IllegalArgumentException} and {@link IllegalStateException}, so the specific ones are
-     * caught before those. A refusal the client can fix is told in {@code asked}'s words; Fornax4j's go to the log,
-     * below ERROR, as a client's mistake is no fault of the server's. A refusal where {@code asked} has no words is
-     * none the client can fix, so {@code FAILED}.
+     * Runs a call into Fornax4j, turning the failures it documents into {@link EngineException}s ({@link #failure}).
      */
     private static <T> T call(Asked asked, Supplier<T> work) {
         try {
             return work.get();
-        } catch (UnknownModelException e) {
-            throw refusal(EngineException.Reason.UNKNOWN_MODEL, asked.unknown(), e);
-        } catch (NoRoomException e) {
-            throw new EngineException(EngineException.Reason.NO_ROOM, e.getMessage(), e);
-        } catch (NotLoadedException e) {
-            throw new EngineException(EngineException.Reason.NOT_LOADED, e.getMessage(), e);
-        } catch (ModelFailedException | ServerFailedException | ServerRefusedException | ServerUnreachableException
-                 | UnexpectedReplyException e) {
-            throw new EngineException(EngineException.Reason.FAILED, e.getMessage(), e);
-        } catch (ModelRefusedException | UnsupportedCapabilityException e) {
-            // A model of another kind (a speech model named to transcribe): the name is wrong, not the audio.
-            throw refusal(EngineException.Reason.UNKNOWN_MODEL, asked.refused(), e);
-        } catch (IllegalArgumentException e) {
-            throw refusal(EngineException.Reason.BAD_REQUEST, asked.bad(), e);
+        } catch (RuntimeException e) {
+            throw failure(asked, e);
         }
+    }
+
+    /**
+     * A failure of Fornax4j's as Mauna's: one it documents as an {@link EngineException}, anything else as it is.
+     * Fornax4j's own exceptions extend {@link IllegalArgumentException} and {@link IllegalStateException}, so the
+     * specific ones come before those. A refusal the client can fix is told in {@code asked}'s words; Fornax4j's go to
+     * the log, below ERROR, as a client's mistake is no fault of the server's. A refusal where {@code asked} has no
+     * words is none the client can fix, so {@code FAILED}. Thrown or failing a future, a failure is told alike.
+     */
+    private static RuntimeException failure(Asked asked, RuntimeException e) {
+        return switch (e) {
+            case UnknownModelException u -> refusal(EngineException.Reason.UNKNOWN_MODEL, asked.unknown(), u);
+            case NoRoomException n -> new EngineException(EngineException.Reason.NO_ROOM, n.getMessage(), n);
+            case NotLoadedException n -> new EngineException(EngineException.Reason.NOT_LOADED, n.getMessage(), n);
+            case ModelFailedException _, ServerFailedException _, ServerRefusedException _, ServerUnreachableException _,
+                 UnexpectedReplyException _ -> new EngineException(EngineException.Reason.FAILED, e.getMessage(), e);
+            // A model of another kind (a speech model named to transcribe): the name is wrong, not the audio.
+            case ModelRefusedException _, UnsupportedCapabilityException _ ->
+                    refusal(EngineException.Reason.UNKNOWN_MODEL, asked.refused(), e);
+            case IllegalArgumentException r -> refusal(EngineException.Reason.BAD_REQUEST, asked.bad(), r);
+            default -> e;
+        };
     }
 
     /**

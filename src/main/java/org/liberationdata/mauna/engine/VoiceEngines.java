@@ -2,13 +2,14 @@ package org.liberationdata.mauna.engine;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
 /**
  * The speech engines Mauna serves from: what models there are, whole-clip transcription, and speech. Thread-safe.
  *
- * <p>{@link #listen} is Fornax4j's live transcription ({@code Transcriber.listen}). Streamed speech joins this
- * interface the same way.
+ * <p>{@link #listen} is Fornax4j's live transcription ({@code Transcriber.listen}), and {@link #speakStream} its
+ * streamed speech ({@code Speaker.speakAsync}).
  *
  * <p>Every failure the caller can act on is an {@link EngineException} whose {@link EngineException.Reason} says which;
  * anything else is a bug.
@@ -50,11 +51,11 @@ public interface VoiceEngines {
     /**
      * Speaks {@code text}, handing its audio to {@code onChunk} as it is made, in order, on one thread. The future
      * completes after the last chunk; cancelling it stops the speech, and no chunk comes after {@code cancel} returns.
-     * Failures complete it exceptionally with an {@link EngineException}. Each chunk comes at {@code sampleRate}, as
-     * {@link #speak}'s audio does.
+     * Failures complete it exceptionally with an {@link EngineException}; an exception {@code onChunk} throws, with that
+     * exception as it is, and stops the speech. Each chunk comes at {@code sampleRate}, as {@link #speak}'s audio does.
      *
-     * <p>An engine that can't stream hands the whole text's audio as one chunk, as Fornax4j's does until it streams
-     * speech: correct, only slower to the first sound.
+     * <p>By default the whole text's audio comes as one chunk, for an engine that can't stream: correct, only slower to
+     * the first sound.
      */
     default CompletableFuture<Void> speakStream(String model, String text, String voice, float speed, int sampleRate,
             Consumer<Audio> onChunk) {
@@ -72,16 +73,38 @@ public interface VoiceEngines {
         return delivery;
     }
 
-    /** A future whose {@code cancel} waits for a chunk being handed over, so none comes after it returns. */
+    /**
+     * A future whose {@code cancel} waits for a chunk being handed over, so none comes after it returns; and then
+     * cancels the engine's own call ({@link #cancels}), outside its lock: that call's cancel may wait for a chunk the
+     * engine is giving, which waits for this lock.
+     */
     final class Delivery extends CompletableFuture<Void> {
+        private volatile Future<?> call;
+
         /** Hands over a chunk unless cancelled. */
         public synchronized void deliver(Runnable handOver) {
             if (!isDone()) handOver.run();
         }
 
+        /**
+         * Makes cancelling this cancel {@code call} too, the engine's call that hands this its chunks; at once if this
+         * is cancelled already.
+         */
+        public void cancels(Future<?> call) {
+            this.call = call;
+            if (isCancelled()) call.cancel(true);
+        }
+
         @Override
-        public synchronized boolean cancel(boolean mayInterruptIfRunning) {
-            return super.cancel(mayInterruptIfRunning);
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            boolean cancelled;
+            synchronized (this) {
+                cancelled = super.cancel(mayInterruptIfRunning);
+            }
+            // Outside the lock: an engine's cancel may wait for its callback, which may be waiting for the lock.
+            Future<?> c = call;
+            if (cancelled && c != null) c.cancel(mayInterruptIfRunning);
+            return cancelled;
         }
     }
 
