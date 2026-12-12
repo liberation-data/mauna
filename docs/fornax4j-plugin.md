@@ -27,8 +27,8 @@ Its entry point is `org.liberationdata.mauna.MaunaPlugin`, named in its
 ./gradlew pluginJar     # build/libs/mauna-<version>-fornax-plugin.jar; ./gradlew build makes it too
 ```
 
-The build is reproducible: the same commit gives the same jar, byte for byte, so its SHA-256 can be checked against
-the one on Central.
+The build is reproducible: the same commit, built with JDK 25 (the build's toolchain), gives the same jar, byte for
+byte, so its SHA-256 can be checked against the one on Central.
 
 It is one jar holding Mauna and the libraries it runs with (Jetty, Jackson, SLF4J and its binding to
 `java.util.logging`), as the server gives a plugin's class loader nothing but the JDK and Fornax4j's API. It doesn't
