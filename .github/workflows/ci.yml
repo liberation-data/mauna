@@ -24,6 +24,9 @@ jobs:
         run: ./gradlew --no-daemon spotlessCheck
       - name: Build and test
         run: ./gradlew --no-daemon build
+      # The release workflow's check of what it would upload
+      - name: scripts/check-publication.sh
+        run: scripts/check-publication-test.sh
 
   # Deepgram's own SDKs against Mauna, at the versions pinned in compat/.
   sdks:
