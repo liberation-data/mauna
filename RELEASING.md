@@ -37,4 +37,4 @@ If the upload to Central passed but the GitHub release step failed, don't rerun 
 version being on Central); make the release by hand from the run's `docs` artifact (`gh run download <run id> -n docs`,
 kept 7 days), or from `scripts/docs-bundle.sh <version> <out dir>` run at the tag, which gives the same files. In that
 folder: `gh release create v<version> --verify-tag --title "Mauna <version>" --notes-file notes.md`, unless the release
-is already there, then `gh release upload v<version> --clobber mauna-docs-<version>.*`.
+is already there, and then, either way, `gh release upload v<version> --clobber mauna-docs-<version>.*`.

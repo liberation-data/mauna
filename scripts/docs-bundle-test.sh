@@ -23,6 +23,10 @@ for p in $pages; do
 done
 cmp -s "$d/a/mauna-docs-$v.md" "$d/a/llms-full.txt" || fail "llms-full.txt isn't the one file"
 head -n 1 "$d/a/llms.txt" | grep -qx '# Mauna' || fail "llms.txt doesn't start with # Mauna"
+# every page in docs/ is one of them
+for p in "$here"/../docs/*.md; do
+    grep -qx "docs/$(basename "$p")" <<< "$pages" || fail "docs/$(basename "$p") isn't in docs-bundle.sh's pages"
+done
 
 # made again, later, elsewhere and with another umask, the files are the same
 sleep 1
