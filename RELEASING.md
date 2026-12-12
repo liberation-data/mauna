@@ -1,6 +1,6 @@
 # Releasing Mauna
 
-A release puts Mauna on Maven Central as `com.liberation-data:mauna:<version>`: its jar with sources and javadoc, and
+A release puts Mauna on Maven Central as `org.fornax4j:mauna:<version>`: its jar with sources and javadoc, and
 the plugin jar, Mauna as a Fornax4j server plugin, as the `fornax-plugin` classifier. All are signed. Central can't
 replace a version once it's there, so a release that goes wrong after the upload is fixed by the next patch version.
 

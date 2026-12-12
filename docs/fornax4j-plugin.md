@@ -14,10 +14,10 @@ server says where it binds, and holds it to the server's own request checks.
 
 ## The plugin jar
 
-Each release is on Maven Central as the `fornax-plugin` classifier of `com.liberation-data:mauna`:
+Each release is on Maven Central as the `fornax-plugin` classifier of `org.fornax4j:mauna`:
 
 ```
-https://repo1.maven.org/maven2/com/liberation-data/mauna/0.1.0/mauna-0.1.0-fornax-plugin.jar
+https://repo1.maven.org/maven2/org/fornax4j/mauna/0.1.0/mauna-0.1.0-fornax-plugin.jar
 ```
 
 Its entry point is `org.liberationdata.mauna.MaunaPlugin`, named in its
