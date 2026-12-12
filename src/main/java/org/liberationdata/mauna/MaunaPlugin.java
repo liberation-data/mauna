@@ -48,6 +48,8 @@ public final class MaunaPlugin implements ServerPlugin {
 
     private volatile Mauna mauna;
     private volatile ServerLog serverLog;
+    /** What {@link #start} threw, if it failed: see {@link #startFailure}. */
+    private volatile Throwable startFailure;
 
     @Override
     public String name() { return "mauna"; }
@@ -61,10 +63,19 @@ public final class MaunaPlugin implements ServerPlugin {
             Standalone.warnIfNoModels(fornax);
             mauna = Mauna.start(config, FornaxVoiceEngines.of(fornax), keys(ctx.auth()), origins(ctx.guard()));
         } catch (IOException | RuntimeException | Error e) {
+            startFailure = e;
             serverLog.remove();
             throw e;
         }
     }
+
+    /**
+     * What {@link #start} threw, if it failed, as Mauna threw it: the server wraps it in a failure of its own, naming
+     * the plugin, which {@code mauna} unwraps ({@link EmbeddedServer}) to say what to fix in Mauna's words and pick
+     * its exit status by it, as on its own, or throw an {@link Error} on as one, with its stack trace. Null if it hasn't
+     * failed.
+     */
+    Throwable startFailure() { return startFailure; }
 
     @Override
     public URI url() {

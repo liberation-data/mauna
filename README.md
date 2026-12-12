@@ -38,7 +38,7 @@ goals, not measurements.
 | Layer | What it does |
 |---|---|
 | Your app | Browser, phone or server, using Deepgram's SDKs or plain WebSockets |
-| Mauna | The protocol: listen and speak sockets, pre-recorded transcription, scoped keys, sessions. A plugin inside the Fornax4j server, or on its own |
+| Mauna | The protocol: listen and speak sockets, pre-recorded transcription, scoped keys, sessions. A plugin inside a Fornax4j server: yours, or the one `mauna` runs in its own process |
 | Fornax4j | Streaming transcription and sentence-streamed speech, in-process on the JVM |
 | Your GPU | Vulkan, Metal or CUDA, with the weights loaded between calls |
 
@@ -71,22 +71,37 @@ Mauna needs JDK 25 to build, and runs on Java 22 or later.
 ./gradlew run          # or ./gradlew installDist, then build/install/mauna/bin/mauna
 ```
 
-On its own, Mauna opens Fornax4j in-process and runs its models on this machine's GPU: Whisper and Qwen3-ASR to
-transcribe, Kokoro to speak, from the Hugging Face cache (`fornax pull` fetches them). The distribution carries
-Fornax4j's natives for the platform it's built on; `-Pmauna.natives=macos-aarch64-metal` (or
-`linux-x86_64-vulkan`) builds one for the other. Fornax4j's own `FORNAX_*` variables configure it as they do anywhere.
+`mauna` runs a Fornax4j server in its own process, with Mauna as its plugin, and runs the models on this machine's
+GPU: Whisper and Qwen3-ASR to transcribe, Kokoro to speak, from the Hugging Face cache. At start, it downloads only
+the models `MAUNA_LISTEN_MODEL` and `MAUNA_SPEAK_MODEL` name, when they are Fornax4j catalogue names
+(`whisper-base.en`, `kokoro`) not on disk yet, as `fornax pull` would, saying so in the log, and no other model.
+`HF_HUB_OFFLINE`, `HF_TOKEN` and the rest of the Hugging Face variables apply as they do to `fornax pull`, and a
+download that fails stops `mauna` with one line saying why (exit status 2, or 1 for a network failure or the Hub's rate limit, worth trying
+again). Any other model must be on disk already: `fornax pull` fetches one. The Fornax4j server's own API (`/v1`, as
+`fornax server` serves it) is there too, on `127.0.0.1` on a free port, which the log says, so it never takes the port
+of a `fornax server` of your own. It behaves as a `fornax server` started without options does: a request naming a
+model not on disk is refused rather than downloaded, and a model is downloaded only when a caller asks for it
+(`POST /v1/models/ID/download`). It needs `MAUNA_API_KEY` when that is set; otherwise any program on this machine can use it,
+chat, image and other models on disk included, as with a `fornax server` without keys. The distribution carries
+Fornax4j's natives for the platform it's built on; `-Pmauna.natives=macos-aarch64-metal` (or `linux-x86_64-vulkan`)
+builds one for the other. Fornax4j's own `FORNAX_*` variables configure its engines as they do anywhere, but not
+those only the `fornax` command reads: `FORNAX_API_KEY` and `FORNAX_KEYS_FILE` don't guard this server
+(`MAUNA_API_KEY` does), and it reads no `FORNAX_DATA_DIR`: its pins last until `mauna` stops.
+
+With `FORNAX_SERVER` set (or a model's own `FORNAX_MODEL_<ID>_SERVER`), Mauna runs instead over that remote Fornax4j
+server's models, on its own, with no server in its process.
 
 It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment variables change that:
 
 | Variable | Default | Means |
 |---|---|---|
-| `MAUNA_HOST` | `127.0.0.1` | The address to bind. Any address but loopback needs `MAUNA_API_KEY`. |
+| `MAUNA_HOST` | `127.0.0.1` | The address to bind. Any address but loopback needs `MAUNA_API_KEY`, which then opens the Fornax4j server in `mauna`'s process too: per-user keys alone are not enough there, as the server requires a key of its own for anything past loopback. Over a remote Fornax4j server (`FORNAX_SERVER`), per-user keys alone still do. |
 | `MAUNA_PORT` | `54155` | The port; `0` picks a free one. |
-| `MAUNA_API_KEY` | none | The master key, sent as `Authorization: Token <key>`. It mints short-lived tokens for clients (`POST /v1/auth/grant`, used as `Bearer <token>`), so a browser or device never holds the key. Without it, Mauna answers anyone on this machine. |
-| `MAUNA_LISTEN_MODEL` | the first loaded | The local model that transcribes for clients that name one of Deepgram's (`nova-3`). |
-| `MAUNA_SPEAK_MODEL` | the first loaded | The local model that speaks for clients that name one of Deepgram's voices (`aura-2-thalia-en`). |
+| `MAUNA_API_KEY` | none | The master key, sent as `Authorization: Token <key>`; the Fornax4j server in `mauna`'s process takes it too, as `Bearer <key>`. It mints short-lived tokens for clients (`POST /v1/auth/grant`, used as `Bearer <token>`), so a browser or device never holds the key. Without it, Mauna, and the Fornax4j server in `mauna`'s process, answer anyone on this machine. |
+| `MAUNA_LISTEN_MODEL` | the first loaded | The local model that transcribes for clients that name one of Deepgram's (`nova-3`). `mauna` downloads it at start if it is a Fornax4j catalogue name not on disk yet; any other must be on disk already. Unset, a model already on disk is used, and nothing is downloaded. |
+| `MAUNA_SPEAK_MODEL` | the first loaded | The local model that speaks for clients that name one of Deepgram's voices (`aura-2-thalia-en`). Downloaded at start as `MAUNA_LISTEN_MODEL` is. |
 | `MAUNA_SPEAK_VOICE` | the model's default | The voice it speaks in (`af_heart` for Kokoro). A client naming another local model gets that model's default; one naming `<model>-<voice>` gets that voice. |
-| `MAUNA_ALLOWED_ORIGINS` | none | Web origins whose pages may call, comma-separated (`http://localhost:5173`), or `*`. Mauna refuses any other page, since a page you visit could otherwise reach a server on your own machine. On loopback it also refuses a request addressed to any name but `localhost` or a loopback address. |
+| `MAUNA_ALLOWED_ORIGINS` | none | Web origins whose pages may call, comma-separated (`http://localhost:5173`), or `*`; the Fornax4j server in `mauna`'s process allows the same ones, so `*` lets any web page use Mauna and the embedded Fornax4j API. Mauna refuses any other page, since a page you visit could otherwise reach a server on your own machine. On loopback it also refuses a request addressed to any name but `localhost` or a loopback address. |
 | `MAUNA_DATA_DIR` | `$XDG_DATA_HOME/mauna`, else `~/.local/share/mauna` (Linux), `~/Library/Application Support/Mauna` (macOS), `%LOCALAPPDATA%\Mauna` (Windows) | Where Mauna keeps per-user keys and usage. One Mauna per data folder at a time: a second on the same folder, standalone or in a Fornax4j server, refuses to start, so give each its own, and so does one that can't write the folder. `mauna keys` works on a folder in use. |
 | `MAUNA_MAX_SOCKETS_PER_KEY` | `8` | How many sockets (listen and speak together) a per-user key may hold open at once, the tokens it minted included. One more is refused with HTTP 429 before the upgrade. The server logs a warning naming the key by its id, never its secret: at a key's first refusal, then at most one a minute with the count while refusals go on, so a key's holder can't flood the log. `0` for no limit. |
 | `MAUNA_MAX_SOCKETS_MASTER` | `64` | The same for the master key and its tokens, or for anyone on this machine when Mauna has no key. |
@@ -113,7 +128,7 @@ mauna keys revoke <id>
 
 Tools written for Deepgram's Manage API work too: `GET /v1/projects`, then `GET` and `POST /v1/projects/{id}/keys`, and `GET` and `DELETE /v1/projects/{id}/keys/{key_id}`, called with the master key or an `admin` key; any valid key or token may list the projects, as on Deepgram, where clients check a key that way. A user key can mint short-lived tokens (`/v1/auth/grant`) with its `listen` and `speak` scopes: a token never manages keys. Revoking a key, or its expiry, shuts it out within a second, along with its tokens and any socket it opened.
 
-Once a key has been made, Mauna asks every caller for one, even after the last is revoked or `keys.json` is deleted while it runs, and per-user keys alone let it bind beyond loopback. Deleting `keys.json` while Mauna is stopped makes it keyless again.
+Once a key has been made, Mauna asks every caller for one, even after the last is revoked or `keys.json` is deleted while it runs, and, over a remote Fornax4j server (`FORNAX_SERVER`), per-user keys alone let it bind beyond loopback (with the server in `mauna`'s own process, that takes `MAUNA_API_KEY`). Deleting `keys.json` while Mauna is stopped makes it keyless again.
 
 ## Usage
 

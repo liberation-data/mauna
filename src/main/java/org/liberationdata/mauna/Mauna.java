@@ -268,7 +268,13 @@ public final class Mauna implements AutoCloseable {
         if (folder != null) folder.close();   // last, once nothing more is written there
     }
 
-    private static InetAddress resolve(String host) {
+    /**
+     * The address {@code host} names, as Mauna binds it: also where {@code mauna} has its embedded Fornax4j server bind
+     * Mauna ({@link EmbeddedSetup}), so the two agree on what is loopback.
+     *
+     * @throws IllegalArgumentException for a host that doesn't resolve
+     */
+    static InetAddress resolve(String host) {
         try {
             return InetAddress.getByName(host);
         } catch (UnknownHostException e) {

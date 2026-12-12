@@ -5,6 +5,10 @@ Mauna runs inside a [Fornax4j](https://fornax4j.org) server as one of its
 loaded, so no model is loaded twice, and its work counts against the server's one memory budget, as a request's does.
 It starts and stops with the server.
 
+The `mauna` command runs Mauna this way too, in one process: a Fornax4j server of its own with Mauna as its plugin,
+given to the server as code rather than from this jar, and set up from Mauna's environment variables (see the
+[README](../README.md#build-and-run)). This page is about adding Mauna to a Fornax4j server you run.
+
 Mauna keeps a listener of its own, beside the server's: its WebSockets need one the server's listener can't be. The
 server says where it binds, and holds it to the server's own request checks.
 
@@ -95,9 +99,5 @@ are.
 
 ## Not yet
 
-- **Live transcription** waits for streaming transcription in Fornax4j, in the plugin as on its own: the listen
-  socket closes with 1011 until then. Pre-recorded transcription and speech work.
 - **The server's own port.** Mauna serves on a listener of its own until Fornax4j lets a plugin add routes to the
   server's.
-- **One process for Mauna on its own**, a Fornax4j server with this plugin in it, comes next: the same command, the
-  same settings and the same exit codes.
