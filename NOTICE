@@ -1,0 +1,37 @@
+Mauna
+Copyright 2026 Liberation Data
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Mauna is not affiliated with Deepgram. Deepgram is a trademark of its owner;
+Mauna names it only to say which API it is compatible with.
+
+Bundled libraries
+-----------------
+Mauna's Fornax4j server plugin jar (mauna-<version>-fornax-plugin.jar)
+includes the following libraries. Each one's own licence and notice files,
+where it ships any, are in the jar under META-INF/licenses/<library>/.
+
+  * Eclipse Jetty (org.eclipse.jetty, org.eclipse.jetty.websocket)
+    https://jetty.org/
+    Licensed under the Eclipse Public License 2.0 or the Apache License 2.0;
+    Mauna uses and redistributes it under the Apache License 2.0.
+    Eclipse Jetty and Jetty are trademarks of the Eclipse Foundation.
+    Its jars carry no licence or notice files: the Apache License 2.0 is in
+    META-INF/LICENSE, and its NOTICE in META-INF/licenses/jetty/NOTICE.txt.
+    jetty-util includes UnixCrypt, Copyright 1996 Aki Yoshida, modified April
+    2001 by Iris Van den Broeke, Daniel Deville, under its own permission
+    notice, which Jetty's NOTICE gives.
+
+  * Jackson (tools.jackson.core, com.fasterxml.jackson.core)
+    https://github.com/FasterXML/jackson
+    Licensed under the Apache License 2.0.
+    jackson-core includes code from others under their own licences:
+    FastDoubleParser (MIT, with parts under the Boost Software License 1.0,
+    MIT and BSD 2-Clause licences), jsoniter-scala (MIT) and xjb (Apache
+    License 2.0). Its NOTICE and their licences are in
+    META-INF/licenses/jackson-core-<version>/.
+
+  * SLF4J (org.slf4j)
+    https://www.slf4j.org/
+    Licensed under the MIT License.

@@ -1,5 +1,7 @@
 # Mauna
 
+![Dusk over layered mountain ridges](docs/brand/hero.jpg)
+
 **Realtime voice on your own hardware.**
 
 Mauna serves live speech to text and text to speech over a Deepgram-compatible API, with open models running on your
@@ -48,8 +50,8 @@ The streaming engines are Fornax4j library features, useful without Mauna. Mauna
 
 | Model | Does | Licence |
 |---|---|---|
-| Qwen3-ASR | Speech to text, streaming | Apache-2.0 |
-| Whisper | Speech to text, many languages | MIT |
+| Whisper | Speech to text, live and pre-recorded, many languages | MIT |
+| Qwen3-ASR | Speech to text, pre-recorded only: Fornax4j 0.3.15 doesn't transcribe it live, so the listen socket closes with 1011 for it | Apache-2.0 |
 | Kokoro | Text to speech, many voices | Apache-2.0 |
 
 ## Compatibility
@@ -71,21 +73,21 @@ Mauna needs JDK 25 to build, and runs on Java 22 or later.
 ./gradlew run          # or ./gradlew installDist, then build/install/mauna/bin/mauna
 ```
 
-`mauna` runs a Fornax4j server in its own process, with Mauna as its plugin, and runs the models on this machine's
-GPU: Whisper and Qwen3-ASR to transcribe, Kokoro to speak, from the Hugging Face cache. At start, it downloads only
-the models `MAUNA_LISTEN_MODEL` and `MAUNA_SPEAK_MODEL` name, when they are Fornax4j catalogue names
-(`whisper-base.en`, `kokoro`) not on disk yet, as `fornax pull` would, saying so in the log, and no other model.
-`HF_HUB_OFFLINE`, `HF_TOKEN` and the rest of the Hugging Face variables apply as they do to `fornax pull`, and a
-download that fails stops `mauna` with one line saying why (exit status 2, or 1 for a network failure or the Hub's rate limit, worth trying
-again). Any other model must be on disk already: `fornax pull` fetches one. The Fornax4j server's own API (`/v1`, as
-`fornax server` serves it) is there too, on `127.0.0.1` on a free port, which the log says, so it never takes the port
-of a `fornax server` of your own. It behaves as a `fornax server` started without options does: a request naming a
-model not on disk is refused rather than downloaded, and a model is downloaded only when a caller asks for it
-(`POST /v1/models/ID/download`). It needs `MAUNA_API_KEY` when that is set; otherwise any program on this machine can use it,
-chat, image and other models on disk included, as with a `fornax server` without keys. The distribution carries
-Fornax4j's natives for the platform it's built on; `-Pmauna.natives=macos-aarch64-metal` (or `linux-x86_64-vulkan`)
-builds one for the other. Fornax4j's own `FORNAX_*` variables configure its engines as they do anywhere, but not
-those only the `fornax` command reads: `FORNAX_API_KEY` and `FORNAX_KEYS_FILE` don't guard this server
+`mauna` runs a Fornax4j server in its own process, with Mauna as its plugin, and runs the models on this machine's GPU:
+Whisper to transcribe live and pre-recorded, Qwen3-ASR pre-recorded only, Kokoro to speak, from the Hugging Face cache.
+At start, it downloads only the models `MAUNA_LISTEN_MODEL` and `MAUNA_SPEAK_MODEL` name, when they are Fornax4j
+catalogue names (`whisper-base.en`, `kokoro`) not on disk yet, as `fornax pull` would, saying so in the log, and no
+other model. `HF_HUB_OFFLINE`, `HF_TOKEN` and the rest of the Hugging Face variables apply as they do to `fornax pull`,
+and a download that fails stops `mauna` with one line saying why (exit status 2, or 1 for a network failure or the Hub's
+rate limit, worth trying again). Any other model must be on disk already: `fornax pull` fetches one. The Fornax4j
+server's own API (`/v1`, as `fornax server` serves it) is there too, on `127.0.0.1` on a free port, which the log says,
+so it never takes the port of a `fornax server` of your own. It behaves as a `fornax server` started without options
+does: a request naming a model not on disk is refused rather than downloaded, and a model is downloaded only when a
+caller asks for it (`POST /v1/models/ID/download`). It needs `MAUNA_API_KEY` when that is set; otherwise any program on
+this machine can use it, chat, image and other models on disk included, as with a `fornax server` without keys. The
+distribution carries Fornax4j's natives for the platform it's built on; `-Pmauna.natives=macos-aarch64-metal` (or
+`linux-x86_64-vulkan`) builds one for the other. Fornax4j's own `FORNAX_*` variables configure its engines as they do
+anywhere, but not those only the `fornax` command reads: `FORNAX_API_KEY` and `FORNAX_KEYS_FILE` don't guard this server
 (`MAUNA_API_KEY` does), and it reads no `FORNAX_DATA_DIR`: its pins last until `mauna` stops.
 
 With `FORNAX_SERVER` set (or a model's own `FORNAX_MODEL_<ID>_SERVER`), Mauna runs instead over that remote Fornax4j
@@ -98,7 +100,7 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 | `MAUNA_HOST` | `127.0.0.1` | The address to bind. Any address but loopback needs `MAUNA_API_KEY`, which then opens the Fornax4j server in `mauna`'s process too: per-user keys alone are not enough there, as the server requires a key of its own for anything past loopback. Over a remote Fornax4j server (`FORNAX_SERVER`), per-user keys alone still do. |
 | `MAUNA_PORT` | `54155` | The port; `0` picks a free one. |
 | `MAUNA_API_KEY` | none | The master key, sent as `Authorization: Token <key>`; the Fornax4j server in `mauna`'s process takes it too, as `Bearer <key>`. It mints short-lived tokens for clients (`POST /v1/auth/grant`, used as `Bearer <token>`), so a browser or device never holds the key. Without it, Mauna, and the Fornax4j server in `mauna`'s process, answer anyone on this machine. |
-| `MAUNA_LISTEN_MODEL` | the first loaded | The local model that transcribes for clients that name one of Deepgram's (`nova-3`). `mauna` downloads it at start if it is a Fornax4j catalogue name not on disk yet; any other must be on disk already. Unset, a model already on disk is used, and nothing is downloaded. |
+| `MAUNA_LISTEN_MODEL` | the first loaded | The local model that transcribes for clients that name one of Deepgram's (`nova-3`). For the listen socket it must be one that transcribes live: a Whisper model (`whisper-base.en`, `whisper-large-v3-turbo`). `mauna` downloads it at start if it is a Fornax4j catalogue name not on disk yet; any other must be on disk already. Unset, a model already on disk is used, and nothing is downloaded. |
 | `MAUNA_SPEAK_MODEL` | the first loaded | The local model that speaks for clients that name one of Deepgram's voices (`aura-2-thalia-en`). Downloaded at start as `MAUNA_LISTEN_MODEL` is. |
 | `MAUNA_SPEAK_VOICE` | the model's default | The voice it speaks in (`af_heart` for Kokoro). A client naming another local model gets that model's default; one naming `<model>-<voice>` gets that voice. |
 | `MAUNA_ALLOWED_ORIGINS` | none | Web origins whose pages may call, comma-separated (`http://localhost:5173`), or `*`; the Fornax4j server in `mauna`'s process allows the same ones, so `*` lets any web page use Mauna and the embedded Fornax4j API. Mauna refuses any other page, since a page you visit could otherwise reach a server on your own machine. On loopback it also refuses a request addressed to any name but `localhost` or a loopback address. |
@@ -149,4 +151,5 @@ never to a short-lived token. `bench/run.sh` times a fixed set of clips against 
 
 ## Licence
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). The plugin jar bundles the libraries it runs with; NOTICE
+lists them and their licences, and the jar carries their licence and notice files under `META-INF/licenses/`.

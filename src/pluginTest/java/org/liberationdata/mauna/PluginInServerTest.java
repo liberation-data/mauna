@@ -155,6 +155,34 @@ class PluginInServerTest {
     }
 
     @Test
+    void theJarCarriesItsNoticeAndEachBundledLibrarysLicenceAndNotice() throws Exception {
+        try (JarFile jar = new JarFile(System.getProperty("mauna.pluginJar"))) {
+            assertTrue(jar.getEntry("META-INF/LICENSE") != null);
+            String notice = new String(jar.getInputStream(jar.getEntry("META-INF/NOTICE")).readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(notice.contains("Copyright 2026 Liberation Data"), notice);
+            assertTrue(notice.contains("not affiliated with Deepgram"), notice);
+            // Jetty's jars carry no notice of their own, so the jar carries its source's
+            String jettyNotice = new String(jar.getInputStream(jar.getEntry("META-INF/licenses/jetty/NOTICE.txt"))
+                    .readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            // jetty-util carries UnixCrypt, whose permission asks its copyright notice be kept in all copies
+            assertTrue(jar.getEntry("org/eclipse/jetty/util/security/UnixCrypt.class") == null
+                    || jettyNotice.contains("Copyright 1996 Aki Yoshida") && notice.contains("UnixCrypt"), notice);
+            List<String> licences = jar.stream().map(JarEntry::getName)
+                    .filter(n -> n.matches("META-INF/licenses/[^/]+/[^/]+")).toList();
+            for (String library : List.of("jackson-core-", "jackson-databind-", "jackson-annotations-", "slf4j-api-",
+                    "slf4j-jdk14-")) {
+                assertTrue(licences.stream().anyMatch(n -> n.startsWith("META-INF/licenses/" + library)
+                        && n.contains("LICENSE")), library + " in " + licences);
+            }
+            // jackson-core carries others' code under their own licences (its NOTICE names them), so NOTICE says so
+            assertTrue(licences.stream().anyMatch(n -> n.startsWith("META-INF/licenses/jackson-core-")
+                    && n.endsWith("/FastDoubleParser-LICENSE")), licences.toString());
+            assertTrue(notice.contains("FastDoubleParser"), notice);
+        }
+    }
+
+    @Test
     void speaksOverItsSocket() throws Exception {
         server = builder(plugins("MAUNA_SPEAK_MODEL = kokoro")).build().start();
         String url = maunaUrl(null);

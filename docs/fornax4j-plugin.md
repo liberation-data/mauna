@@ -20,7 +20,9 @@ server says where it binds, and holds it to the server's own request checks.
 
 It is one jar holding Mauna and the libraries it runs with (Jetty, Jackson, SLF4J and its binding to
 `java.util.logging`), as the server gives a plugin's class loader nothing but the JDK and Fornax4j's API. It doesn't
-carry Fornax4j's API itself: the server brings that.
+carry Fornax4j's API itself: the server brings that. Redistributing it, keep its `META-INF/NOTICE` (which lists those
+libraries and their licences), `META-INF/LICENSE` and the libraries' own licence and notice files under
+`META-INF/licenses/`.
 
 ## Installing it
 
