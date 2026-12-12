@@ -149,7 +149,7 @@ jobs:
           served=
           for i in $(seq 1 40); do
             if curl -sfL --retry 3 -o central.jar "$url"; then served=1; break; fi
-            echo "not on Central yet ($i)"; sleep 120
+            echo "not on Central yet ($i)"; [ "$i" = 40 ] || sleep 120
           done
           [ -n "$served" ] || { echo "::error::$url wasn't served within 80 minutes"; exit 1; }
           sha256sum central.jar build/libs/mauna-$VERSION-fornax-plugin.jar

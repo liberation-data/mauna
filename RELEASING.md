@@ -19,4 +19,6 @@ The build and the dry run use none.
 
 Once, before the first release: the group (`gradle.properties`) is a namespace verified on the Central Portal, and the
 `release` environment has required reviewers, as without them the `publish` job runs without waiting for an approval.
+`SIGNING_KEY` is the ASCII-armoured secret key (`gpg --armor --export-secret-keys <key id>`), and its public key is on a
+key server Central reads, such as keys.openpgp.org, as Central refuses signatures it can't check.
 A run by hand that isn't a dry run must be on a `v*` tag; it publishes as a tag's push does.

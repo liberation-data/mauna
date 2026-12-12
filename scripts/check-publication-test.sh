@@ -32,10 +32,10 @@ EOF
   for f in "$dir"/*; do gpg --batch --quiet --pinentry-mode loopback --passphrase '' --armor --detach-sign "$f"; done
   dir_=$dir
 }
-# expect TEXT: check-publication.sh fails, saying TEXT
+# expect TEXT [VERSION]: check-publication.sh fails (for VERSION, by default $v), saying TEXT
 expect() {
   local out
-  if out=$("$here/check-publication.sh" "$d/repo" "$v" 2>&1); then fail "passed, expected '$1': $out"; fi
+  if out=$("$here/check-publication.sh" "$d/repo" "${2:-$v}" 2>&1); then fail "passed, expected '$1': $out"; fi
   [[ $out == *"$1"* ]] || fail "expected '$1', got: $out"
 }
 
@@ -55,5 +55,5 @@ make; mkdir -p "$d/src/org/liberationdata/fornax/api"; echo x > "$d/src/org/libe
 make; rm "$dir_/mauna-$v-fornax-plugin.jar"; mkdir -p "$d/src/org/liberationdata/fornax/api" "$d/src/z"
 echo x > "$d/src/org/liberationdata/fornax/api/A.class"; (cd "$d/src/z" && touch {1..10000}.class)
 (cd "$d/src" && zip -qr "$dir_/mauna-$v-fornax-plugin.jar" org META-INF z); expect "carries fornax-api"
-"$here/check-publication.sh" "$d/repo" 0.0.0 > /dev/null 2>&1 && fail "a version not in the repository passed"
+make; expect "no $d/repo/${group//.//}/mauna/0.0.0" 0.0.0
 echo "check-publication.sh: all passed"
