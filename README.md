@@ -1,12 +1,12 @@
 # Mauna
 
-![Dusk over layered mountain ridges](docs/brand/hero.jpg)
+![Dusk over the mountains](docs/brand/hero.jpg)
 
 **Realtime voice on your own hardware.**
 
-Mauna serves live speech to text and text to speech over a Deepgram-compatible API, with open models running on your
-own GPU through [Fornax4j](https://fornax4j.org). Point a voice app's WebSockets at Mauna instead of a cloud service,
-and it hears and speaks with the same code: the audio never leaves the machine.
+Mauna serves live speech to text and text to speech on your own hardware, with open models running on your GPU
+through [Fornax4j](https://fornax4j.org): the audio never leaves the machine. It speaks the Deepgram protocol today,
+the first of its compatibility layers, so a voice app pointed at Mauna hears and speaks with the same code.
 
 Mauna runs as a plugin in a Fornax4j server: inside it, with the models it already has loaded, so there is no
 second copy on the GPU ([docs/fornax4j-plugin.md](docs/fornax4j-plugin.md)). It also runs on its own.
