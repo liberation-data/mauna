@@ -28,14 +28,14 @@ class ListenParamsTest {
     void readsWhatConsoleClientsSend() {
         ListenParams p = ListenParams.of(Map.of("model", List.of("nova-3"), "language", List.of("en"),
                 "smart_format", List.of("true"), "replace", List.of("tierra:Tierra", "um", " ", "a:b:c"),
-                "keyterm", List.of("Embabel", ""), "encoding", List.of("LINEAR16"), "sample_rate", List.of("16000"),
+                "keyterm", List.of("Kubernetes", ""), "encoding", List.of("LINEAR16"), "sample_rate", List.of("16000"),
                 "channels", List.of("2")));
         assertEquals("nova-3", p.model());
         assertEquals("en", p.language());
         assertTrue(p.punctuate());
         assertEquals(List.of(new ListenParams.Replacement("tierra", "Tierra"), new ListenParams.Replacement("um", ""),
                 new ListenParams.Replacement("a:b", "c")), p.replacements());
-        assertEquals(List.of("Embabel"), p.keyterms());
+        assertEquals(List.of("Kubernetes"), p.keyterms());
         assertEquals("linear16", p.encoding());
         assertEquals(16000, p.sampleRate());
         assertEquals(2, p.channels());

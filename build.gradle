@@ -45,6 +45,7 @@ dependencies {
     standalone slf4jJdk
     pluginExtras slf4jJdk
 
+    // licenses/jetty/NOTICE.txt is Jetty's NOTICE.txt from this release's tag (jetty-12.1.16): replace it on a bump
     implementation platform('org.eclipse.jetty:jetty-bom:12.1.16')
     implementation 'org.eclipse.jetty:jetty-server'
     implementation 'org.eclipse.jetty.websocket:jetty-websocket-jetty-server'
@@ -102,8 +103,20 @@ def pluginMeta = tasks.register('pluginMeta') {
     def out = layout.buildDirectory.dir('plugin-meta')
     inputs.files(pluginLibraries).withPropertyName('libraries')
     inputs.files(sourceSets.main.output).withPropertyName('mauna')
+    def notice = layout.projectDirectory.file('NOTICE')
+    inputs.file(notice).withPropertyName('notice')
     outputs.dir(out)
     doLast {
+        // every library the jar bundles is named, with its licence, in NOTICE: a new one fails the build until it is
+        def named = notice.asFile.getText('UTF-8')
+        def unnamed = [configurations.runtimeClasspath, configurations.pluginExtras]
+                .collectMany { it.incoming.artifacts.artifacts as List }
+                .collect { it.id.componentIdentifier }
+                .findAll { it instanceof ModuleComponentIdentifier }
+                .collect { "${it.group}:${it.module}" }
+                .findAll { !(named =~ /[(\s,]${java.util.regex.Pattern.quote(it.split(':')[0])}[),\s]/) }
+                .unique().sort()
+        if (unnamed) throw new GradleException("NOTICE doesn't name the bundled libraries ${unnamed.join(', ')}: add each, with its licence")
         def root = out.get().asFile
         root.deleteDir()
         // a service's providers, from every jar that names some, Mauna's own first
@@ -147,6 +160,9 @@ def pluginJar = tasks.register('pluginJar', Jar) {
                 'META-INF/*.EC', 'META-INF/maven/**', 'META-INF/services/**', 'META-INF/*LICENSE*', 'META-INF/*NOTICE*'
     }
     from('LICENSE') { into 'META-INF' }
+    from('NOTICE') { into 'META-INF' }
+    // notices a library's jar doesn't carry, from its source (Jetty's NOTICE.txt)
+    from('licenses') { into 'META-INF/licenses' }
     // two jars with the same file would leave one of them out without a word
     duplicatesStrategy = DuplicatesStrategy.FAIL
     includeEmptyDirs = false
