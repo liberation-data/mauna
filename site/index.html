@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mauna — realtime voice on your own hardware</title>
+<meta name="description" content="Realtime voice on your own hardware: live speech to text and text to speech, served by open models on your GPU through Fornax4j.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Mauna — realtime voice on your own hardware">
+<meta property="og:description" content="Realtime voice on your own hardware: live speech to text and text to speech, served by open models on your GPU through Fornax4j.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#f4efe6}
+a{color:#2f8f72}a:hover{color:#1f6b55}
+@keyframes ring{0%{transform:scale(.6);opacity:.7}100%{transform:scale(1.8);opacity:0}}
+.echo{transform-origin:center;animation:ring 3.2s ease-out infinite}
+@media (prefers-reduced-motion:reduce){.echo{animation:none;opacity:.4}}
+.echo.b{animation-delay:1.1s}.echo.c{animation-delay:2.2s}
+.hero{background-image:radial-gradient(ellipse 60% 48% at 50% 42%,rgba(12,17,20,.62),rgba(12,17,20,.3) 70%,rgba(12,17,20,0)),linear-gradient(rgba(12,17,20,.55),rgba(12,17,20,.35) 45%,rgba(20,26,29,.7)),url(hero.jpg);background-size:cover;background-position:center center}
+.hero h1,.hero p{text-shadow:0 1px 3px rgba(0,0,0,.55)}
+</style>
+</head>
+<body>
+<div style="font-family: Ubuntu, 'Segoe UI', sans-serif; color: #22282b; background: #f4efe6; min-width: 0">
+
+<header class="hero" style="position: relative; overflow: hidden; background-color: #141a1d; color: #eef0ea; padding: 0 24px 0">
+<nav aria-label="Main" style="position: relative; z-index: 1; max-width: 1200px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; padding: 22px 0">
+<div style="display: flex; align-items: center; gap: 12px; font-size: 15px">
+<a href="https://liberation-data.com" style="display: flex; align-items: center; gap: 8px; color: #c9cec6; text-decoration: none"><svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><path d="M7 8 L21 6 L19 21 L6 19 Z M7 8 L19 21" fill="none" stroke="rgba(255,255,255,0.5)" stroke-width="1.4"/><circle cx="7" cy="8" r="3.4" fill="#f39a3d"/><circle cx="21" cy="6" r="3.4" fill="#9fd0ff"/><circle cx="19" cy="21" r="3.4" fill="#4cc4d4"/><circle cx="6" cy="19" r="3.4" fill="#a5c97f"/></svg>Liberation Data</a>
+<span aria-hidden="true" style="color: #6b7471">/</span>
+<a href="https://github.com/liberation-data/mauna" style="color: #fff; text-decoration: none; font-weight: 700; font-size: 19px; letter-spacing: .5px">mauna</a>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 22px; font-size: 15px">
+<a href="#how" style="color: #c9cec6; text-decoration: none">How it works</a>
+<a href="#code" style="color: #c9cec6; text-decoration: none">Code</a>
+<a href="#models" style="color: #c9cec6; text-decoration: none">Models</a>
+<a href="https://github.com/liberation-data/mauna#readme" style="color: #c9cec6; text-decoration: none">Docs</a>
+<a href="#start" style="color: #c9cec6; text-decoration: none">Get started</a>
+</div>
+</nav>
+
+<div style="max-width: 1200px; margin: 0 auto; text-align: center; padding: 56px 0 0; position: relative; z-index: 1">
+<div style="position: relative; width: 84px; height: 84px; margin: 0 auto">
+<span class="echo" aria-hidden="true" style="position: absolute; inset: 0; border: 1.5px solid #3fae8c; border-radius: 50%"></span>
+<span class="echo b" aria-hidden="true" style="position: absolute; inset: 0; border: 1.5px solid #3fae8c; border-radius: 50%"></span>
+<span class="echo c" aria-hidden="true" style="position: absolute; inset: 0; border: 1.5px solid #d39b4a; border-radius: 50%"></span>
+<svg viewBox="0 0 84 84" width="84" height="84" role="img" aria-label="The Mauna mark: a mountain whose slope is a sound wave" style="position: relative"><circle cx="42" cy="42" r="40" fill="#20292b" stroke="#3a4644"/><path d="M14 58 L30 34 L38 44 L48 24 L70 58" fill="none" stroke="#d39b4a" stroke-width="3" stroke-linejoin="round"/><path d="M14 64 h6 l3 -6 l3 10 l3 -8 l3 6 l3 -3 h27" fill="none" stroke="#3fae8c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+</div>
+<h1 style="margin: 28px 0 0; font-size: clamp(64px, 11vw, 132px); font-weight: 700; letter-spacing: 2px; line-height: 1">mauna</h1>
+<p style="margin: 14px 0 0; font-size: 22px; color: #7fd6b8; font-weight: 500">Realtime voice on your own hardware</p>
+<p style="margin: 14px auto 0; max-width: 640px; font-size: 19px; line-height: 1.5; color: #e2e6df">Live speech to text and text to speech, served by open models on your GPU through <a href="https://fornax4j.org" style="color: #b5e6d3">Fornax4j</a>.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 30px">
+<a href="#start" style="display: inline-flex; align-items: center; min-height: 46px; padding: 0 22px; border-radius: 999px; background: #3fae8c; color: #0f1a16; font-weight: 700; text-decoration: none">Get started</a>
+<a href="#how" style="display: inline-flex; align-items: center; min-height: 46px; padding: 0 22px; border-radius: 999px; border: 1px solid #56625e; color: #eef0ea; text-decoration: none">How it works</a>
+</div>
+<p style="margin: 22px 0 0; font-size: 14px; color: rgba(238,240,234,.85)">Early · Apache-2.0 · a Liberation Data project · a Fornax4j server plugin, or on its own</p>
+</div>
+
+<svg viewBox="0 0 1440 260" preserveAspectRatio="none" aria-hidden="true" style="display: block; width: calc(100% + 48px); margin: 30px -24px 0; height: 240px">
+<path d="M0 260 L0 236 L200 226 L420 240 L640 222 L880 238 L1100 226 L1300 236 L1440 230 L1440 260 Z" fill="#f4efe6"/>
+</svg>
+</header>
+
+<main>
+<section style="padding: 72px 24px 64px">
+<div style="max-width: 860px; margin: 0 auto; text-align: center">
+<p style="margin: 0; font-size: 13px; letter-spacing: 2.5px; text-transform: uppercase; color: #8a5a1c; font-weight: 700">Bedrock</p>
+<h2 style="margin: 12px 0 0; font-size: 42px; line-height: 1.15">The voice stays in the mountain.</h2>
+<p style="margin: 12px 0 0; font-size: 20px; color: #23705a; font-weight: 500">Your voice. Your hardware. Your rules.</p>
+<p style="margin: 18px 0 0; font-size: 18px; line-height: 1.6; color: #444c4f">Mauna brings real-time speech recognition and synthesis to your own infrastructure. Live transcription, natural turn-taking, streaming speech and interruption handling. Everything you need to build voice experiences that feel like conversation, not a sequence of requests.</p>
+<p style="margin: 14px 0 0; font-size: 18px; line-height: 1.6; color: #444c4f">Powered by open models running on your GPU. Deploy Mauna as a standalone server or alongside Fornax4j, sharing models already loaded in GPU memory.</p>
+<p style="margin: 18px 0 0; font-size: 18px; font-weight: 700; color: #22282b">No cloud required.</p>
+</div>
+</section>
+
+<section style="padding: 0 24px 80px">
+<div style="max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px">
+<article style="background: #fff; border: 1px solid #e2d9c9; border-radius: 16px; padding: 28px">
+<svg width="34" height="34" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#2f8f72" stroke-width="1.8" stroke-linecap="round"><path d="M3 12h3l2-6 3 12 3-9 2 3h5"/></svg>
+<h3 style="margin: 14px 0 0; font-size: 22px">Realtime</h3>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Listen while people speak. Know when they’ve finished. Respond naturally, and yield when interrupted.</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">First audio in around 140&nbsp;ms on a Radeon 8060S, with the model already loaded.*</p>
+</article>
+<article style="background: #fff; border: 1px solid #e2d9c9; border-radius: 16px; padding: 28px">
+<svg width="34" height="34" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#2f8f72" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h11M4 7l3-3M4 7l3 3M20 17H9m11 0-3-3m3 3-3 3"/></svg>
+<h3 style="margin: 14px 0 0; font-size: 22px">Drop-in</h3>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Mauna speaks the Deepgram protocol today, the first of its compatibility layers: live transcription, pre-recorded transcription and speech synthesis, tested against Deepgram’s own SDKs.</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Keep your code. Change a URL. Run it yourself.</p>
+</article>
+<article style="background: #fff; border: 1px solid #e2d9c9; border-radius: 16px; padding: 28px">
+<svg width="34" height="34" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#2f8f72" stroke-width="1.8" stroke-linejoin="round"><path d="M3 20 10 8l4 6 3-4 4 10Z"/></svg>
+<h3 style="margin: 14px 0 0; font-size: 22px">Yours</h3>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Open models. Complete control.</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Run offline or within your own private infrastructure. Serve many sessions at once with scoped browser credentials and per-user API keys.</p>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Your conversations stay yours.</p>
+</article>
+</div>
+</section>
+
+<section id="code" style="background: #1d2529; color: #eef0ea; padding: 80px 24px">
+<div style="max-width: 1200px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 48px; align-items: center">
+<div style="flex: 1 1 340px; min-width: 0">
+<p style="margin: 0; font-size: 13px; letter-spacing: 2.5px; text-transform: uppercase; color: #d39b4a; font-weight: 700">Drop-in</p>
+<h2 style="margin: 12px 0 0; font-size: 38px; line-height: 1.15">Change one URL.</h2>
+<p style="margin: 16px 0 0; font-size: 18px; line-height: 1.6; color: #c9cec6">Mauna speaks the Deepgram protocol today, with room for more. A client opens the same sockets with the same parameters and reads the same messages: interim results, utterance ends, keyterms, flush and clear. Only the host changes, and the key comes from your own server as a short-lived token.</p>
+</div>
+<pre style="flex: 1 1 520px; min-width: 0; margin: 0; overflow-x: auto; background: #141a1d; border: 1px solid #34403d; border-radius: 14px; padding: 24px; font-family: 'JetBrains Mono', monospace; font-size: 14px; line-height: 1.7; color: #d7dcd5"><span style="color: #7d8a85">// Mauna listens on this machine by default</span>
+const params = <span style="color: #9fd8c1">'encoding=linear16&amp;sample_rate=16000'</span>
+const socket = new WebSocket(
+  <span style="color: #9fd8c1">`ws://localhost:54155/v1/listen?${params}`</span>,
+  [<span style="color: #9fd8c1">'bearer'</span>, sessionToken],
+)
+socket.onmessage = (e) =&gt; {
+  const msg = JSON.parse(e.data)
+  <span style="color: #d39b4a">if</span> (msg.type === <span style="color: #9fd8c1">'Results'</span>) show(msg.channel.alternatives[0].transcript)
+  <span style="color: #d39b4a">if</span> (msg.type === <span style="color: #9fd8c1">'UtteranceEnd'</span>) send()
+}</pre>
+</div>
+</section>
+
+<section id="how" style="padding: 80px 24px">
+<div style="max-width: 1000px; margin: 0 auto">
+<p style="margin: 0; text-align: center; font-size: 13px; letter-spacing: 2.5px; text-transform: uppercase; color: #8a5a1c; font-weight: 700">Strata</p>
+<h2 style="margin: 12px 0 0; text-align: center; font-size: 38px">Deep roots. Short paths.</h2>
+<p style="margin: 12px 0 32px; text-align: center; font-size: 20px; color: #23705a; font-weight: 500">One server. Shared models. In-process inference.</p>
+<div style="display: flex; flex-direction: column; border-radius: 18px; overflow: hidden; border: 1px solid #d6cbb7">
+<div style="display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline; padding: 16px 24px; background: #efe6d6"><strong style="font-size: 17px; min-width: 190px">Your application</strong><span style="flex: 1 1 300px; line-height: 1.5; color: #444c4f; font-size: 16px">Browser, mobile or server. Connect using Deepgram’s SDKs or plain WebSockets.</span></div>
+<div style="padding: 16px 24px 20px; background: #c9a877">
+<div style="display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline"><strong style="font-size: 17px; min-width: 190px">Fornax4j server</strong><span style="flex: 1 1 300px; line-height: 1.5; color: #2a2620; font-size: 16px">One runtime managing models, inference and GPU memory across applications.</span></div>
+<div role="group" aria-label="Inside one Fornax4j server process" style="margin-top: 14px; padding: 12px; border-radius: 14px; border: 1.5px dashed rgba(42,38,32,.35); display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px">
+<div style="padding: 14px 18px; border-radius: 10px; background: #e3d4bb"><strong style="font-size: 17px; color: #22282b">Mauna</strong><p style="margin: 6px 0 0; font-size: 15px; line-height: 1.5; color: #3b3f3c">Real-time voice APIs, live and pre-recorded transcription, streaming speech, authentication and session management.</p></div>
+<div style="padding: 14px 18px; border-radius: 10px; background: #e3d4bb"><strong style="font-size: 17px; color: #22282b">Fornax4j engines</strong><p style="margin: 6px 0 0; font-size: 15px; line-height: 1.5; color: #3b3f3c">Streaming inference, in-process on the JVM. Shared models, no duplicate weights.</p></div>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline; padding: 16px 24px; background: #5a6662; color: #f4efe6"><strong style="font-size: 17px; min-width: 190px">Your GPU</strong><span style="flex: 1 1 300px; line-height: 1.5; font-size: 16px">AMD, Intel and NVIDIA through Vulkan. Apple Silicon through Metal. Models stay loaded between calls, and unload after 15 idle minutes.</span></div>
+</div>
+<p style="margin: 18px 0 0; text-align: center; font-size: 17px; color: #444c4f">No separate inference service. No unnecessary network hops.</p>
+<h3 style="margin: 44px 0 0; font-size: 24px">Two ways to run it</h3>
+<div style="margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px">
+<div style="background: #fff; border: 1px solid #e2d9c9; border-radius: 14px; padding: 22px 24px"><strong style="font-size: 17px">In a Fornax4j server</strong><p style="margin: 8px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">Listed in a Fornax4j server’s plugins file, Mauna speaks and listens with the models the server already has loaded, on a listener of its own.</p></div>
+<div style="background: #fff; border: 1px solid #e2d9c9; border-radius: 14px; padding: 22px 24px"><strong style="font-size: 17px">On its own</strong><p style="margin: 8px 0 0; font-size: 16px; line-height: 1.55; color: #444c4f">The <code>mauna</code> command starts a Fornax4j server in its own process, with Mauna as its plugin, and fetches only the models you name.</p></div>
+</div>
+</div>
+</section>
+
+<section id="models" style="padding: 0 24px 80px">
+<div style="max-width: 1000px; margin: 0 auto">
+<h2 style="margin: 0 0 20px; font-size: 30px">Models it speaks with</h2>
+<div style="overflow-x: auto; background: #fff; border: 1px solid #e2d9c9; border-radius: 14px">
+<table style="width: 100%; border-collapse: collapse; font-size: 16px">
+<thead><tr style="text-align: left; color: #5d666a; font-size: 13px; letter-spacing: 1.5px; text-transform: uppercase"><th scope="col" style="padding: 14px 20px; border-bottom: 1px solid #e2d9c9">Model</th><th scope="col" style="padding: 14px 20px; border-bottom: 1px solid #e2d9c9">Does</th><th scope="col" style="padding: 14px 20px; border-bottom: 1px solid #e2d9c9">Licence</th></tr></thead>
+<tbody>
+<tr><td style="padding: 14px 20px; border-bottom: 1px solid #efe8dc; font-weight: 500">Whisper</td><td style="padding: 14px 20px; border-bottom: 1px solid #efe8dc">Speech to text, live and pre-recorded</td><td style="padding: 14px 20px; border-bottom: 1px solid #efe8dc">MIT</td></tr>
+<tr><td style="padding: 14px 20px; border-bottom: 1px solid #efe8dc; font-weight: 500">Qwen3-ASR</td><td style="padding: 14px 20px; border-bottom: 1px solid #efe8dc">Speech to text, pre-recorded</td><td style="padding: 14px 20px; border-bottom: 1px solid #efe8dc">Apache-2.0</td></tr>
+<tr><td style="padding: 14px 20px; font-weight: 500">Kokoro</td><td style="padding: 14px 20px">Text to speech, over 50 English voices</td><td style="padding: 14px 20px">Apache-2.0</td></tr>
+</tbody>
+</table>
+</div>
+<p style="margin: 14px 0 0; font-size: 14px; color: #5d666a">* Timed on our test clips on one machine: a Radeon 8060S on Vulkan under Linux.</p>
+</div>
+</section>
+
+<section id="start" style="background: linear-gradient(#26302f, #141a1d); color: #eef0ea; padding: 96px 24px; text-align: center">
+<h2 style="margin: 0; font-size: 46px">Speak to the mountain.</h2>
+<p style="margin: 14px auto 0; max-width: 560px; font-size: 18px; line-height: 1.6; color: #c9cec6">Build it with JDK 25 and start it with a model to listen and one to speak. The first run downloads the two models, about 420 MB. Then point your voice client’s base URL at <code style="color: #9fd8c1">localhost:54155</code>.</p>
+<pre style="display: inline-block; max-width: 100%; overflow-x: auto; box-sizing: border-box; text-align: left; margin: 28px 0 0; background: #0f1416; border: 1px solid #34403d; border-radius: 12px; padding: 14px 20px; font-family: 'JetBrains Mono', monospace; font-size: 15px; line-height: 1.7; color: #9fd8c1">git clone https://github.com/liberation-data/mauna &amp;&amp; cd mauna
+./gradlew installDist
+MAUNA_LISTEN_MODEL=whisper-base.en MAUNA_SPEAK_MODEL=kokoro \
+  build/install/mauna/bin/mauna</pre>
+<p style="margin: 24px 0 0; font-size: 17px"><a href="https://github.com/liberation-data/mauna#readme" style="color: #9fd8c1">Read the docs</a> · <a href="https://github.com/liberation-data/mauna" style="color: #9fd8c1">Mauna on GitHub</a></p>
+<p style="margin: 40px 0 0; font-size: 14px; color: #93a09a">Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram is a trademark of its owner.</p>
+</section>
+</main>
+</div>
+</body>
+</html>
