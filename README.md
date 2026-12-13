@@ -1,6 +1,6 @@
 # Mauna
 
-![Dusk over the mountains](docs/brand/hero.jpg)
+![Golden hour over the mountains](docs/brand/hero.jpg)
 
 **Realtime voice on your own hardware.**
 
