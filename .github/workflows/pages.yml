@@ -34,7 +34,7 @@ jobs:
           [ -n "$v" ] || { echo "site/llms.txt names no version"; exit 1; }
           grep -qF "releases/download/v$v/mauna-docs-$v.zip" site/index.html || { echo "site/index.html doesn't link mauna-docs-$v.zip"; exit 1; }
           head -n 1 site/llms-full.txt | grep -qxF "# Mauna $v: the docs" || { echo "site/llms-full.txt isn't $v's"; exit 1; }
-          if grep -oE 'mauna-docs-[0-9.]*[0-9]|releases/(download|tag)/v[0-9.]*[0-9]' site/index.html | grep -vxF -e "mauna-docs-$v" -e "releases/download/v$v" -e "releases/tag/v$v"; then echo "site/index.html links another release"; exit 1; fi
+          if grep -oE 'mauna-docs-[0-9.]*[0-9]|releases/(download|tag)/v[0-9.]*[0-9]|Mauna [0-9.]*[0-9]' site/index.html | grep -vxF -e "mauna-docs-$v" -e "releases/download/v$v" -e "releases/tag/v$v" -e "Mauna $v"; then echo "site/index.html names another release"; exit 1; fi
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
         with:
