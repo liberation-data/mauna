@@ -1,13 +1,13 @@
 ///usr/bin/env jbang "$0" "$@" ; exit $?
 //JAVA 22+
-//DEPS org.fornax4j:fornax-tts:0.3.10
-//DEPS org.fornax4j:fornax-natives-${natives:linux-x86_64-vulkan}:0.3.10
+//DEPS org.fornax4j:fornax-tts:0.4.0
+//DEPS org.fornax4j:fornax-natives-${natives:linux-x86_64-vulkan}:0.4.0
 //RUNTIME_OPTIONS --enable-native-access=ALL-UNNAMED
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import org.liberationdata.fornax.Audio;
-import org.liberationdata.fornax.tts.TtsModel;
+import org.fornax4j.Audio;
+import org.fornax4j.tts.TtsModel;
 
 /**
  * Makes the bench's speech: the same texts, voices and seed each time, spoken by Kokoro through Fornax4j, so every

@@ -15,9 +15,9 @@ fail() { echo "FAILED: $*"; exit 1; }
 make() {
   rm -rf "$d/repo" "$d/src"
   local dir="$d/repo/${group//.//}/mauna/$v"
-  mkdir -p "$dir" "$d/src/META-INF/services" "$d/src/org/liberationdata/mauna"
-  echo org.liberationdata.mauna.MaunaPlugin > "$d/src/META-INF/services/org.liberationdata.fornax.api.plugin.ServerPlugin"
-  echo x > "$d/src/org/liberationdata/mauna/MaunaPlugin.class"
+  mkdir -p "$dir" "$d/src/META-INF/services" "$d/src/org/fornax4j/mauna"
+  echo org.fornax4j.mauna.MaunaPlugin > "$d/src/META-INF/services/org.fornax4j.api.plugin.ServerPlugin"
+  echo x > "$d/src/org/fornax4j/mauna/MaunaPlugin.class"
   (cd "$d/src" && zip -qr "$dir/mauna-$v-fornax-plugin.jar" .)
   for f in .jar -sources.jar -javadoc.jar .module; do echo "$f" > "$dir/mauna-$v$f"; done
   cat > "$dir/mauna-$v.pom" <<EOF
@@ -49,11 +49,11 @@ make; echo changed >> "$dir_/mauna-$v.jar"; expect "mauna-$v.jar.asc isn't a goo
 make; sed -i 's|<scope>provided</scope>|<scope>compile</scope>|' "$dir_/mauna-$v.pom"; expect "fornax-api as provided"
 make; sed -i 's|<scm>.*</scm>||' "$dir_/mauna-$v.pom"; expect "the POM has no <scm>"
 make; zip -qd "$dir_/mauna-$v-fornax-plugin.jar" 'META-INF/services/*'; expect "doesn't name MaunaPlugin"
-make; mkdir -p "$d/src/org/liberationdata/fornax/api"; echo x > "$d/src/org/liberationdata/fornax/api/A.class"
-(cd "$d/src" && zip -qr "$dir_/mauna-$v-fornax-plugin.jar" org/liberationdata/fornax); expect "carries fornax-api"
+make; mkdir -p "$d/src/org/fornax4j/api"; echo x > "$d/src/org/fornax4j/api/A.class"
+(cd "$d/src" && zip -qr "$dir_/mauna-$v-fornax-plugin.jar" org/fornax4j); expect "carries fornax-api"
 # as big as the real plugin jar's list (thousands of entries), with fornax-api's first
-make; rm "$dir_/mauna-$v-fornax-plugin.jar"; mkdir -p "$d/src/org/liberationdata/fornax/api" "$d/src/z"
-echo x > "$d/src/org/liberationdata/fornax/api/A.class"; (cd "$d/src/z" && touch {1..10000}.class)
+make; rm "$dir_/mauna-$v-fornax-plugin.jar"; mkdir -p "$d/src/org/fornax4j/api" "$d/src/z"
+echo x > "$d/src/org/fornax4j/api/A.class"; (cd "$d/src/z" && touch {1..10000}.class)
 (cd "$d/src" && zip -qr "$dir_/mauna-$v-fornax-plugin.jar" org META-INF z); expect "carries fornax-api"
 make; expect "no $d/repo/${group//.//}/mauna/0.0.0" 0.0.0
 echo "check-publication.sh: all passed"

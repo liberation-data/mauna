@@ -1,0 +1,301 @@
+package org.fornax4j.mauna;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.nio.ByteBuffer;
+import java.time.Duration;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.fornax4j.mauna.engine.Audio;
+import org.fornax4j.mauna.engine.FakeVoiceEngines;
+import org.fornax4j.mauna.engine.Voice;
+import org.fornax4j.mauna.engine.VoiceModel;
+import org.fornax4j.mauna.http.Reply;
+import tools.jackson.databind.JsonNode;
+
+class SpeakSocketTest {
+
+    private static final HttpClient HTTP = HttpClient.newHttpClient();
+    private static final String QUERY = "/v1/speak?model=aura-2-thalia-en&encoding=linear16&sample_rate=24000";
+
+    private final FakeVoiceEngines engines = new FakeVoiceEngines(
+            List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)))
+            .speaking(text -> new Audio(new float[2400], 24000));
+
+    /** What a client socket heard, in order: JSON types, and "audio:<bytes>". */
+    private static final class Heard implements WebSocket.Listener {
+        final LinkedBlockingQueue<String> heard = new LinkedBlockingQueue<>();
+        final CompletableFuture<Integer> closed = new CompletableFuture<>();
+        private final StringBuilder part = new StringBuilder();
+        private int bytes;
+
+        @Override
+        public CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
+            part.append(data);
+            if (last) {
+                JsonNode j = Reply.JSON.readTree(part.toString());
+                heard.add(j.get("type").asString());
+                part.setLength(0);
+            }
+            ws.request(1);
+            return null;
+        }
+
+        @Override
+        public CompletionStage<?> onBinary(WebSocket ws, ByteBuffer data, boolean last) {
+            bytes += data.remaining();
+            if (last) {
+                heard.add("audio:" + bytes);
+                bytes = 0;
+            }
+            ws.request(1);
+            return null;
+        }
+
+        @Override
+        public CompletionStage<?> onClose(WebSocket ws, int code, String reason) {
+            closed.complete(code);
+            return null;
+        }
+
+        String next() throws InterruptedException {
+            String t = heard.poll(10, TimeUnit.SECONDS);
+            if (t == null) throw new AssertionError("nothing heard");
+            return t;
+        }
+    }
+
+    @Test
+    void speaksOverASocketAuthenticatedBySubprotocol() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines)) {
+            Heard heard = new Heard();
+            WebSocket ws = HTTP.newWebSocketBuilder().subprotocols("token", "sekrit")
+                    .buildAsync(URI.create(m.url().replace("http", "ws") + QUERY), heard).join();
+            assertEquals("token", ws.getSubprotocol());
+            assertEquals("Metadata", heard.next());
+            ws.sendText("{\"type\":\"Speak\",\"text\":\"Hello.\"}", true).join();
+            ws.sendText("{\"type\":\"Flush\"}", true).join();
+            assertEquals("audio:4800", heard.next());
+            assertEquals("Flushed", heard.next());
+            ws.sendText("{\"type\":\"Close\"}", true).join();
+            assertEquals(1000, heard.closed.get(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void closeSpeaksWhatIsLeftBeforeTheSocketCloses() throws Exception {
+        // As Deepgram does: Close straight after Speak, with or without a Flush, still has it spoken.
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            for (boolean flush : List.of(true, false)) {
+                Heard heard = new Heard();
+                WebSocket ws = HTTP.newWebSocketBuilder()
+                        .buildAsync(URI.create(m.url().replace("http", "ws") + QUERY), heard).join();
+                assertEquals("Metadata", heard.next());
+                ws.sendText("{\"type\":\"Speak\",\"text\":\"Hello.\"}", true).join();
+                if (flush) ws.sendText("{\"type\":\"Flush\"}", true).join();
+                ws.sendText("{\"type\":\"Close\"}", true).join();
+                assertEquals("audio:4800", heard.next());
+                if (flush) assertEquals("Flushed", heard.next());
+                assertEquals(1000, heard.closed.get(10, TimeUnit.SECONDS));
+                assertTrue(heard.heard.isEmpty(), heard.heard.toString());
+            }
+        }
+    }
+
+    @Test
+    void aSpeakSocketWaitsPastTheListenSocketsIdleLimit() throws Exception {
+        // A voice agent opens its speak socket before its reply is written: it must outlast a slow LLM, as Deepgram's
+        // does, where a listen socket closes at 10 s and Jetty's backstop for it is 15.
+        assertTrue(Mauna.SPEAK_IDLE.compareTo(Duration.ofMinutes(5)) >= 0, Mauna.SPEAK_IDLE.toString());
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            Heard heard = new Heard();
+            WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws") + QUERY), heard)
+                    .join();
+            assertEquals("Metadata", heard.next());
+            Thread.sleep(Mauna.LISTEN_IDLE.plusSeconds(1).toMillis());   // silent past 15 s
+            assertTrue(!heard.closed.isDone(), "closed after " + Mauna.LISTEN_IDLE);
+            ws.sendText("{\"type\":\"Speak\",\"text\":\"Hello.\"}", true).join();
+            ws.sendText("{\"type\":\"Flush\"}", true).join();
+            assertEquals("audio:4800", heard.next());
+            assertEquals("Flushed", heard.next());
+            ws.sendClose(1000, "").join();
+        }
+    }
+
+    @Test
+    void anUtteranceSlowerToSpeakThanTheWriteStallLimitIsStillSent() throws Exception {
+        // A busy engine may take a while: the stall limit counts from the write, not from the client's last message.
+        FakeVoiceEngines slow = new FakeVoiceEngines(
+                List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)))
+                .speaking(text -> {
+                    try {
+                        Thread.sleep(Mauna.SPEAK_WRITE_STALL.plusSeconds(1).toMillis());
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return new Audio(new float[2400], 24000);
+                });
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), slow)) {
+            Heard heard = new Heard();
+            WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws") + QUERY), heard)
+                    .join();
+            assertEquals("Metadata", heard.next());
+            ws.sendText("{\"type\":\"Speak\",\"text\":\"Hello.\"}", true).join();
+            ws.sendText("{\"type\":\"Flush\"}", true).join();
+            assertEquals("audio:4800", heard.heard.poll(Mauna.SPEAK_WRITE_STALL.plusSeconds(10).toMillis(),
+                    TimeUnit.MILLISECONDS));
+            assertEquals("Flushed", heard.next());
+            ws.sendClose(1000, "").join();
+        }
+    }
+
+    @Test
+    void aGrantedTokenMaySpeak() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines)) {
+            HttpResponse<String> g = HTTP.send(HttpRequest.newBuilder(URI.create(m.url() + "/v1/auth/grant"))
+                    .header("Authorization", "Token sekrit").POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            String token = Reply.JSON.readTree(g.body()).get("access_token").asString();
+            Heard heard = new Heard();
+            WebSocket ws = HTTP.newWebSocketBuilder().header("Authorization", "Bearer " + token)
+                    .buildAsync(URI.create(m.url().replace("http", "ws") + QUERY), heard).join();
+            assertEquals("Metadata", heard.next());
+            ws.sendClose(1000, "").join();
+        }
+    }
+
+    @Test
+    void parametersMaunaCantServeAreAnHttpRefusal() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            var failed = HTTP.newWebSocketBuilder()
+                    .buildAsync(URI.create(m.url().replace("http", "ws") + "/v1/speak?encoding=mp3"), new Heard());
+            var e = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CompletionException.class,
+                    failed::join);
+            assertEquals(400, ((java.net.http.WebSocketHandshakeException) e.getCause()).getResponse().statusCode());
+        }
+    }
+
+    @Test
+    void aSpeedRefusedAtTheHandshakeIsDeepgramsError() throws Exception {
+        // As Deepgram's socket answers (golden speak-speed.jsonl), with its code and message.
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            URI u = URI.create(m.url());
+            for (var asked : List.of(List.of("2.0", "Bad Request", "'speed' must be within documented range."),
+                    List.of("fast", "INVALID_QUERY_PARAMETER",
+                            "Failed to deserialize query parameters: invalid float literal"))) {
+                try (java.net.Socket raw = new java.net.Socket(u.getHost(), u.getPort())) {
+                    raw.getOutputStream().write(("GET /v1/speak?speed=" + asked.get(0) + " HTTP/1.1\r\nHost: "
+                            + u.getHost() + ":" + u.getPort() + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                            + "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                            + "Connection: close\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    String answer = new String(raw.getInputStream().readAllBytes(),
+                            java.nio.charset.StandardCharsets.UTF_8);
+                    assertTrue(answer.startsWith("HTTP/1.1 400"), answer);
+                    JsonNode body = Reply.JSON.readTree(answer.substring(answer.indexOf("\r\n\r\n") + 4));
+                    assertEquals(asked.get(1), body.get("err_code").asString());
+                    assertEquals(asked.get(2), body.get("err_msg").asString());
+                }
+            }
+        }
+    }
+
+    @Test
+    void subprotocolsAreNoKeyForAPlainRequestToTheSpeakRoute() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines)) {
+            HttpResponse<String> r = HTTP.send(HttpRequest.newBuilder(URI.create(m.url() + "/v1/speak"))
+                    .header("Sec-WebSocket-Protocol", "token, sekrit").GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(401, r.statusCode());
+        }
+    }
+
+    @Test
+    void theConfiguredVoiceIsOnlyForTheConfiguredModel() throws Exception {
+        FakeVoiceEngines two = new FakeVoiceEngines(List.of(
+                new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true),
+                new VoiceModel("piper", Set.of(VoiceModel.Kind.SPEECH), true)))
+                .speaking(text -> new Audio(new float[2400], 24000));
+        MaunaConfig config = new MaunaConfig("127.0.0.1", 0, null, null, Set.of(), "kokoro", "af_heart");
+        try (Mauna m = Mauna.start(config, two)) {
+            for (String model : List.of("aura-2-thalia-en", "kokoro", "piper")) {
+                Heard heard = new Heard();
+                WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws")
+                        + "/v1/speak?model=" + model), heard).join();
+                assertEquals("Metadata", heard.next());
+                ws.sendText("{\"type\":\"Speak\",\"text\":\"Hi.\"}", true).join();
+                ws.sendText("{\"type\":\"Flush\"}", true).join();
+                assertEquals("audio:4800", heard.next());
+                ws.sendClose(1000, "").join();
+            }
+        }
+        // piper has no af_heart: a client naming it gets its own default voice.
+        assertEquals(java.util.Arrays.asList("af_heart", "af_heart", null), two.voices());
+    }
+
+    @Test
+    void theConfiguredVoiceIsTheDefaultModelsWhenNoModelIsConfigured() throws Exception {
+        MaunaConfig config = new MaunaConfig("127.0.0.1", 0, null, null, Set.of(), null, "bf_emma");
+        try (Mauna m = Mauna.start(config, engines)) {
+            for (String model : List.of("aura-2-thalia-en", "kokoro")) {
+                Heard heard = new Heard();
+                WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws")
+                        + "/v1/speak?model=" + model), heard).join();
+                assertEquals("Metadata", heard.next());
+                ws.sendText("{\"type\":\"Speak\",\"text\":\"Hi.\"}", true).join();
+                ws.sendText("{\"type\":\"Flush\"}", true).join();
+                assertEquals("audio:4800", heard.next());
+                ws.sendClose(1000, "").join();
+            }
+        }
+        // kokoro, named by its id, is the model the voice is configured for: the first loaded.
+        assertEquals(List.of("bf_emma", "bf_emma"), engines.voices());
+    }
+
+    @Test
+    void aLocalVoiceAskedForByModelAndVoiceIsTheOneSpoken() throws Exception {
+        FakeVoiceEngines voiced = new FakeVoiceEngines(List.of(
+                new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true,
+                        List.of(new Voice("af_heart", "en-US", "female"), new Voice("bm_george", "en-GB", "male"))),
+                new VoiceModel("qwen3-tts", Set.of(VoiceModel.Kind.SPEECH), true, List.of(new Voice("ryan", null, null)))))
+                .speaking(text -> new Audio(new float[2400], 24000));
+        MaunaConfig config = new MaunaConfig("127.0.0.1", 0, null, null, Set.of(), "kokoro", "af_heart");
+        try (Mauna m = Mauna.start(config, voiced)) {
+            for (String model : List.of("kokoro-bm_george", "qwen3-tts-ryan")) {
+                Heard heard = new Heard();
+                WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws")
+                        + "/v1/speak?model=" + model), heard).join();
+                assertEquals("Metadata", heard.next());
+                ws.sendText("{\"type\":\"Speak\",\"text\":\"Hi.\"}", true).join();
+                ws.sendText("{\"type\":\"Flush\"}", true).join();
+                assertEquals("audio:4800", heard.next());
+                assertEquals("Flushed", heard.next());
+                // The voice chosen at open holds after a Clear.
+                ws.sendText("{\"type\":\"Clear\"}", true).join();
+                assertEquals("Cleared", heard.next());
+                ws.sendText("{\"type\":\"Speak\",\"text\":\"Again.\"}", true).join();
+                ws.sendText("{\"type\":\"Flush\"}", true).join();
+                assertEquals("audio:4800", heard.next());
+                ws.sendClose(1000, "").join();
+            }
+            // A voice that isn't here is refused before the socket opens, not spoken in another.
+            var failed = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws")
+                    + "/v1/speak?model=kokoro-nobody"), new Heard());
+            var e = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CompletionException.class,
+                    failed::join);
+            assertEquals(400, ((java.net.http.WebSocketHandshakeException) e.getCause()).getResponse().statusCode());
+        }
+        assertEquals(List.of("bm_george", "bm_george", "ryan", "ryan"), voiced.voices());
+        assertEquals(List.of("kokoro", "kokoro", "qwen3-tts", "qwen3-tts"), voiced.calls().stream().map(FakeVoiceEngines.Call::model).toList());
+    }
+}
