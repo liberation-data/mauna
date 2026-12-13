@@ -25,7 +25,33 @@ a{color:#2f8f72}a:hover{color:#1f6b55}
 .echo.b{animation-delay:1.1s}.echo.c{animation-delay:2.2s}
 .hero{background-image:linear-gradient(rgba(12,17,20,.72),rgba(12,17,20,.62) 64px,rgba(12,17,20,.08) 130px,rgba(12,17,20,.05) 40%,rgba(20,26,29,.45)),url(hero.jpg);background-size:cover;background-position:center 30%}
 .hero h1,.hero p{text-shadow:0 1px 3px rgba(0,0,0,.55)}.hero nav a{text-shadow:0 1px 2px rgba(0,0,0,.6)}.lede::before{content:"";position:absolute;z-index:-1;left:50%;transform:translateX(-50%);pointer-events:none}.lede::before{top:-72px;width:1500px;height:820px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='100%' height='100%' filter='url(%23n)'/%3E%3C/svg%3E"),radial-gradient(closest-side,rgba(12,17,20,0.600) 0%,rgba(12,17,20,0.600) 36%,rgba(12,17,20,0.599) 39.6%,rgba(12,17,20,0.593) 43.1%,rgba(12,17,20,0.579) 46.7%,rgba(12,17,20,0.554) 50.2%,rgba(12,17,20,0.519) 53.8%,rgba(12,17,20,0.474) 57.3%,rgba(12,17,20,0.421) 60.9%,rgba(12,17,20,0.362) 64.4%,rgba(12,17,20,0.300) 68.0%,rgba(12,17,20,0.238) 71.6%,rgba(12,17,20,0.179) 75.1%,rgba(12,17,20,0.126) 78.7%,rgba(12,17,20,0.081) 82.2%,rgba(12,17,20,0.046) 85.8%,rgba(12,17,20,0.021) 89.3%,rgba(12,17,20,0.007) 92.9%,rgba(12,17,20,0.001) 96.4%,rgba(12,17,20,0.000) 100.0%)}@media (max-width:720px){.hero{background-image:linear-gradient(rgba(12,17,20,.72),rgba(12,17,20,.6) 104px,rgba(12,17,20,.08) 160px,rgba(12,17,20,.05) 40%,rgba(20,26,29,.45)),url(hero.jpg)}.lede::before{top:-128px;width:1000px;height:900px}}
-.hero-loop,.hero-veil{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.hero-loop{object-fit:cover;object-position:center 30%}.hero-veil{background-image:linear-gradient(rgba(12,17,20,.72),rgba(12,17,20,.62) 64px,rgba(12,17,20,.08) 130px,rgba(12,17,20,.05) 40%,rgba(20,26,29,.45))}.hero>svg{position:relative;z-index:1}@media (max-width:720px){.hero-veil{background-image:linear-gradient(rgba(12,17,20,.72),rgba(12,17,20,.6) 104px,rgba(12,17,20,.08) 160px,rgba(12,17,20,.05) 40%,rgba(20,26,29,.45))}}.lede::before{-webkit-mask-image:radial-gradient(closest-side,#000 80%,transparent);mask-image:radial-gradient(closest-side,#000 80%,transparent)}@media (min-width:2400px){.lede::before{height:1000px}}@media (prefers-reduced-motion:reduce){.hero-loop,.hero-veil{display:none}}</style>
+.hero-loop,.hero-veil{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.hero-loop{object-fit:cover;object-position:center 30%}.hero-veil{background-image:linear-gradient(rgba(12,17,20,.72),rgba(12,17,20,.62) 64px,rgba(12,17,20,.08) 130px,rgba(12,17,20,.05) 40%,rgba(20,26,29,.45))}.hero>svg{position:relative;z-index:1}@media (max-width:720px){.hero-veil{background-image:linear-gradient(rgba(12,17,20,.72),rgba(12,17,20,.6) 104px,rgba(12,17,20,.08) 160px,rgba(12,17,20,.05) 40%,rgba(20,26,29,.45))}}.lede::before{-webkit-mask-image:radial-gradient(closest-side,#000 80%,transparent);mask-image:radial-gradient(closest-side,#000 80%,transparent)}@media (min-width:2400px){.lede::before{height:1000px}}@media (prefers-reduced-motion:reduce){.hero-loop,.hero-veil{display:none}}
+/* The footer and its elements strip, as on desk, fornax4j.org and drivine.org (copied from the Desk site's, with Mauna's colours
+   and Earth lit): Liberation Data's projects as the four elements of Embabel Worlds. Keep them in step. */
+footer .wrap{max-width:1180px;margin:0 auto}
+footer { background: #141a1d; color: #c9cec6; padding: 56px 32px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 32px 56px; justify-content: space-between; align-items: flex-start; }
+footer .about { flex: 1 1 360px; font-size: 15px; line-height: 1.6; }
+footer .about p { margin: 0; }
+footer nav { display: flex; flex-wrap: wrap; gap: 20px 48px; font-size: 15px; }
+footer nav div { display: flex; flex-direction: column; gap: 8px; }
+footer nav span { font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: #93a09a; }
+footer a { color: #eef0ea; text-decoration: none; }
+footer a:hover, footer a:focus-visible { color: #fff; text-decoration: underline; }
+
+footer .elements { margin-top: 44px; padding-top: 28px; border-top: 1px solid rgba(201, 206, 198, 0.14); display: flex; flex-wrap: wrap; gap: 20px 40px; align-items: center; justify-content: space-between; }
+footer .elements p { margin: 0; font-size: 14px; color: #93a09a; }
+footer .elements p a { color: #c9cec6; text-decoration: underline; text-underline-offset: 3px; }
+footer .elements p a:hover, footer .elements p a:focus-visible { color: #fff; }
+footer .elements ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 14px 32px; }
+footer .elements li a, footer .elements li > span { display: flex; align-items: center; gap: 10px; color: #93a09a; text-decoration: none; }
+footer .elements svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+footer .elements b { display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
+footer .elements small { display: block; font-size: 14px; color: #c9cec6; }
+footer .elements li a:hover, footer .elements li a:hover small, footer .elements li a:focus-visible, footer .elements li a:focus-visible small { color: #fff; text-decoration: none; }
+footer .elements li.here a { color: #a5c97f; }
+footer .elements li.here small { color: #fff; }
+@media (max-width:640px){footer{padding-left:16px;padding-right:16px}}</style>
 </head>
 <body>
 <div style="font-family: Ubuntu, 'Segoe UI', sans-serif; color: #22282b; background: #f4efe6; min-width: 0">
@@ -44,6 +70,7 @@ a{color:#2f8f72}a:hover{color:#1f6b55}
 <a href="#models" style="color: #eef0ea; text-decoration: none">Models</a>
 <a href="https://github.com/liberation-data/mauna#readme" style="color: #eef0ea; text-decoration: none">Docs</a>
 <a href="#start" style="color: #eef0ea; text-decoration: none">Get started</a>
+<a href="https://github.com/liberation-data/mauna" style="color: #eef0ea; text-decoration: none">GitHub</a>
 </div>
 </nav>
 
@@ -179,6 +206,26 @@ MAUNA_LISTEN_MODEL=whisper-base.en MAUNA_SPEAK_MODEL=kokoro \
 <p style="margin: 40px 0 0; font-size: 14px; color: #93a09a">Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram is a trademark of its owner.</p>
 </section>
 </main>
+<footer style="font-family: Ubuntu, 'Segoe UI', sans-serif">
+<div class="wrap">
+<div class="about">
+<p>Mauna is an open-source project from <a href="https://liberation-data.com">Liberation Data</a>, created by Jasper Blues. Licensed under Apache 2.0.</p>
+</div>
+<nav aria-label="Footer">
+<div><span>Mauna</span><a href="https://github.com/liberation-data/mauna">GitHub</a><a href="https://github.com/liberation-data/mauna#readme">Docs</a><a href="https://github.com/liberation-data/mauna/blob/main/LICENSE">Apache 2.0</a></div>
+<div><span>Liberation Data</span><a href="https://liberation-data.com">Home</a><a href="https://github.com/liberation-data">GitHub</a><a href="https://drivine.org">Drivine</a><a href="https://fornax4j.org">Fornax4j</a><a href="https://liberation-data.com/desk/">Desk</a></div>
+</nav>
+</div>
+<div class="wrap elements">
+<p><a href="https://liberation-data.com">Liberation Data</a> is proud to provide four elements of <a href="https://worlds.embabel.com">Embabel Worlds</a></p>
+<ul>
+<li><a href="https://fornax4j.org"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c.6 3.4 4.8 5.6 4.8 10.6a4.8 4.8 0 0 1-9.6 0c0-2.3 1-3.8 2.2-5 .2 1.6.9 2.6 1.9 3.1-.6-3.2-.1-6.2.7-8.7Z"/><path d="M12 21.5a2.4 2.4 0 0 1-2.4-2.4c0-1.6 1.4-2.4 2.4-3.9 1 1.5 2.4 2.3 2.4 3.9a2.4 2.4 0 0 1-2.4 2.4Z"/></svg><span><b>Fire</b><small>Fornax4j</small></span></a></li>
+<li><a href="https://drivine.org"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9c1.6 0 2.4-1.5 3.9-1.5S8.7 9 10.3 9s2.4-1.5 3.8-1.5S16.5 9 18 9s2.4-1.5 3.5-1.5"/><path d="M2.5 13.5c1.6 0 2.4-1.5 3.9-1.5s2.3 1.5 3.9 1.5 2.4-1.5 3.8-1.5 2.4 1.5 3.9 1.5 2.4-1.5 3.5-1.5"/><path d="M2.5 18c1.6 0 2.4-1.5 3.9-1.5S8.7 18 10.3 18s2.4-1.5 3.8-1.5S16.5 18 18 18s2.4-1.5 3.5-1.5"/></svg><span><b>Water</b><small>Drivine</small></span></a></li>
+<li><a href="https://liberation-data.com/desk/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5h11.5a2.7 2.7 0 1 0-2.7-2.7"/><path d="M3 12.5h16a2.7 2.7 0 1 1-2.7 2.7"/><path d="M3 16.5h7.5a2.2 2.2 0 1 1-2.2 2.2"/></svg><span><b>Air</b><small>Desk</small></span></a></li>
+<li class="here"><a href="./" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 19.5 9 9l3.2 5.1L15 10l6.5 9.5Z"/><path d="m7.2 12 1.8 1.4 1.4-1.2"/></svg><span><b>Earth</b><small>Mauna</small></span></a></li>
+</ul>
+</div>
+</footer>
 </div>
 </body>
 </html>
