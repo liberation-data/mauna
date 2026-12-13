@@ -3,7 +3,7 @@
 ## 0.2.0
 
 Mauna's Java packages are now `org.fornax4j.mauna`, as Fornax4j's are `org.fornax4j` from its 0.4.0. Mauna is built
-against Fornax4j 0.4.0; nothing else changes.
+against Fornax4j 0.4.0, and each release now attaches its docs as Markdown.
 
 ### Behaviour changes
 
@@ -18,6 +18,12 @@ against Fornax4j 0.4.0; nothing else changes.
 - Mauna's log lines are now under `org.fornax4j.mauna`, so a level set for `org.liberationdata.mauna` in a logging
   configuration goes under `org.fornax4j.mauna`, and one set for `org.fornax4j` (Fornax4j's own) applies to Mauna's
   too.
+
+### Docs
+
+- Each release attaches Mauna's docs as Markdown: `mauna-docs-<version>.zip`, and the same pages in one file,
+  `mauna-docs-<version>.md`, each with a `.sha256`. `scripts/docs-bundle.sh` makes them, and the `llms.txt` and
+  `llms-full.txt` the Mauna page serves ([#8](https://github.com/liberation-data/mauna/issues/8)).
 
 ## 0.1.0
 

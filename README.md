@@ -150,6 +150,11 @@ Each transcription logs its timing: audio length, time to answer, and real-time 
 never to a short-lived token. `bench/run.sh` times a fixed set of clips against a running Mauna and adds the numbers to
 [`bench/results.md`](bench/results.md), newest first, so a change that slows Mauna shows.
 
+## Docs as Markdown
+
+Each [release](https://github.com/liberation-data/mauna/releases) attaches these docs as Markdown, to give to an
+assistant: `mauna-docs-<version>.zip`, and the same pages in one file, `mauna-docs-<version>.md`.
+
 ## Licence
 
 Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). The plugin jar bundles the libraries it runs with; NOTICE
