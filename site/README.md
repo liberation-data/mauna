@@ -17,3 +17,8 @@ brightest frames, from 390 to 5120 pixels wide: a soft dark plate sits behind th
 hero, its framing or the plate.
 
 Numbers on the page are measured, not targets: say on the page how and where each one was timed.
+
+`llms.txt` and `llms-full.txt` are Mauna's docs for assistants, from the latest release: at each release, run
+`scripts/docs-bundle.sh <version> <out dir>` at the release's tag, copy the two here, and change the version in the
+page's docs download links (the zip, the one file and the release). The Pages workflow checks that the three name the
+same release.
