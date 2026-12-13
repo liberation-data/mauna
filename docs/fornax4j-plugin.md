@@ -17,11 +17,12 @@ server says where it binds, and holds it to the server's own request checks.
 Each release is on Maven Central as the `fornax-plugin` classifier of `org.fornax4j:mauna`:
 
 ```
-https://repo1.maven.org/maven2/org/fornax4j/mauna/0.1.0/mauna-0.1.0-fornax-plugin.jar
+https://repo1.maven.org/maven2/org/fornax4j/mauna/0.2.0/mauna-0.2.0-fornax-plugin.jar
 ```
 
-Its entry point is `org.liberationdata.mauna.MaunaPlugin`, named in its
-`META-INF/services/org.liberationdata.fornax.api.plugin.ServerPlugin`. To build one from source:
+Its entry point is `org.fornax4j.mauna.MaunaPlugin`, named in its
+`META-INF/services/org.fornax4j.api.plugin.ServerPlugin`. It runs in a Fornax4j 0.4.0 server or later; for a 0.3
+server, use Mauna 0.1.0 ([CHANGELOG.md](../CHANGELOG.md)). To build one from source:
 
 ```
 ./gradlew pluginJar     # build/libs/mauna-<version>-fornax-plugin.jar; ./gradlew build makes it too
@@ -41,12 +42,12 @@ libraries and their licences), `META-INF/LICENSE` and the libraries' own licence
 List the plugin in the server's plugins file, with the jar's SHA-256, and start the server with that file:
 
 ```sh
-sha256sum mauna-0.1.0-fornax-plugin.jar      # 3f5a...  mauna-0.1.0-fornax-plugin.jar
+sha256sum mauna-0.2.0-fornax-plugin.jar      # 3f5a...  mauna-0.2.0-fornax-plugin.jar
 fornax server -m whisper-base.en -m kokoro --plugins /etc/fornax/plugins.properties
 ```
 
 ```properties
-plugin.mauna.jar = mauna-0.1.0-fornax-plugin.jar
+plugin.mauna.jar = mauna-0.2.0-fornax-plugin.jar
 plugin.mauna.sha256 = 3f5a...
 # where Mauna listens (default 127.0.0.1:0: loopback, any free port)
 plugin.mauna.listen = 127.0.0.1:54155
@@ -57,7 +58,7 @@ plugin.mauna.MAUNA_SPEAK_VOICE = af_heart
 ```
 
 The server's `GET /health` lists Mauna once it runs, with where it listens:
-`"plugins": [{"name": "mauna", "version": "0.1.0", "url": "http://127.0.0.1:54155/"}]`. Point a Deepgram client at
+`"plugins": [{"name": "mauna", "version": "0.2.0", "url": "http://127.0.0.1:54155/"}]`. Point a Deepgram client at
 that URL. Mauna's own log lines go to the server's log, as `plugin mauna: ...`.
 
 ## Settings

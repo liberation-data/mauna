@@ -6,7 +6,7 @@ replace a version once it's there, so a release that goes wrong after the upload
 
 | # | Step | Done when |
 |---|---|---|
-| 1 | **Version:** `gradle.properties` says the release's version (`0.1.0`, no `-SNAPSHOT`), merged to main | CI is green on that commit |
+| 1 | **Version:** `gradle.properties` says the release's version (`0.2.0`, no `-SNAPSHOT`), and `CHANGELOG.md` has its entry, merged to main | CI is green on that commit |
 | 2 | **Dry run:** `gh workflow run release.yml --ref main` (a dry run by default) | it builds, tests and signs every artifact into a local repository with a key made for the run, checks them (`scripts/check-publication.sh`: the files, their signatures, the POM) and that the plugin jar builds again the same; its summary lists the artifacts and the plugin jar's SHA-256 |
 | 3 | **Tag:** push `v<version>` on that commit | the `build` job passes, checking the tag against `gradle.properties` |
 | 4 | **Upload:** a maintainer approves the `publish` job in the `release` environment | it uploads and releases through the Central Portal, and its summary gives the plugin jar's SHA-256 |

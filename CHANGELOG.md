@@ -1,0 +1,25 @@
+# Changelog
+
+## 0.2.0
+
+Mauna's Java packages are now `org.fornax4j.mauna`, as Fornax4j's are `org.fornax4j` from its 0.4.0. Mauna is built
+against Fornax4j 0.4.0; nothing else changes.
+
+### Behaviour changes
+
+- **Breaking, for a Fornax4j server's plugins file:** the plugin jar's entry point is now
+  `org.fornax4j.mauna.MaunaPlugin`, named in `META-INF/services/org.fornax4j.api.plugin.ServerPlugin`, so it runs in a
+  Fornax4j 0.4.0 server or later; for a 0.3 server, keep Mauna 0.1.0. Moving to 0.4.0, point `plugin.mauna.jar` at
+  `mauna-0.2.0-fornax-plugin.jar` and set `plugin.mauna.sha256` to its SHA-256
+  ([docs/fornax4j-plugin.md](docs/fornax4j-plugin.md)). The `plugin.mauna.*` settings are unchanged
+  ([#5](https://github.com/liberation-data/mauna/issues/5)).
+- Code that uses Mauna's classes from Java changes its imports from `org.liberationdata.mauna` to
+  `org.fornax4j.mauna`. The `mauna` command, its settings and its HTTP and WebSocket API are unchanged.
+- Mauna's log lines are now under `org.fornax4j.mauna`, so a level set for `org.liberationdata.mauna` in a logging
+  configuration goes under `org.fornax4j.mauna`, and one set for `org.fornax4j` (Fornax4j's own) applies to Mauna's
+  too.
+
+## 0.1.0
+
+The first release: Mauna on Maven Central as `org.fornax4j:mauna`, with its plugin jar as the `fornax-plugin`
+classifier, built against Fornax4j 0.3.15.
