@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mauna — README splash</title>
+<!-- The README's splash: the site's hero lockup (site/index.html) over hero.jpg, at 1600×800.
+     Render it to readme-splash.jpg with the command in README.md here; it needs the Ubuntu font installed. -->
+<style>
+@font-face{font-family:Ubuntu;font-weight:500;src:local("Ubuntu Medium"),local("Ubuntu-Medium")}
+html,body{margin:0;width:1600px;height:800px;overflow:hidden;background:#141a1d}
+/* From site/index.html: the hero's dark top gradient and photo, the text shadow, and the soft radial plate (.lede::before).
+   The plate is larger here and its flat core reaches 50% of its radius (36% on the site), so the lede keeps AA contrast. */
+.hero{position:relative;overflow:hidden;width:1600px;height:800px;box-sizing:border-box;color:#eef0ea;font-family:Ubuntu,'Segoe UI',sans-serif;background-color:#141a1d;background-image:linear-gradient(rgba(12,17,20,.72),rgba(12,17,20,.62) 64px,rgba(12,17,20,.08) 130px,rgba(12,17,20,.05) 40%,rgba(20,26,29,.45)),url(hero.jpg);background-size:cover;background-position:center top}
+.hero h1,.hero p{text-shadow:0 1px 3px rgba(0,0,0,.55)}
+.lede{position:relative;z-index:1;text-align:center;padding:40px 0 0}
+.lede::before{content:"";position:absolute;z-index:-1;left:50%;transform:translateX(-50%);pointer-events:none;top:-150px;width:1700px;height:760px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='100%' height='100%' filter='url(%23n)'/%3E%3C/svg%3E"),radial-gradient(closest-side,rgba(12,17,20,0.600) 0.0%,rgba(12,17,20,0.600) 50.0%,rgba(12,17,20,0.599) 52.8%,rgba(12,17,20,0.593) 55.5%,rgba(12,17,20,0.579) 58.4%,rgba(12,17,20,0.554) 61.1%,rgba(12,17,20,0.519) 63.9%,rgba(12,17,20,0.474) 66.6%,rgba(12,17,20,0.421) 69.5%,rgba(12,17,20,0.362) 72.2%,rgba(12,17,20,0.300) 75.0%,rgba(12,17,20,0.238) 77.8%,rgba(12,17,20,0.179) 80.5%,rgba(12,17,20,0.126) 83.4%,rgba(12,17,20,0.081) 86.1%,rgba(12,17,20,0.046) 88.9%,rgba(12,17,20,0.021) 91.6%,rgba(12,17,20,0.007) 94.5%,rgba(12,17,20,0.001) 97.2%,rgba(12,17,20,0.000) 100.0%);-webkit-mask-image:radial-gradient(closest-side,#000 80%,transparent);mask-image:radial-gradient(closest-side,#000 80%,transparent)}
+/* The echo rings, held still and faint as the site shows them to anyone who asks for reduced motion. */
+.echo{position:absolute;inset:0;border-radius:50%;opacity:.4}
+.mark{position:relative;width:84px;height:84px;margin:0 auto}
+h1{margin:22px 0 0;font-size:116px;font-weight:700;letter-spacing:2px;line-height:1}
+.tagline{margin:14px 0 0;font-size:28px;color:#7fd6b8;font-weight:500}
+.line{margin:12px auto 0;max-width:700px;font-size:21px;line-height:1.5;color:#f2f4ef}
+.line span{color:#cdf2e4}
+</style>
+</head>
+<body>
+<div class="hero">
+<div class="lede">
+<div class="mark">
+<span class="echo" style="border:2px solid #fff1d6;box-shadow:0 0 10px rgba(255,214,150,.55)"></span>
+<span class="echo" style="border:2px solid #ffc879;box-shadow:0 0 10px rgba(255,190,110,.5)"></span>
+<span class="echo" style="border:2px solid #ff9a6b;box-shadow:0 0 10px rgba(255,140,100,.45)"></span>
+<svg viewBox="0 0 84 84" width="84" height="84" role="img" aria-label="The Mauna mark: a mountain whose slope is a sound wave" style="position:relative"><circle cx="42" cy="42" r="40" fill="#20292b" stroke="#3a4644"/><path d="M14 58 L30 34 L38 44 L48 24 L70 58" fill="none" stroke="#d39b4a" stroke-width="3" stroke-linejoin="round"/><path d="M14 64 h6 l3 -6 l3 10 l3 -8 l3 6 l3 -3 h27" fill="none" stroke="#3fae8c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+</div>
+<h1>mauna</h1>
+<p class="tagline">Realtime voice on your own hardware</p>
+<p class="line">Live speech to text and text to speech, served by open models on your GPU through <span>Fornax4j</span>.</p>
+</div>
+</div>
+</body>
+</html>
