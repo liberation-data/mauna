@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A live stream's summary in the log now says how the stream ended: by `CloseStream`, by the client closing (before or
+  after `CloseStream`), as idle, or by a failure. A stream stopped before it finished also says how much of its audio
+  came after its last final, so a stream with no finals explains itself
+  ([#22](https://github.com/liberation-data/mauna/issues/22)).
+
 ## 0.2.0
 
 Mauna's Java packages are now `org.fornax4j.mauna`, as Fornax4j's are `org.fornax4j` from its 0.4.0. Mauna is built
