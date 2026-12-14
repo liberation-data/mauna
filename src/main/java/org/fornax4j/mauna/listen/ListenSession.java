@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 import org.fornax4j.mauna.audio.AudioDecoder;
@@ -92,6 +93,8 @@ public final class ListenSession implements Protocol {
     /** Where the latest speech stopped, as the detector heard it; NaN once speech starts again. */
     private double speechEndedAt = Double.NaN;
     private int finals;
+    /** Where the latest final ends, in seconds of the stream: the audio after it had no final yet. */
+    private double finalEnd;
 
     private TranscriptionStream stream;
     private byte[] leftover = new byte[0];
@@ -114,6 +117,24 @@ public final class ListenSession implements Protocol {
         /** Nothing more goes out. */
         ENDED
     }
+
+    /** How a stream ended, as its summary says it, so a stream with few finals or none explains itself. */
+    private enum Ending {
+        CLOSE_STREAM("ended by CloseStream"),
+        CLIENT_CLOSED("the client closed before CloseStream"),
+        CLIENT_CLOSED_CLOSING("the client closed after CloseStream, before its last results"),
+        IDLE("closed as idle"),
+        OPEN_FAILED("failed to open"),
+        FINISH_FAILED("failed to finish"),
+        FAILED("transcription failed");
+
+        final String text;
+
+        Ending(String text) { this.text = text; }
+    }
+
+    /** Audio after the last final shorter than this goes unmentioned: the tail of a turn, not audio lost. */
+    private static final double UNFINISHED_MIN_SECONDS = 0.1;
 
     /**
      * @param stats where its latencies go: how far partials and finals trail the audio they cover, and how soon the
@@ -208,12 +229,15 @@ public final class ListenSession implements Protocol {
      * listens. Not while the stream opens (the client waits on it) nor after {@code CloseStream} (Mauna owes the rest).
      */
     void checkIdle() {
-        if (state == State.LISTENING && nanos.getAsLong() - lastHeard >= IDLE.toNanos()) end(SERVER_ERROR, IDLE_REASON);
+        if (state == State.LISTENING && nanos.getAsLong() - lastHeard >= IDLE.toNanos())
+            end(SERVER_ERROR, IDLE_REASON, Ending.IDLE);
     }
 
     /** The client went away: stop transcribing. */
     @Override
-    public void closed() { events.post(() -> end(null, null)); }
+    public void closed() {
+        events.post(() -> end(null, null, state == State.CLOSING ? Ending.CLIENT_CLOSED_CLOSING : Ending.CLIENT_CLOSED));
+    }
 
     private void onOpen() {
         if (state != State.OPENING) return;
@@ -223,7 +247,7 @@ public final class ListenSession implements Protocol {
                     common.keyterms(), params.endpointingMs(), params.interim()), e -> events.post(() -> event(e)));
         } catch (EngineException e) {
             if (e.serverSide()) LOG.log(System.Logger.Level.ERROR, "transcription failed to start", e);
-            end(SERVER_ERROR, e.clientMessage());
+            end(SERVER_ERROR, e.clientMessage(), Ending.OPEN_FAILED);
             return;
         }
         state = State.LISTENING;
@@ -294,12 +318,12 @@ public final class ListenSession implements Protocol {
         finalizing++;
         stream.finish().whenComplete((ok, failure) -> events.post(() -> {
             if (failure != null) {
-                end(SERVER_ERROR, "the stream failed to finish");
+                end(SERVER_ERROR, "the stream failed to finish", Ending.FINISH_FAILED);
                 return;
             }
             if (state == State.ENDED) return;
             sink.text(Reply.JSON.writeValueAsString(metadata()));   // nothing after the Metadata
-            end(NORMAL, "");
+            end(NORMAL, "", Ending.CLOSE_STREAM);
         }));
     }
 
@@ -330,6 +354,7 @@ public final class ListenSession implements Protocol {
             }
             case ListenEvent.Final f -> {
                 finals++;
+                finalEnd = Math.max(finalEnd, f.end());
                 // A turn's Final ends where the endpointing silence did: its lag is timed from where the speech
                 // stopped, before that silence, as a caller waits from then; with no SpeechEnded, from its end.
                 if (f.endOfSpeech())
@@ -359,11 +384,20 @@ public final class ListenSession implements Protocol {
         }
     }
 
-    /** Logs the stream (numbers only), and counts its audio: called once, as it ends. */
-    private void summarise() {
-        meter.heard((double) samples / params.common().sampleRate());
-        stats.log(String.format("listen.stream %s: %.1f s of audio over %d ms, %d finals", model,
-                (double) samples / params.common().sampleRate(), (nanos.getAsLong() - opened) / 1_000_000, finals));
+    /**
+     * Logs the stream (numbers only, and how it ended), and counts its audio: called once, as it ends. A stream stopped
+     * before it finished also says how much audio came after its last final, which no final covers: a client that
+     * closes without CloseStream while the engine is still reading gets none for it.
+     */
+    private void summarise(Ending how) {
+        double heard = (double) samples / params.common().sampleRate();
+        meter.heard(heard);
+        String summary = String.format(Locale.ROOT, "listen.stream %s: %.1f s of audio over %d ms, %d finals; %s",
+                model, heard, (nanos.getAsLong() - opened) / 1_000_000, finals, how.text);
+        double unfinished = heard - finalEnd;
+        if (how != Ending.CLOSE_STREAM && unfinished >= UNFINISHED_MIN_SECONDS)
+            summary += String.format(Locale.ROOT, ", with the last %.1f s of audio not yet in a final", unfinished);
+        stats.log(summary);
     }
 
     private void heard(String text, double end) {
@@ -432,14 +466,15 @@ public final class ListenSession implements Protocol {
      * first, so a failure here, handled by {@link #failed}, doesn't end it again and meter its audio twice.
      *
      * @param reason why, or null when the client went: its socket is gone already
+     * @param how    how, for the summary
      */
-    private void end(Integer code, String reason) {
+    private void end(Integer code, String reason, Ending how) {
         if (state == State.ENDED) return;
         state = State.ENDED;
         ScheduledFuture<?> checks = idleChecks;
         if (checks != null) checks.cancel(false);
         try {
-            summarise();
+            summarise(how);
         } finally {
             try {
                 if (stream != null) stream.close();
@@ -456,7 +491,7 @@ public final class ListenSession implements Protocol {
      */
     private void failed(Throwable t) {
         LOG.log(System.Logger.Level.ERROR, "transcription failed", t);
-        end(SERVER_ERROR, "transcription failed; the server's log says why");
+        end(SERVER_ERROR, "transcription failed; the server's log says why", Ending.FAILED);
     }
 
     /**
