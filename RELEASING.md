@@ -31,7 +31,7 @@ Each release attaches Mauna's docs as Markdown, for people who give a project's 
 `scripts/docs-bundle.sh <version> <out dir>` makes them, the same bytes each time; the build job runs it, so a dry run
 checks them too. It also writes the release's notes, `notes.md`, from the version's `## <version>` entry in
 `CHANGELOG.md`, and fails without one. It also makes `llms.txt` and `llms-full.txt` for the Mauna page to serve: run it
-at the release's tag.
+at the release's tag, and update the page as `site/README.md` says.
 
 If the upload to Central passed but the GitHub release step failed, don't rerun the job (the upload would fail, the
 version being on Central); make the release by hand from the run's `docs` artifact (`gh run download <run id> -n docs`,

@@ -1,0 +1,17 @@
+# Mauna
+
+> Realtime voice on your own hardware: live speech to text and text to speech over an API compatible with
+> Deepgram's, with open models running on your own GPU through Fornax4j.
+
+These are the docs of Mauna 0.2.0. All of them in one file: llms-full.txt, beside this one, or
+https://github.com/liberation-data/mauna/releases/download/v0.2.0/mauna-docs-0.2.0.md; as a zip of Markdown files:
+https://github.com/liberation-data/mauna/releases/download/v0.2.0/mauna-docs-0.2.0.zip.
+
+## Docs
+
+- [Mauna](https://raw.githubusercontent.com/liberation-data/mauna/v0.2.0/README.md)
+- [Moving a client from Deepgram to Mauna](https://raw.githubusercontent.com/liberation-data/mauna/v0.2.0/docs/switching-from-deepgram.md)
+- [Compatibility](https://raw.githubusercontent.com/liberation-data/mauna/v0.2.0/docs/compatibility.md)
+- [Mauna in a Fornax4j server](https://raw.githubusercontent.com/liberation-data/mauna/v0.2.0/docs/fornax4j-plugin.md)
+- [The Fornax4j streaming API Mauna builds on](https://raw.githubusercontent.com/liberation-data/mauna/v0.2.0/docs/fornax4j-streaming-api.md)
+- [Changelog](https://raw.githubusercontent.com/liberation-data/mauna/v0.2.0/CHANGELOG.md)
