@@ -730,12 +730,21 @@ class ListenSessionTest {
 
     /** The throwables ListenSession's log got while {@code body} ran. */
     private static List<Throwable> thrownLogged(Runnable body) {
-        Logger logger = Logger.getLogger(ListenSession.class.getName());
-        List<Throwable> thrown = Collections.synchronizedList(new ArrayList<>());
+        return logged(ListenSession.class, body).stream().map(LogRecord::getThrown).filter(t -> t != null).toList();
+    }
+
+    /** The stream summaries Stats logged while {@code body} ran. */
+    private static List<String> summariesLogged(Runnable body) {
+        return logged(Stats.class, body).stream().map(LogRecord::getMessage)
+                .filter(m -> m.startsWith("listen.stream ")).toList();
+    }
+
+    /** What {@code source}'s log got while {@code body} ran. */
+    private static List<LogRecord> logged(Class<?> source, Runnable body) {
+        Logger logger = Logger.getLogger(source.getName());
+        List<LogRecord> records = Collections.synchronizedList(new ArrayList<>());
         Handler handler = new Handler() {
-            @Override public void publish(LogRecord record) {
-                if (record.getThrown() != null) thrown.add(record.getThrown());
-            }
+            @Override public void publish(LogRecord record) { records.add(record); }
             @Override public void flush() {}
             @Override public void close() {}
         };
@@ -745,6 +754,102 @@ class ListenSessionTest {
         } finally {
             logger.removeHandler(handler);
         }
-        return List.copyOf(thrown);
+        return List.copyOf(records);
+    }
+
+    @Test
+    void aClientThatClosesBeforeCloseStreamIsSaidToHaveAndTheAudioNoFinalCoveredIsCounted() {
+        // The case that prompted it: the engine still reading when the client closed, so its last audio had no final.
+        List<String> summaries = summariesLogged(() -> {
+            ListenSession s = open(CLIENT);
+            s.binary(seconds(2));
+            stream().emit(new ListenEvent.Final(text("Hello.", 0.1, 0.8), 0.1, 0.8, true));
+            clockNanos.addAndGet(Duration.ofMillis(2100).toNanos());
+            s.closed();
+        });
+        assertEquals(List.of("listen.stream whisper: 2.0 s of audio over 2100 ms, 1 finals; the client closed before "
+                + "CloseStream, with the last 1.2 s of audio not yet in a final"), summaries);
+    }
+
+    @Test
+    void aStreamWithNoFinalCountsAllItsAudio() {
+        List<String> summaries = summariesLogged(() -> {
+            ListenSession s = open(CLIENT);
+            s.binary(seconds(1));
+            s.closed();
+        });
+        assertEquals(List.of("listen.stream whisper: 1.0 s of audio over 0 ms, 0 finals; the client closed before "
+                + "CloseStream, with the last 1.0 s of audio not yet in a final"), summaries);
+    }
+
+    @Test
+    void aStreamEndedByCloseStreamSaysSoAndNothingOfItsTail() {
+        // Finished: the engine read all of it, so audio after the last final was only silence.
+        List<String> summaries = summariesLogged(() -> {
+            ListenSession s = open(CLIENT);
+            s.binary(seconds(2));
+            stream().emit(new ListenEvent.Final(text("Hello.", 0.1, 0.8), 0.1, 0.8, true));
+            s.text("{\"type\":\"CloseStream\"}");
+        });
+        assertEquals(List.of("listen.stream whisper: 2.0 s of audio over 0 ms, 1 finals; ended by CloseStream"), summaries);
+    }
+
+    @Test
+    void aClientThatClosesWhileItsCloseStreamFinishesIsSaidToHave() {
+        List<String> summaries = summariesLogged(() -> {
+            ListenSession s = open(CLIENT);
+            s.binary(seconds(1));
+            stream().finishing(java.util.concurrent.CompletableFuture::new);   // still reading
+            s.text("{\"type\":\"CloseStream\"}");
+            s.closed();
+        });
+        assertEquals(List.of("listen.stream whisper: 1.0 s of audio over 0 ms, 0 finals; the client closed after "
+                + "CloseStream, before its last results, with the last 1.0 s of audio not yet in a final"), summaries);
+    }
+
+    @Test
+    void aTailShorterThanATenthOfASecondGoesUnmentioned() {
+        List<String> summaries = summariesLogged(() -> {
+            ListenSession s = open(CLIENT);
+            s.binary(seconds(1));
+            stream().emit(new ListenEvent.Final(text("Hello.", 0.1, 0.95), 0.1, 0.95, true));
+            s.closed();
+        });
+        assertEquals(List.of("listen.stream whisper: 1.0 s of audio over 0 ms, 1 finals; the client closed before "
+                + "CloseStream"), summaries);
+    }
+
+    @Test
+    void anIdleOrFailedStreamSaysSo() {
+        List<String> idle = summariesLogged(() -> {
+            ListenSession s = open(CLIENT);
+            clockNanos.addAndGet(ListenSession.IDLE.toNanos());
+            s.checkIdle();
+        });
+        assertEquals(List.of("listen.stream whisper: 0.0 s of audio over 10000 ms, 0 finals; closed as idle"), idle);
+        List<String> failed = summariesLogged(() -> {
+            open(CLIENT);
+            engines.streams().getLast().emit(new ListenEvent.Failed(new IllegalStateException("fell behind")));
+        });
+        assertEquals(List.of("listen.stream whisper: 0.0 s of audio over 0 ms, 0 finals; transcription failed"), failed);
+    }
+
+    @Test
+    void aStreamThatFailsToFinishSaysSoWithTheAudioNoFinalCovered() {
+        List<String> summaries = summariesLogged(() -> {
+            ListenSession s = open(CLIENT);
+            s.binary(seconds(1));
+            stream().finishing(() -> java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("x")));
+            s.text("{\"type\":\"CloseStream\"}");
+        });
+        assertEquals(List.of("listen.stream whisper: 1.0 s of audio over 0 ms, 0 finals; failed to finish, with the "
+                + "last 1.0 s of audio not yet in a final"), summaries);
+    }
+
+    @Test
+    void aStreamThatFailsToOpenSaysSo() {
+        engines.failingToListen(new EngineException(EngineException.Reason.NO_ROOM, "no room", null));
+        List<String> summaries = summariesLogged(() -> open(CLIENT));
+        assertEquals(List.of("listen.stream whisper: 0.0 s of audio over 0 ms, 0 finals; failed to open"), summaries);
     }
 }
