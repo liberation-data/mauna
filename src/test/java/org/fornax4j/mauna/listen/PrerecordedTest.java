@@ -315,6 +315,23 @@ class PrerecordedTest {
     }
 
     @Test
+    void aContainersSignatureWinsOverTheEncodingNamedAsAWavHeaderDoes() {
+        // clients often send encoding with a file too: Ogg's signature is the file's own word, as a WAV header is
+        FakeAudioDecoder d = FakeAudioDecoder.silence();
+        for (String encoding : new String[] {"linear16", "opus"}) {
+            Reply r = decoding(d).handle(Map.of("encoding", List.of(encoding), "sample_rate", List.of("16000")), null,
+                    "OggS\0\2".getBytes());
+            assertEquals(200, r.status(), encoding + ": " + r.json());
+        }
+        assertEquals(2, d.asked.size());
+        // without the server's decoder it is refused as the Ogg it is, not read as raw linear16
+        Reply none = new Prerecorded(engines(), null, CLOCK, new Stats()).handle(
+                Map.of("encoding", List.of("linear16"), "sample_rate", List.of("16000")), null, "OggS\0\2".getBytes());
+        assertEquals(415, none.status(), none.json());
+        assertTrue(none.json().contains("Ogg audio isn't read: send WAV, or raw linear16"), none.json());
+    }
+
+    @Test
     void rawAudioOfAnotherEncodingThatStartsLikeAFrameHeaderIsntSentToTheServersDecoderAsMp3() {
         // μ-law silence is 0xFF bytes, which a bare MPEG frame's sync matches: the encoding the client names wins
         FakeAudioDecoder d = FakeAudioDecoder.silence();
