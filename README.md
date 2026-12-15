@@ -11,8 +11,8 @@ second copy on the GPU ([docs/fornax4j-plugin.md](docs/fornax4j-plugin.md)). It 
 
 *Mauna* is the Hawaiian word for mountain, from the same Austronesian root as Māori *maunga* and Samoan *mauga*.
 
-> Status: early. Pre-recorded transcription works (`POST /v1/listen` with a WAV or raw linear16 body). The listen
-> socket speaks Deepgram's protocol over Fornax4j's live transcription, for a model whose engine transcribes live;
+> Status: early. Pre-recorded transcription works (`POST /v1/listen` with a WAV or raw linear16 body, or on Linux
+> MP3, FLAC, Opus or Vorbis). The listen socket speaks Deepgram's protocol over Fornax4j's live transcription, for a model whose engine transcribes live;
 > for one that doesn't, it closes with 1011 and says so. The speak socket (`/v1/speak`) speaks each flush as linear16 at the `sample_rate` asked for,
 > 8000 to 48000 Hz (24000 unless asked), resampled from the model's own; its audio streams sentence by sentence, each sent as soon as Fornax4j has spoken it.
 > `POST /v1/speak` answers with the whole text spoken, in a WAV file. Both take a local voice (`model=kokoro-af_heart`),

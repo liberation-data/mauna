@@ -13,6 +13,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.fornax4j.api.plugin.AudioDecodeException;
+import org.fornax4j.mauna.audio.FakeAudioDecoder;
+import org.fornax4j.mauna.audio.HostAudio;
 import org.fornax4j.mauna.audio.Wavs;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.FakeVoiceEngines;
@@ -253,6 +256,81 @@ class PrerecordedTest {
         Reply r = p.handle(Map.of(), "audio/wav", org.fornax4j.mauna.audio.Wavs.wav(7, 8000, 1, 8, new byte[8]));
         assertEquals(415, r.status(), r.json());
         assertTrue(r.json().contains("WAV holding mu-law isn't read"), r.json());
+    }
+
+    /** A Prerecorded with the server's decoder {@code d}. */
+    private static Prerecorded decoding(FakeAudioDecoder d) {
+        return new Prerecorded(engines(), null, CLOCK, new Stats(), new HostAudio(() -> Optional.of(d), 1 << 20));
+    }
+
+    @Test
+    void withTheServersDecoderMp3FlacOggAndWebmAreTranscribed() {
+        java.util.Map<String, byte[]> samples = new java.util.LinkedHashMap<>();
+        samples.put("MP3", new byte[] {'I', 'D', '3', 4, 0});
+        samples.put("bare MP3", new byte[] {(byte) 0xFF, (byte) 0xFB, (byte) 0x90, 0});
+        samples.put("FLAC", "fLaC\0\0\0\"".getBytes());
+        samples.put("Ogg", "OggS\0\2".getBytes());
+        samples.put("WebM", new byte[] {0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 1});
+        samples.forEach((name, bytes) -> {
+            FakeAudioDecoder d = FakeAudioDecoder.silence();
+            Reply r = decoding(d).handle(Map.of(), null, bytes);
+            assertEquals(200, r.status(), name + ": " + r.json());
+            assertEquals(1, d.asked.size(), name);
+            assertEquals(1.0, json(r).get("metadata").get("duration").asDouble(), 1e-9);
+        });
+    }
+
+    @Test
+    void withTheServersDecoderAWavHoldingATelephoneCodecGoesToIt() {
+        FakeAudioDecoder d = FakeAudioDecoder.silence();
+        Reply r = decoding(d).handle(Map.of(), "audio/wav", Wavs.wav(7, 8000, 1, 8, new byte[8]));
+        assertEquals(200, r.status(), r.json());
+        assertEquals(1, d.asked.size());
+        // PCM it reads itself
+        assertEquals(200, decoding(d).handle(Map.of(), "audio/wav", WAV).status());
+        assertEquals(1, d.asked.size());
+    }
+
+    @Test
+    void withTheServersDecoderWhatItDoesntReadStaysA415NamingWhatIsRead() {
+        FakeAudioDecoder d = FakeAudioDecoder.silence();
+        Prerecorded p = decoding(d);
+        java.util.Map<String, byte[]> samples = new java.util.LinkedHashMap<>();
+        samples.put("MP4", new byte[] {0, 0, 0, 0x20, 'f', 't', 'y', 'p', 'M', '4', 'A', ' '});
+        samples.put("AAC", new byte[] {(byte) 0xFF, (byte) 0xF1, 0x50, (byte) 0x80});
+        samples.put("AIFF", "FORM\0\0\0\0AIFF".getBytes());
+        samples.forEach((name, bytes) -> {
+            Reply r = p.handle(Map.of(), null, bytes);
+            assertEquals(415, r.status(), name);
+            assertTrue(r.json().contains(name + " audio isn't read: send WAV, MP3, FLAC, Opus or Vorbis in Ogg or WebM"),
+                    r.json());
+        });
+        assertEquals(415, p.handle(Map.of("encoding", List.of("opus")), null, new byte[4]).status());
+        assertTrue(d.asked.isEmpty());
+        // raw linear16 that starts like a frame header is still what the client says it is
+        Reply raw = p.handle(Map.of("encoding", List.of("linear16"), "sample_rate", List.of("16000")), null,
+                new byte[] {(byte) 0xFF, (byte) 0xFB, 0, 0});
+        assertEquals(200, raw.status(), raw.json());
+        assertTrue(d.asked.isEmpty());
+    }
+
+    @Test
+    void theDecodersRefusalsBecomeStatuses() {
+        Map<AudioDecodeException.Reason, Integer> expected = Map.of(
+                AudioDecodeException.Reason.UNSUPPORTED_FORMAT, 415,
+                AudioDecodeException.Reason.CORRUPT, 400,
+                AudioDecodeException.Reason.DECODER_CRASHED, 400,
+                AudioDecodeException.Reason.TOO_LONG, 413,
+                AudioDecodeException.Reason.TOO_LARGE, 413,
+                AudioDecodeException.Reason.TIMED_OUT, 503);
+        expected.forEach((reason, status) -> {
+            Reply r = decoding(new FakeAudioDecoder(() -> { throw new AudioDecodeException(reason, "why"); }))
+                    .handle(Map.of(), null, "OggS\0\2".getBytes());
+            assertEquals(status, r.status(), reason + ": " + r.json());
+        });
+        Reply closed = decoding(new FakeAudioDecoder(() -> { throw new IllegalStateException("stopping"); }))
+                .handle(Map.of(), null, "OggS\0\2".getBytes());
+        assertEquals(503, closed.status(), closed.json());
     }
 
     /** The language the engine was asked for, null to detect, when a client sends this query. */

@@ -9,7 +9,7 @@ import org.fornax4j.mauna.engine.Audio;
  * Turns the bytes a client sends into mono samples: a WAV file (PCM of 8, 16, 24 or 32 bits, or 32-bit float), raw
  * linear16 when the client names its encoding and rate, as Deepgram's API has it, or raw G.711 μ-law or A-law, as
  * OpenAI's Realtime API takes from telephony clients. Several channels are mixed to one, since the engines transcribe
- * one voice track. Compressed formats (MP3, Opus, FLAC) aren't read yet.
+ * one voice track. Compressed formats (MP3, Opus, FLAC) are the server's to decode ({@link HostAudio}), where it can.
  */
 public final class AudioDecoder {
 

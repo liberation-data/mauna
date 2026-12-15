@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpStatus;
@@ -28,6 +29,8 @@ import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.Fields;
 import org.eclipse.jetty.util.thread.VirtualThreadPool;
 import org.eclipse.jetty.websocket.server.ServerWebSocketContainer;
+import org.fornax4j.api.plugin.AudioDecoder;
+import org.fornax4j.mauna.audio.HostAudio;
 import org.fornax4j.mauna.auth.Access;
 import org.fornax4j.mauna.auth.AccessTokens;
 import org.fornax4j.mauna.auth.Authenticator;
@@ -188,7 +191,20 @@ public final class Mauna implements AutoCloseable {
      */
     public static Mauna start(MaunaConfig config, VoiceEngines engines, KeyCheck keys, OriginGuard guard)
             throws IOException {
+        return start(config, engines, keys, guard, Optional::empty);
+    }
+
+    /**
+     * As {@link #start(MaunaConfig, VoiceEngines, KeyCheck, OriginGuard)}, with the decoder of the Fornax4j server
+     * Mauna runs in, for compressed audio ({@link HostAudio}).
+     *
+     * @param decoder the server's decoder, asked each time it is needed: a server that can't yet say whether it decodes
+     *                gives none, and may give one later
+     */
+    public static Mauna start(MaunaConfig config, VoiceEngines engines, KeyCheck keys, OriginGuard guard,
+            Supplier<Optional<AudioDecoder>> decoder) throws IOException {
         java.util.Objects.requireNonNull(engines, "engines");
+        java.util.Objects.requireNonNull(decoder, "decoder");
         if (config.masterKey() != null) {
             KeyCheck master = KeyCheck.master(config.masterKey());
             keys = keys == null ? master : keys.or(master);
@@ -196,16 +212,16 @@ public final class Mauna implements AutoCloseable {
         InetAddress address = resolve(config.host());
         FolderLock folder = config.dataDir() == null ? null : FolderLock.take(config.dataDir());
         try {
-            return start(config, engines, keys, guard, address, folder);
+            return start(config, engines, keys, guard, decoder, address, folder);
         } catch (IOException | RuntimeException | Error e) {
             if (folder != null) folder.close();   // free for the next try, once the operator has fixed what failed
             throw e;
         }
     }
 
-    /** {@link #start(MaunaConfig, VoiceEngines, KeyCheck, OriginGuard)} once the data folder, if any, is held. */
+    /** {@link #start(MaunaConfig, VoiceEngines, KeyCheck, OriginGuard, Supplier)} once the data folder, if any, is held. */
     private static Mauna start(MaunaConfig config, VoiceEngines engines, KeyCheck keys, OriginGuard guard,
-            InetAddress address, FolderLock folder) throws IOException {
+            Supplier<Optional<AudioDecoder>> decoder, InetAddress address, FolderLock folder) throws IOException {
         KeyStore store = config.dataDir() == null ? null : new KeyStore(config.dataDir(), InstantSource.system());
         if (!address.isLoopbackAddress() && keys == null && (store == null || !store.inUse())) {
             throw new IllegalArgumentException("Mauna binds to " + config.host() + ", which isn't a loopback address, "
@@ -232,7 +248,7 @@ public final class Mauna implements AutoCloseable {
         sockets.setMaxBinaryMessageSize(1 << 20);
         sockets.setMaxTextMessageSize(64 << 10);   // /v1/realtime raises its own: REALTIME_MAX_TEXT
         server.setHandler(new Routes(config, engines, new Authenticator(keys, new AccessTokens(InstantSource.system()),
-                store), origins, sockets, store, connections, usage));
+                store), origins, sockets, store, connections, usage, decoder));
         server.setStopAtShutdown(false);
         try {
             server.start();
@@ -367,7 +383,8 @@ public final class Mauna implements AutoCloseable {
         private final Usage usage;
 
         Routes(MaunaConfig config, VoiceEngines engines, Authenticator auth, OriginGuard guard,
-                ServerWebSocketContainer sockets, KeyStore store, Connections connections, Usage usage) {
+                ServerWebSocketContainer sockets, KeyStore store, Connections connections, Usage usage,
+                Supplier<Optional<AudioDecoder>> decoder) {
             this.sockets = sockets;
             this.usage = usage;
             this.keyRoutes = store == null ? null : new KeyRoutes(store, connections::close, usage);
@@ -379,7 +396,8 @@ public final class Mauna implements AutoCloseable {
             // speech says words as the config spells them (mauna#27); Mauna.engines() stays the engines it was given
             engines = PronouncingEngines.of(engines, config.pronunciations());
             this.engines = engines;
-            this.prerecorded = new Prerecorded(engines, config.listenModel(), InstantSource.system(), stats);
+            this.prerecorded = new Prerecorded(engines, config.listenModel(), InstantSource.system(), stats,
+                    new HostAudio(decoder, MAX_BODY_BYTES));
             this.speech = new SpeechRequest(engines, config.speakModel(), config.speakVoice(), stats);
             this.auth = auth;
             this.guard = guard;
