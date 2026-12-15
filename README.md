@@ -1,8 +1,6 @@
 # Mauna
 
-![Golden hour over the mountains](docs/brand/hero.jpg)
-
-**Realtime voice on your own hardware.**
+![Mauna: realtime voice on your own hardware](docs/brand/readme-splash.jpg)
 
 Mauna serves live speech to text and text to speech on your own hardware, with open models running on your GPU
 through [Fornax4j](https://fornax4j.org): the audio never leaves the machine. It speaks the Deepgram protocol today,
