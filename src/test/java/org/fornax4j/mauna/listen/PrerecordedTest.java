@@ -315,6 +315,28 @@ class PrerecordedTest {
     }
 
     @Test
+    void audioMaunaReadsItselfDoesntAskTheServerWhoseAnswerMayWaitOnItsCheck() {
+        FakeAudioDecoder d = FakeAudioDecoder.silence();
+        int[] asked = {0};
+        Prerecorded p = new Prerecorded(engines(), null, CLOCK, new Stats(), new HostAudio(() -> {
+            asked[0]++;
+            return Optional.of(d);
+        }, 1 << 20));
+        assertEquals(200, p.handle(Map.of(), "audio/wav", WAV).status());
+        assertEquals(200, p.handle(Map.of("encoding", List.of("linear16"), "sample_rate", List.of("16000")), null,
+                new byte[4]).status());
+        assertEquals(0, asked[0]);
+        // a refusal asks, to name what is read
+        Reply unknown = p.handle(Map.of(), null, new byte[4]);
+        assertEquals(400, unknown.status(), unknown.json());
+        assertTrue(unknown.json().contains("this audio isn't read: send WAV, MP3, FLAC"), unknown.json());
+        Reply opus = p.handle(Map.of("encoding", List.of("opus")), null, new byte[4]);
+        assertTrue(opus.json().contains("encoding opus isn't read: send WAV, MP3, FLAC"), opus.json());
+        assertEquals(2, asked[0]);
+        assertTrue(d.asked.isEmpty());
+    }
+
+    @Test
     void aFormatTheServersDecoderRefusesIsA415InMaunasWordsNotItsBuilds() {
         // the server names every format of its build, which isn't what Mauna takes
         FakeAudioDecoder d = new FakeAudioDecoder(() -> {

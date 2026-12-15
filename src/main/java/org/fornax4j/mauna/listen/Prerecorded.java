@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import org.fornax4j.mauna.audio.AudioDecoder;
 import org.fornax4j.mauna.audio.AudioDecoderUnavailableException;
@@ -128,15 +129,18 @@ public final class Prerecorded {
     private static final String READ_DECODED = "send WAV, MP3, FLAC, Opus or Vorbis in Ogg or WebM, "
             + "or raw linear16 with encoding=linear16 and sample_rate";
 
+    /**
+     * The server's decoder is asked only for audio Mauna doesn't read itself: asking may wait on the server's check of
+     * whether it can decode, which a WAV of PCM or raw linear16 has no need of.
+     */
     private Audio decode(ListenParams params, byte[] body) {
-        var decoder = host.decoder();
-        String read = decoder.isPresent() ? READ_DECODED : READ;
         // A WAV's own header wins over encoding and sample_rate, which clients of the streaming API often send too:
         // read as raw linear16, the header would be heard as a click, or refused as part of a frame.
         if (AudioDecoder.isWav(body)) {
             try {
                 return AudioDecoder.wav(body);
             } catch (UnsupportedAudioException e) {   // μ-law, A-law: the server's decoder may read them
+                var decoder = host.decoder();
                 if (decoder.isEmpty()) throw e;
                 return hostDecoded(decoder.get(), body, e.getMessage());
             }
@@ -144,17 +148,24 @@ public final class Prerecorded {
         // So does a container's signature. A bare frame's sync is weaker: raw linear16 can start like one.
         String format = AudioDecoder.unread(body);
         if (format != null && (!"linear16".equals(params.encoding()) || !AudioDecoder.isFrameSync(body))) {
-            String refusal = format + " audio isn't read: " + read;
+            var decoder = host.decoder();
+            String refusal = format + " audio isn't read: " + read(decoder);
             if (decoder.isPresent() && HostAudio.sends(format)) return hostDecoded(decoder.get(), body, refusal);
             throw new UnsupportedAudioException(refusal);
         }
         if (params.encoding() != null) {
             if (!params.encoding().equals("linear16"))
-                throw new UnsupportedAudioException("encoding " + params.encoding() + " isn't read: " + read);
+                throw new UnsupportedAudioException("encoding " + params.encoding() + " isn't read: "
+                        + read(host.decoder()));
             if (params.sampleRate() == 0) throw new AudioFormatException("linear16 audio needs its sample_rate");
             return AudioDecoder.linear16(body, params.sampleRate(), params.channels());
         }
-        throw new AudioFormatException("this audio isn't read: " + read);
+        throw new AudioFormatException("this audio isn't read: " + read(host.decoder()));
+    }
+
+    /** What a refusal says Mauna reads, with the server's {@code decoder} or without one. */
+    private static String read(Optional<org.fornax4j.api.plugin.AudioDecoder> decoder) {
+        return decoder.isPresent() ? READ_DECODED : READ;
     }
 
     /**
