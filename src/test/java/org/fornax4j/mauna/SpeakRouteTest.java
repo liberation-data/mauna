@@ -37,7 +37,7 @@ class SpeakRouteTest {
     @Test
     void speaksAWavOverHttp() throws Exception {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines())) {
-            HttpResponse<byte[]> r = post(m, "/v1/speak?model=aura-2-thalia-en&sample_rate=16000", "Token sekrit",
+            HttpResponse<byte[]> r = post(m, "/v1/speak?sample_rate=16000", "Token sekrit",
                     "{\"text\":\"Hello there.\"}");
             assertEquals(200, r.statusCode());
             assertEquals("audio/wav", r.headers().firstValue("Content-Type").orElseThrow());
@@ -59,6 +59,11 @@ class SpeakRouteTest {
             assertEquals(400, refused.statusCode());
             String message = Reply.JSON.readTree(refused.body()).get("err_msg").asString();
             assertTrue(message.contains("kokoro-af_heart, kokoro-bm_george (GET /v1/models lists them)"), message);
+            // Deepgram's voice names are no voices here
+            HttpResponse<byte[]> deepgrams = post(m, "/v1/speak?model=aura-2-thalia-en", null, "{\"text\":\"Hello.\"}");
+            assertEquals(400, deepgrams.statusCode());
+            assertTrue(Reply.JSON.readTree(deepgrams.body()).get("err_msg").asString()
+                    .startsWith("model aura-2-thalia-en isn't a voice here; ask for one of kokoro-af_heart"));
         }
         assertEquals(List.of("bm_george"), voiced.voices());
     }

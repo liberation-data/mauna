@@ -19,9 +19,9 @@ class SpeakParamsTest {
 
     @Test
     void readsWhatAVoiceClientSends() {
-        SpeakParams p = SpeakParams.of(Map.of("model", List.of("aura-2-thalia-en"), "encoding", List.of("linear16"),
+        SpeakParams p = SpeakParams.of(Map.of("model", List.of("kokoro-af_heart"), "encoding", List.of("linear16"),
                 "sample_rate", List.of("24000"), "container", List.of("none"), "speed", List.of("1.1")));
-        assertEquals("aura-2-thalia-en", p.model());
+        assertEquals("kokoro-af_heart", p.model());
         assertEquals(1.1f, p.speed(), 1e-6);
     }
 

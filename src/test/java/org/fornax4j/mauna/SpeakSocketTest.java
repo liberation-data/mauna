@@ -27,7 +27,7 @@ import tools.jackson.databind.JsonNode;
 class SpeakSocketTest {
 
     private static final HttpClient HTTP = HttpClient.newHttpClient();
-    private static final String QUERY = "/v1/speak?model=aura-2-thalia-en&encoding=linear16&sample_rate=24000";
+    private static final String QUERY = "/v1/speak?encoding=linear16&sample_rate=24000";
 
     private final FakeVoiceEngines engines = new FakeVoiceEngines(
             List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)))
@@ -228,10 +228,11 @@ class SpeakSocketTest {
                 .speaking(text -> new Audio(new float[2400], 24000));
         MaunaConfig config = new MaunaConfig("127.0.0.1", 0, null, null, Set.of(), "kokoro", "af_heart");
         try (Mauna m = Mauna.start(config, two)) {
-            for (String model : List.of("aura-2-thalia-en", "kokoro", "piper")) {
+            // No model, or an empty one: the configured one.
+            for (String query : List.of("", "?model=", "?model=kokoro", "?model=piper")) {
                 Heard heard = new Heard();
                 WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws")
-                        + "/v1/speak?model=" + model), heard).join();
+                        + "/v1/speak" + query), heard).join();
                 assertEquals("Metadata", heard.next());
                 ws.sendText("{\"type\":\"Speak\",\"text\":\"Hi.\"}", true).join();
                 ws.sendText("{\"type\":\"Flush\"}", true).join();
@@ -240,17 +241,17 @@ class SpeakSocketTest {
             }
         }
         // piper has no af_heart: a client naming it gets its own default voice.
-        assertEquals(java.util.Arrays.asList("af_heart", "af_heart", null), two.voices());
+        assertEquals(java.util.Arrays.asList("af_heart", "af_heart", "af_heart", null), two.voices());
     }
 
     @Test
     void theConfiguredVoiceIsTheDefaultModelsWhenNoModelIsConfigured() throws Exception {
         MaunaConfig config = new MaunaConfig("127.0.0.1", 0, null, null, Set.of(), null, "bf_emma");
         try (Mauna m = Mauna.start(config, engines)) {
-            for (String model : List.of("aura-2-thalia-en", "kokoro")) {
+            for (String query : List.of("", "?model=kokoro")) {
                 Heard heard = new Heard();
                 WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws")
-                        + "/v1/speak?model=" + model), heard).join();
+                        + "/v1/speak" + query), heard).join();
                 assertEquals("Metadata", heard.next());
                 ws.sendText("{\"type\":\"Speak\",\"text\":\"Hi.\"}", true).join();
                 ws.sendText("{\"type\":\"Flush\"}", true).join();
@@ -288,12 +289,15 @@ class SpeakSocketTest {
                 assertEquals("audio:4800", heard.next());
                 ws.sendClose(1000, "").join();
             }
-            // A voice that isn't here is refused before the socket opens, not spoken in another.
-            var failed = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws")
-                    + "/v1/speak?model=kokoro-nobody"), new Heard());
-            var e = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CompletionException.class,
-                    failed::join);
-            assertEquals(400, ((java.net.http.WebSocketHandshakeException) e.getCause()).getResponse().statusCode());
+            // A voice that isn't here is refused before the socket opens, not spoken in another; so is a Deepgram voice.
+            for (String model : List.of("kokoro-nobody", "aura-2-thalia-en")) {
+                var failed = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws")
+                        + "/v1/speak?model=" + model), new Heard());
+                var e = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CompletionException.class,
+                        failed::join);
+                assertEquals(400, ((java.net.http.WebSocketHandshakeException) e.getCause()).getResponse().statusCode(),
+                        model);
+            }
         }
         assertEquals(List.of("bm_george", "bm_george", "ryan", "ryan"), voiced.voices());
         assertEquals(List.of("kokoro", "kokoro", "qwen3-tts", "qwen3-tts"), voiced.calls().stream().map(FakeVoiceEngines.Call::model).toList());

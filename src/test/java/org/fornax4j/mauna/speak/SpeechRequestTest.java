@@ -50,7 +50,7 @@ class SpeechRequestTest {
     void speaksAWavByDefaultWithDeepgramsHeaders() {
         Counted meter = new Counted();
         SpeechRequest.Spoken s = assertInstanceOf(SpeechRequest.Spoken.class,
-                speech.handle(query("model", "aura-2-thalia-en"), json("{\"text\":\"Hello there.\"}"), meter));
+                speech.handle(query("model", "kokoro"), json("{\"text\":\"Hello there.\"}"), meter));
         assertEquals("audio/wav", s.contentType());
         ByteBuffer b = ByteBuffer.wrap(s.body()).order(ByteOrder.LITTLE_ENDIAN);
         assertEquals("RIFF", new String(s.body(), 0, 4, StandardCharsets.US_ASCII));

@@ -20,8 +20,7 @@ import java.util.stream.Collectors;
  *                  for the first loaded one
  * @param allowedOrigins the web origins whose pages may call ({@code http://localhost:5173}), or {@code *} for any;
  *                  empty, the default, refuses every request a browser marks with an {@code Origin}
- * @param speakModel the local model that speaks for clients naming a Deepgram voice ({@code aura-2-thalia-en}), or
- *                  null for the first loaded one
+ * @param speakModel the local model that speaks for clients naming no voice, or null for the first loaded one
  * @param speakVoice the voice it speaks in ({@code af_heart} for Kokoro), or null for the model's default; a client
  *                  naming another local model gets that model's default, and one naming {@code <model>-<voice>} that
  *                  voice
