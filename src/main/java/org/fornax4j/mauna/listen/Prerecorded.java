@@ -145,9 +145,10 @@ public final class Prerecorded {
                 return hostDecoded(decoder.get(), body, e.getMessage());
             }
         }
-        // So does a container's signature. A bare frame's sync is weaker: raw linear16 can start like one.
+        // So does a container's signature. A bare frame's sync is weaker: raw audio of the encoding named can start like
+        // one (μ-law silence is 0xFF bytes), so it isn't sent to the server's decoder as MP3.
         String format = AudioDecoder.unread(body);
-        if (format != null && (!"linear16".equals(params.encoding()) || !AudioDecoder.isFrameSync(body))) {
+        if (format != null && (params.encoding() == null || !AudioDecoder.isFrameSync(body))) {
             var decoder = host.decoder();
             String refusal = format + " audio isn't read: " + read(decoder);
             if (decoder.isPresent() && HostAudio.sends(format)) return hostDecoded(decoder.get(), body, refusal);

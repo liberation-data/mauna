@@ -315,6 +315,19 @@ class PrerecordedTest {
     }
 
     @Test
+    void rawAudioOfAnotherEncodingThatStartsLikeAFrameHeaderIsntSentToTheServersDecoderAsMp3() {
+        // μ-law silence is 0xFF bytes, which a bare MPEG frame's sync matches: the encoding the client names wins
+        FakeAudioDecoder d = FakeAudioDecoder.silence();
+        byte[] silence = new byte[64];
+        java.util.Arrays.fill(silence, (byte) 0xFF);
+        Reply r = decoding(d).handle(Map.of("encoding", List.of("mulaw"), "sample_rate", List.of("8000")), null,
+                silence);
+        assertEquals(415, r.status(), r.json());
+        assertTrue(r.json().contains("encoding mulaw isn't read"), r.json());
+        assertTrue(d.asked.isEmpty());
+    }
+
+    @Test
     void audioMaunaReadsItselfDoesntAskTheServerWhoseAnswerMayWaitOnItsCheck() {
         FakeAudioDecoder d = FakeAudioDecoder.silence();
         int[] asked = {0};
