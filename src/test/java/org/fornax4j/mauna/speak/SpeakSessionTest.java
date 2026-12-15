@@ -345,6 +345,18 @@ class SpeakSessionTest {
     }
 
     @Test
+    void aModelNotLoadedClosesTheSocketInMaunasWords() throws Exception {
+        SpeakSession s = open(new Counted());
+        s.text(speak("Hello."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).future.completeExceptionally(new EngineException(EngineException.Reason.NOT_LOADED,
+                "/srv/models/kokoro.gguf is not loaded", "model kokoro isn't loaded: load it first", null));
+        sink.awaitClose();
+        assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
+        assertEquals("model kokoro isn't loaded: load it first", sink.closeReason);
+    }
+
+    @Test
     void textSpokenOnCloseIsInTheStatsAsAFlushIs() throws Exception {
         SpeakSession s = open();
         s.text(speak("Never flushed."));

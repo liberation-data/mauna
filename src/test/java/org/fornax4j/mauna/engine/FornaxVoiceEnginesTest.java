@@ -264,9 +264,10 @@ class FornaxVoiceEnginesTest {
                 id -> new StubSpeaker(() -> { throw thrown; }));
         EngineException got = assertThrows(EngineException.class, () -> e.speak("voxcpm2", "hi", null, 0, 0));
         assertEquals(EngineException.Reason.NOT_LOADED, got.reason());
-        assertEquals("model voxcpm2 isn't loaded, and this server loads models only when told to: load it first (it needs"
-                + " 3.3 GB) with POST /v1/models/voxcpm2/load on the Fornax4j server, or choose a model GET /v1/models"
-                + " lists as loaded", got.clientMessage());
+        assertEquals("model voxcpm2 isn't loaded: load it first (POST /v1/models/voxcpm2/load); it needs 3.3 GB",
+                got.clientMessage());
+        // whole within a socket's close reason, for a name of this length
+        assertTrue(got.clientMessage().getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 123);
         assertFalse(got.serverSide());
         var streamed = assertThrows(java.util.concurrent.ExecutionException.class,
                 () -> e.speakStream("voxcpm2", "hi", null, 0, 0, a -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS));
@@ -276,7 +277,7 @@ class FornaxVoiceEnginesTest {
             throw new NotLoadedException("x", null, 0); }), id -> null);
         String told = assertThrows(EngineException.class,
                 () -> sizeless.transcribe("whisper", new float[] {0f}, 16000, null)).clientMessage();
-        assertTrue(told.startsWith("model whisper isn't loaded,") && !told.contains("needs"), told);
+        assertTrue(told.startsWith("model whisper isn't loaded:") && !told.contains("needs"), told);
     }
 
     /** Fornax4j's refusals the client can fix, each in words that name a file on the server. */

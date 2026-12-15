@@ -2,6 +2,7 @@ package org.fornax4j.mauna.speak;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -134,6 +135,20 @@ class SpeechRequestTest {
                 new SpeechRequest(busy, null, null, new Stats()).handle(query(), json("{\"text\":\"Hi\"}"), meter));
         assertEquals(503, r.reply().status());
         assertEquals(0, meter.served);
+    }
+
+    @Test
+    void aModelNotLoadedIsA409InMaunasWords() {
+        FakeVoiceEngines unloaded = new FakeVoiceEngines(
+                List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)))
+                .speaking(t -> { throw new EngineException(EngineException.Reason.NOT_LOADED,
+                        "/srv/kokoro.gguf is not loaded", "model kokoro isn't loaded: load it first", null); });
+        SpeechRequest.Refused r = assertInstanceOf(SpeechRequest.Refused.class,
+                new SpeechRequest(unloaded, null, null, new Stats()).handle(query(), json("{\"text\":\"Hi\"}"),
+                        Usage.Meter.NONE));
+        assertEquals(409, r.reply().status());
+        assertTrue(r.reply().json().contains("model kokoro isn't loaded: load it first"), r.reply().json());
+        assertFalse(r.reply().json().contains("/srv"), r.reply().json());
     }
 
     @Test

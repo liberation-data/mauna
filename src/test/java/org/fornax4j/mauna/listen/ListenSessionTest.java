@@ -399,6 +399,15 @@ class ListenSessionTest {
     }
 
     @Test
+    void aModelNotLoadedClosesTheSocketInMaunasWordsAndIsNotLogged() {
+        engines.failingToListen(new EngineException(EngineException.Reason.NOT_LOADED,
+                "/srv/models/whisper.bin is not loaded", "model whisper isn't loaded: load it first", null));
+        assertEquals(List.of(), thrownLogged(() -> open(CLIENT)), "the client's to settle: not logged");
+        assertEquals(ListenSession.SERVER_ERROR, sink.closeCode);
+        assertEquals("model whisper isn't loaded: load it first", sink.closeReason);
+    }
+
+    @Test
     void anEngineThatFailsToStartClosesWithAFixedReasonNotItsOwnWords() {
         // The engine's message is for the operator and may name files on the server: the client gets a fixed reason.
         EngineException failure = new EngineException(EngineException.Reason.FAILED,

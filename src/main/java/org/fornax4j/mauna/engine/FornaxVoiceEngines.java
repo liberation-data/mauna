@@ -193,10 +193,9 @@ public final class FornaxVoiceEngines implements VoiceEngines {
          */
         String notLoaded(long sizeBytes) {
             if (model == null) return null;
-            return "model " + model + " isn't loaded, and this server loads models only when told to: load it first"
-                    + (sizeBytes > 0 ? " (it needs " + gb(sizeBytes) + ")" : "")
-                    + " with POST /v1/models/" + model + "/load on the Fornax4j server, or choose a model GET /v1/models"
-                    + " lists as loaded";
+            // Short, as a socket's close reason holds 123 bytes: the hint first, so a long name cuts only the size.
+            return "model " + model + " isn't loaded: load it first (POST /v1/models/" + model + "/load)"
+                    + (sizeBytes > 0 ? "; it needs " + gb(sizeBytes) : "");
         }
     }
 
