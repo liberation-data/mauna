@@ -165,11 +165,11 @@ class MaunaCommandTest {
         running = start(env("MAUNA_PORT", Integer.toString(port), "MAUNA_SPEAK_MODEL", "kokoro",
                 "MAUNA_ALLOWED_ORIGINS", "http://localhost:5173"));
         String maunaUrl = "http://127.0.0.1:" + port;
-        HttpResponse<byte[]> allowed = PluginInServerTest.post(maunaUrl + "/v1/speak?model=aura-2-thalia-en", null,
+        HttpResponse<byte[]> allowed = PluginInServerTest.post(maunaUrl + "/v1/speak", null,
                 "application/json", "{\"text\":\"Hi.\"}".getBytes(), "Origin", "http://localhost:5173");
         assertEquals(200, allowed.statusCode(), new String(allowed.body()));
         assertEquals("http://localhost:5173", allowed.headers().firstValue("Access-Control-Allow-Origin").orElseThrow());
-        assertEquals(403, PluginInServerTest.post(maunaUrl + "/v1/speak?model=aura-2-thalia-en", null,
+        assertEquals(403, PluginInServerTest.post(maunaUrl + "/v1/speak", null,
                 "application/json", "{\"text\":\"Hi.\"}".getBytes(), "Origin", "https://evil.example").statusCode());
     }
 

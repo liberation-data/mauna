@@ -59,13 +59,11 @@ class ModelChoiceTest {
         var speech = java.util.Set.of(VoiceModel.Kind.SPEECH);
         List<VoiceModel> models = List.of(new VoiceModel("kokoro", speech, true), new VoiceModel("piper", speech, true));
         // No model configured: the first loaded is the default, by any name.
-        assertEquals(new ModelChoice.Speaker("kokoro", "af_heart"),
-                ModelChoice.speaker("aura-2-thalia-en", null, "af_heart", models));
+        assertEquals(new ModelChoice.Speaker("kokoro", "af_heart"), ModelChoice.speaker(null, null, "af_heart", models));
         assertEquals(new ModelChoice.Speaker("kokoro", "af_heart"), ModelChoice.speaker("kokoro", null, "af_heart", models));
         assertEquals(new ModelChoice.Speaker("piper", null), ModelChoice.speaker("piper", null, "af_heart", models));
         // Configured: its voice goes with it, not with another the client names.
-        assertEquals(new ModelChoice.Speaker("piper", "amy"), ModelChoice.speaker("aura-2-thalia-en", "piper", "amy",
-                models));
+        assertEquals(new ModelChoice.Speaker("piper", "amy"), ModelChoice.speaker(null, "piper", "amy", models));
         assertEquals(new ModelChoice.Speaker("kokoro", null), ModelChoice.speaker("kokoro", "piper", "amy", models));
         assertEquals(new ModelChoice.Speaker("kokoro", null), ModelChoice.speaker(null, null, null, models));
     }
@@ -77,7 +75,7 @@ class ModelChoiceTest {
         // As choose does: the operator's mistake fails only the clients that fall back to the configured model.
         assertEquals(new ModelChoice.Speaker("kokoro", null), ModelChoice.speaker("kokoro", "gone", "amy", models));
         EngineException e = assertThrows(EngineException.class,
-                () -> ModelChoice.speaker("aura-2-thalia-en", "gone", "amy", models));
+                () -> ModelChoice.speaker(null, "gone", "amy", models));
         assertEquals(EngineException.Reason.FAILED, e.reason());
     }
 
@@ -132,22 +130,20 @@ class ModelChoiceTest {
     }
 
     @Test
-    void deepgramsVoicesStillGetTheDefault() {
-        for (String aura : List.of("aura-2-thalia-en", "aura-asteria-en", "aura-2-anything-new")) {
-            assertEquals(new ModelChoice.Speaker("kokoro", "af_heart"), ModelChoice.speaker(aura, null, "af_heart",
-                    VOICES), aura);
-            assertEquals(new ModelChoice.Speaker("piper", "amy"), ModelChoice.speaker(aura, "piper", "amy", VOICES),
-                    aura);
-        }
+    void noVoiceAtAllGetsTheDefault() {
+        assertEquals(new ModelChoice.Speaker("kokoro", "af_heart"), ModelChoice.speaker(null, null, "af_heart", VOICES));
+        assertEquals(new ModelChoice.Speaker("piper", "amy"), ModelChoice.speaker(null, "piper", "amy", VOICES));
     }
 
     @Test
     void anythingElseIsRefusedNamingTheVoicesOnOffer() {
-        for (String asked : List.of("kokoro-nobody", "nova-3", "whisper", "kokoro-", "piper-amy")) {
+        // Deepgram's voice names among them: Mauna serves its local voices by their own ids.
+        for (String asked : List.of("kokoro-nobody", "nova-3", "whisper", "kokoro-", "piper-amy", "aura-2-thalia-en",
+                "aura-asteria-en")) {
             EngineException e = assertThrows(EngineException.class,
                     () -> ModelChoice.speaker(asked, null, "af_heart", VOICES), asked);
             assertEquals(EngineException.Reason.UNKNOWN_MODEL, e.reason(), asked);
-            assertEquals("model " + asked + " is neither a Deepgram voice (aura-...) nor a voice here; ask for one of "
+            assertEquals("model " + asked + " isn't a voice here; ask for one of "
                     + "kokoro-af_heart, kokoro-bm_george, piper (GET /v1/models lists them)", e.getMessage());
         }
     }

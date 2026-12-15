@@ -8,9 +8,9 @@ import org.fornax4j.mauna.engine.Voice;
 import org.fornax4j.mauna.engine.VoiceModel;
 
 /**
- * Which local model answers a request. Clients written for Deepgram name Deepgram's models ({@code nova-3}); those
- * mean "the default", so the client needs no change. A client may also name a local model by its id, and to speak, one
- * of its voices as {@code <model>-<voice>}.
+ * Which local model answers a request. Clients written for Deepgram name Deepgram's transcription models
+ * ({@code nova-3}); those mean "the default", so the client needs no change. A client may also name a local model by
+ * its id, and to speak, one of its voices as {@code <model>-<voice>}; Deepgram's voice names are refused.
  */
 public final class ModelChoice {
 
@@ -51,9 +51,6 @@ public final class ModelChoice {
     /** The model that speaks and its voice: null for the model's own default. */
     public record Speaker(String model, String voice) {}
 
-    /** What a Deepgram voice's id starts with ({@code aura-2-thalia-en}, {@code aura-asteria-en}). */
-    static final String DEEPGRAM_VOICE = "aura-";
-
     /** The most voices a refusal names: a model may have dozens, and the listing has them all. */
     static final int MAX_NAMED = 20;
 
@@ -64,10 +61,12 @@ public final class ModelChoice {
      * The model that speaks, chosen as {@link #choose} does, and its voice. The configured voice goes with the default
      * model, configured or else chosen for the client; a local model the client names that isn't the default gets its
      * own default voice, as it may not have the configured one. {@code <model>-<voice>} names one of a local model's
-     * voices; a Deepgram voice gets the default.
+     * voices; no model at all gets the default. Deepgram's voice names ({@code aura-2-thalia-en}) are none of these:
+     * Mauna serves its local voices by their own ids.
      *
      * @throws EngineException as {@link #choose}, and UNKNOWN_MODEL, naming the voices on offer, for an id that is none
-     *                         of these: a typo would otherwise speak in a voice the client never asked for
+     *                         of these: a typo, or a Deepgram voice, would otherwise speak in a voice the client never
+     *                         asked for
      */
     public static Speaker speaker(String asked, String configuredModel, String configuredVoice,
             List<VoiceModel> models) {
@@ -82,7 +81,7 @@ public final class ModelChoice {
                     .max(Comparator.comparingInt(m -> m.id().length()))
                     .orElse(null);
             if (owner != null) return new Speaker(owner.id(), asked.substring(owner.id().length() + 1));
-            if (!asked.startsWith(DEEPGRAM_VOICE)) throw unknown(asked, able);
+            throw unknown(asked, able);
         }
         String model = choose(asked, configuredModel, models, VoiceModel.Kind.SPEECH);
         if (!namedLocal(asked, model)) return new Speaker(model, configuredVoice);
@@ -104,7 +103,7 @@ public final class ModelChoice {
         String named = String.join(", ", offered.subList(0, Math.min(offered.size(), MAX_NAMED)));
         if (offered.size() > MAX_NAMED) named += " and " + (offered.size() - MAX_NAMED) + " more";
         return new EngineException(EngineException.Reason.UNKNOWN_MODEL, "model " + asked
-                + " is neither a Deepgram voice (aura-...) nor a voice here; ask for one of " + named
+                + " isn't a voice here; ask for one of " + named
                 + " (GET /v1/models lists them)", null);
     }
 }

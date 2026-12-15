@@ -109,7 +109,7 @@ async function streaming(c) {
 
 async function speaking(c) {
   const connection = await c.speak.v1.connect({
-    model: "aura-2-thalia-en", encoding: "linear16", sample_rate: "16000", reconnectAttempts: 0,
+    model: "kokoro-af_heart", encoding: "linear16", sample_rate: "16000", reconnectAttempts: 0,
   });
   const { got, close } = await session(connection, async (conn, arrival) => {
     // Close once the flush is answered, or after 10 s without it, for the checks below to report.
@@ -132,7 +132,7 @@ async function speaking(c) {
 
 async function speakRest(c) {
   const response = await c.speak.v1.audio.generate({
-    text: "Hello there.", model: "aura-2-thalia-en", encoding: "linear16", container: "wav", sample_rate: 16000,
+    text: "Hello there.", model: "kokoro-af_heart", encoding: "linear16", container: "wav", sample_rate: 16000,
   });
   const audio = Buffer.from(await response.arrayBuffer());
   // The scripted engine speaks 0.25 s: at 16 kHz, a 44-byte WAV header and 8000 bytes of linear16.

@@ -137,6 +137,6 @@ Clients rely on `speech_final` as the fast path, arriving about `endpointing` af
 | `Close` | Speaks what is left, as Deepgram does: waiting flushes (each answered with `Flushed`), then unflushed text (no `Flushed`); then closes |
 | `encoding=linear16`, `sample_rate` | Chunks as 16-bit PCM at `sampleRate` |
 | `speed` | `speakAsync`'s `speed` |
-| `model=<id>` | Mapped to a local speech model and voice by Mauna's configuration |
+| `model=<id>` | A local speech model's id, or one of its voices as `<model>-<voice>`; absent, Mauna's configured model and voice |
 
 Clients wait for `Flushed` before sending the next piece of text, so Mauna must always send it.

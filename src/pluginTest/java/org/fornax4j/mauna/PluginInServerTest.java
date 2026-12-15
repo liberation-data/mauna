@@ -93,7 +93,7 @@ class PluginInServerTest {
     }
 
     static HttpResponse<byte[]> speak(String url, String auth) throws Exception {
-        return post(url + "/v1/speak?model=aura-2-thalia-en&sample_rate=24000", auth, "application/json",
+        return post(url + "/v1/speak?sample_rate=24000", auth, "application/json",
                 "{\"text\":\"Hello there.\"}".getBytes());
     }
 
@@ -191,7 +191,7 @@ class PluginInServerTest {
         String url = maunaUrl(null);
         Heard heard = new Heard();
         WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(url.replace("http", "ws")
-                + "/v1/speak?model=aura-2-thalia-en&encoding=linear16&sample_rate=24000"), heard).join();
+                + "/v1/speak?encoding=linear16&sample_rate=24000"), heard).join();
         assertTrue(heard.next().contains("\"type\":\"Metadata\""));
         ws.sendText("{\"type\":\"Speak\",\"text\":\"Hello.\"}", true).join();
         ws.sendText("{\"type\":\"Flush\"}", true).join();
@@ -264,7 +264,7 @@ class PluginInServerTest {
         server = builder(plugins("MAUNA_SPEAK_MODEL = kokoro")).keysFile(keys).build().start();
         String url = maunaUrl("Bearer " + laptop);
         Heard byLaptop = new Heard(), byPhone = new Heard();
-        URI socket = URI.create(url.replace("http", "ws") + "/v1/speak?model=aura-2-thalia-en&encoding=linear16");
+        URI socket = URI.create(url.replace("http", "ws") + "/v1/speak?encoding=linear16");
         HTTP.newWebSocketBuilder().header("Authorization", "Token " + laptop).buildAsync(socket, byLaptop).join();
         HTTP.newWebSocketBuilder().header("Authorization", "Token " + phone).buildAsync(socket, byPhone).join();
         org.fornax4j.server.ApiKeys.revoke(keys, "laptop");
@@ -284,7 +284,7 @@ class PluginInServerTest {
         String url = maunaUrl("Bearer " + laptop);
         String byLaptop = token(url, laptop), byPhone = token(url, phone);
         Heard laptops = new Heard(), phones = new Heard();
-        URI socket = URI.create(url.replace("http", "ws") + "/v1/speak?model=aura-2-thalia-en&encoding=linear16");
+        URI socket = URI.create(url.replace("http", "ws") + "/v1/speak?encoding=linear16");
         HTTP.newWebSocketBuilder().header("Authorization", "Bearer " + byLaptop).buildAsync(socket, laptops).join();
         HTTP.newWebSocketBuilder().header("Authorization", "Bearer " + byPhone).buildAsync(socket, phones).join();
         assertEquals(200, speak(url, "Bearer " + byLaptop).statusCode());

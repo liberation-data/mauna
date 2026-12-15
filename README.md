@@ -15,8 +15,9 @@ second copy on the GPU ([docs/fornax4j-plugin.md](docs/fornax4j-plugin.md)). It 
 > socket speaks Deepgram's protocol over Fornax4j's live transcription, for a model whose engine transcribes live;
 > for one that doesn't, it closes with 1011 and says so. The speak socket (`/v1/speak`) speaks each flush as linear16 at the `sample_rate` asked for,
 > 8000 to 48000 Hz (24000 unless asked), resampled from the model's own; its audio streams sentence by sentence, each sent as soon as Fornax4j has spoken it.
-> `POST /v1/speak` answers with the whole text spoken, in a WAV file. Both take Deepgram's voices (`model=aura-2-thalia-en`)
-> or a local one (`model=kokoro-af_heart`); any other `model` is a 400 that names the voices on offer, and
+> `POST /v1/speak` answers with the whole text spoken, in a WAV file. Both take a local voice (`model=kokoro-af_heart`),
+> or no `model` for the configured one; any other `model`, a Deepgram voice name among them, is a 400 that names the
+> voices on offer, and
 > `GET /v1/models` lists them all, with each voice's language, gender, accent and readable name where the model or the voice id says.
 
 ## What it will do
@@ -99,7 +100,7 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 | `MAUNA_PORT` | `54155` | The port; `0` picks a free one. |
 | `MAUNA_API_KEY` | none | The master key, sent as `Authorization: Token <key>`; the Fornax4j server in `mauna`'s process takes it too, as `Bearer <key>`. It mints short-lived tokens for clients (`POST /v1/auth/grant`, used as `Bearer <token>`), so a browser or device never holds the key. Without it, Mauna, and the Fornax4j server in `mauna`'s process, answer anyone on this machine. |
 | `MAUNA_LISTEN_MODEL` | the first loaded | The local model that transcribes for clients that name one of Deepgram's (`nova-3`). For the listen socket it must be one that transcribes live: a Whisper model (`whisper-base.en`, `whisper-large-v3-turbo`). `mauna` downloads it at start if it is a Fornax4j catalogue name not on disk yet; any other must be on disk already. Unset, a model already on disk is used, and nothing is downloaded. |
-| `MAUNA_SPEAK_MODEL` | the first loaded | The local model that speaks for clients that name one of Deepgram's voices (`aura-2-thalia-en`). Downloaded at start as `MAUNA_LISTEN_MODEL` is. |
+| `MAUNA_SPEAK_MODEL` | the first loaded | The local model that speaks for clients that name no voice. Downloaded at start as `MAUNA_LISTEN_MODEL` is. |
 | `MAUNA_SPEAK_VOICE` | the model's default | The voice it speaks in (`af_heart` for Kokoro). A client naming another local model gets that model's default; one naming `<model>-<voice>` gets that voice. |
 | `MAUNA_ALLOWED_ORIGINS` | none | Web origins whose pages may call, comma-separated (`http://localhost:5173`), or `*`; the Fornax4j server in `mauna`'s process allows the same ones, so `*` lets any web page use Mauna and the embedded Fornax4j API. Mauna refuses any other page, since a page you visit could otherwise reach a server on your own machine. On loopback it also refuses a request addressed to any name but `localhost` or a loopback address. |
 | `MAUNA_DATA_DIR` | `$XDG_DATA_HOME/mauna`, else `~/.local/share/mauna` (Linux), `~/Library/Application Support/Mauna` (macOS), `%LOCALAPPDATA%\Mauna` (Windows) | Where Mauna keeps per-user keys and usage. One Mauna per data folder at a time: a second on the same folder, standalone or in a Fornax4j server, refuses to start, so give each its own, and so does one that can't write the folder. `mauna keys` works on a folder in use. |

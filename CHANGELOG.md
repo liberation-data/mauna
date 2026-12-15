@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Behaviour changes
+
+- **Breaking, for clients that name a Deepgram voice:** the speak socket and `POST /v1/speak` take Mauna's local voices
+  by their own ids (`model=kokoro-af_heart`, or a model's id for its default voice) and no longer map Deepgram's voice
+  names to the configured voice. `model=aura-2-thalia-en` is now a 400 that names the voices on offer, as any unknown
+  voice is. A request with no `model` still speaks in the configured voice (`MAUNA_SPEAK_MODEL`,
+  `MAUNA_SPEAK_VOICE`), so a Deepgram SDK call that names no voice keeps working. Transcription is unchanged: `nova-3`
+  and Deepgram's other model names still map to `MAUNA_LISTEN_MODEL`
+  ([#24](https://github.com/liberation-data/mauna/issues/24)).
+
+### Other changes
+
 - A live stream's summary in the log now says how the stream ended: by `CloseStream`, by the client closing (before or
   after `CloseStream`), as idle, or by a failure. A stream stopped before it finished also says how much of its audio
   came after its last final, so a stream with no finals explains itself

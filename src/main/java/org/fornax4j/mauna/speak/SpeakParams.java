@@ -8,9 +8,8 @@ import java.util.Map;
 /**
  * The speak socket's parameters, read when it opens; one Mauna can't serve is refused then, with a 400.
  *
- * @param model      the model asked for: a local model's id, one of its voices as {@code <model>-<voice>}
- *                   ({@code kokoro-af_heart}), or a Deepgram voice ({@code aura-2-thalia-en}) that Mauna maps to its
- *                   configured model and voice
+ * @param model      the model asked for: a local model's id, or one of its voices as {@code <model>-<voice>}
+ *                   ({@code kokoro-af_heart}); null for the configured model and voice
  * @param sampleRate the rate of the audio sent back: Deepgram's default for linear16, 24000, unless asked
  * @param speed      how fast, 1 being the model's own pace; 0 when not asked
  * @param wav        the audio in a WAV file ({@code container=wav}), rather than raw ({@code container=none})

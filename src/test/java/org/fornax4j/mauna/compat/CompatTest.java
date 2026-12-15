@@ -101,7 +101,8 @@ class CompatTest {
         @Override
         public List<VoiceModel> models() {
             return List.of(new VoiceModel("nova-3", Set.of(VoiceModel.Kind.TRANSCRIPTION), true),
-                    new VoiceModel("aura-2-thalia-en", Set.of(VoiceModel.Kind.SPEECH), true));
+                    new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true,
+                            List.of(new org.fornax4j.mauna.engine.Voice("af_heart", "en-US", "female"))));
         }
 
         @Override
