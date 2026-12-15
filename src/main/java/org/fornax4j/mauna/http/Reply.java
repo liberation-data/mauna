@@ -49,7 +49,9 @@ public record Reply(int status, String json) {
         if (e.serverSide()) LOG.log(System.Logger.Level.ERROR, "the engine failed", e);
         return switch (e.reason()) {
             case UNKNOWN_MODEL, BAD_REQUEST -> badRequest(e.clientMessage());
-            case NO_ROOM, NOT_LOADED -> error(503, "Service Unavailable", e.clientMessage());
+            case NO_ROOM -> error(503, "Service Unavailable", e.clientMessage());
+            // as a Fornax4j server answers it: the server's state, which the client settles by loading the model
+            case NOT_LOADED -> error(409, "MODEL_NOT_LOADED", e.clientMessage());
             case FAILED -> error(500, "Internal Server Error", e.clientMessage());
             case UNSUPPORTED -> error(501, "Not Implemented", e.clientMessage());
         };

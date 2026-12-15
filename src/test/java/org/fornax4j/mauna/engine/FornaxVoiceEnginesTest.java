@@ -251,6 +251,34 @@ class FornaxVoiceEnginesTest {
         }
     }
 
+    /**
+     * A model not loaded, where the server loads models only when told to: the client is told the model it asked for,
+     * the memory it needs as Fornax4j says it, and how to load it; never Fornax4j's words, which may name a path
+     * (mauna#29). Streamed speech is told alike.
+     */
+    @Test
+    void aModelNotLoadedIsToldByTheNameAskedWithTheMemoryItNeedsAndHowToLoadIt() {
+        var thrown = new NotLoadedException("/srv/models/voxcpm2.gguf is not loaded", "/srv/models/voxcpm2.gguf",
+                3_543_348_019L);
+        FornaxVoiceEngines e = new FornaxVoiceEngines(List::of, id -> new StubTranscriber(() -> { throw thrown; }),
+                id -> new StubSpeaker(() -> { throw thrown; }));
+        EngineException got = assertThrows(EngineException.class, () -> e.speak("voxcpm2", "hi", null, 0, 0));
+        assertEquals(EngineException.Reason.NOT_LOADED, got.reason());
+        assertEquals("model voxcpm2 isn't loaded, and this server loads models only when told to: load it first (it needs"
+                + " 3.3 GB) with POST /v1/models/voxcpm2/load on the Fornax4j server, or choose a model GET /v1/models"
+                + " lists as loaded", got.clientMessage());
+        assertFalse(got.serverSide());
+        var streamed = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> e.speakStream("voxcpm2", "hi", null, 0, 0, a -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(got.clientMessage(), ((EngineException) streamed.getCause()).clientMessage());
+        // without a size, none is said
+        var sizeless = new FornaxVoiceEngines(List::of, id -> new StubTranscriber(() -> {
+            throw new NotLoadedException("x", null, 0); }), id -> null);
+        String told = assertThrows(EngineException.class,
+                () -> sizeless.transcribe("whisper", new float[] {0f}, 16000, null)).clientMessage();
+        assertTrue(told.startsWith("model whisper isn't loaded,") && !told.contains("needs"), told);
+    }
+
     /** Fornax4j's refusals the client can fix, each in words that name a file on the server. */
     static Stream<Arguments> refusalsNamingAPath() {
         String path = "/srv/models/x.gguf";

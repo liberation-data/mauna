@@ -61,7 +61,8 @@ public final class ModelInfo {
      * the models that speak, by the names a client asks for them by ({@code canonical_name}). A voice's {@code name}
      * is its id, as Deepgram's are ({@code thalia}); its {@code metadata.display_name} is the readable name its id says
      * ({@link #readableName}), as Deepgram gives one for some voices, and its {@code metadata.accent} what its
-     * language says ({@link #accent}). The metadata keys are in Deepgram's order. Only what Mauna knows is listed;
+     * language says ({@link #accent}). The metadata keys are in Deepgram's order, then Mauna's own {@code loaded}
+     * ({@link #loaded}). Only what Mauna knows is listed;
      * Deepgram's other fields (version, uuid, age and the like) are optional, so they are left out rather than made
      * up.
      */
@@ -70,25 +71,33 @@ public final class ModelInfo {
         ArrayNode stt = out.putArray("stt");
         ArrayNode tts = out.putArray("tts");
         for (VoiceModel m : models) {
-            if (m.kinds().contains(VoiceModel.Kind.TRANSCRIPTION)) entry(stt, m.id(), m.id(), m.id());
+            if (m.kinds().contains(VoiceModel.Kind.TRANSCRIPTION))
+                loaded(entry(stt, m.id(), m.id(), m.id()).putObject("metadata"), m);
             if (!m.kinds().contains(VoiceModel.Kind.SPEECH)) continue;
             // A model that doesn't say its voices is asked for by its id, for its default voice.
-            if (m.voices().isEmpty()) entry(tts, m.id(), m.id(), m.id());
+            if (m.voices().isEmpty()) loaded(entry(tts, m.id(), m.id(), m.id()).putObject("metadata"), m);
             for (Voice v : m.voices()) {
                 ObjectNode e = entry(tts, v.id(), ModelChoice.voiceId(m, v), m.id());
                 if (v.language() != null) e.putArray("languages").add(v.language());
                 String accent = accent(v.language());
                 String displayName = readableName(v.id());
                 String tag = "female".equals(v.gender()) ? "feminine" : "male".equals(v.gender()) ? "masculine" : null;
-                if (accent == null && displayName == null && tag == null) continue;
                 ObjectNode metadata = e.putObject("metadata");
                 if (accent != null) metadata.put("accent", accent);
                 if (displayName != null) metadata.put("display_name", displayName);
                 if (tag != null) metadata.putArray("tags").add(tag);
+                loaded(metadata, m);
             }
         }
         return out;
     }
+
+    /**
+     * Mauna's own {@code metadata.loaded}, after Deepgram's keys: whether the model is in memory now. Where the server
+     * loads models only when told to, a call to one not loaded is refused until it is, so a client can leave those out
+     * or say so; elsewhere a call loads it first, and takes longer.
+     */
+    private static void loaded(ObjectNode metadata, VoiceModel m) { metadata.put("loaded", m.loaded()); }
 
     /**
      * The name a voice picker shows for a voice: a Kokoro-style id's own name, each word capitalised ({@code af_heart}

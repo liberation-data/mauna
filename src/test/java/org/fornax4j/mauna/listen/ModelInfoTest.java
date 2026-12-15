@@ -67,17 +67,31 @@ class ModelInfoTest {
                  "tts": [
                   {"name": "af_heart", "canonical_name": "kokoro-af_heart", "architecture": "kokoro",
                    "languages": ["en-US"],
-                   "metadata": {"accent": "American", "display_name": "Heart", "tags": ["feminine"]}},
+                   "metadata": {"accent": "American", "display_name": "Heart", "tags": ["feminine"], "loaded": true}},
                   {"name": "jf_alpha", "canonical_name": "kokoro-jf_alpha", "architecture": "kokoro",
-                   "languages": ["ja-JP"], "metadata": {"display_name": "Alpha", "tags": ["feminine"]}},
+                   "languages": ["ja-JP"], "metadata": {"display_name": "Alpha", "tags": ["feminine"], "loaded": true}},
                   {"name": "im_nicola", "canonical_name": "kokoro-im_nicola", "architecture": "kokoro",
-                   "languages": ["it-IT"], "metadata": {"display_name": "Nicola"}},
+                   "languages": ["it-IT"], "metadata": {"display_name": "Nicola", "loaded": true}},
                   {"name": "amy", "canonical_name": "kokoro-amy", "architecture": "kokoro",
-                   "languages": ["en-GB"], "metadata": {"accent": "British"}},
-                  {"name": "voice-1", "canonical_name": "kokoro-voice-1", "architecture": "kokoro"}]}
+                   "languages": ["en-GB"], "metadata": {"accent": "British", "loaded": true}},
+                  {"name": "voice-1", "canonical_name": "kokoro-voice-1", "architecture": "kokoro",
+                   "metadata": {"loaded": true}}]}
                 """), listing);
-        // In Deepgram's order, which JSON equality doesn't see.
-        assertEquals("{\"accent\":\"American\",\"display_name\":\"Heart\",\"tags\":[\"feminine\"]}",
+        // In Deepgram's order, then Mauna's own, which JSON equality doesn't see.
+        assertEquals("{\"accent\":\"American\",\"display_name\":\"Heart\",\"tags\":[\"feminine\"],\"loaded\":true}",
                 listing.get("tts").get(0).get("metadata").toString());
+    }
+
+    /** Every entry says whether its model is loaded now, so a client can leave out what would be refused (mauna#29). */
+    @Test
+    void eachEntrySaysWhetherItsModelIsLoaded() {
+        ObjectNode listing = ModelInfo.listing(List.of(
+                new VoiceModel("whisper", Set.of(Kind.TRANSCRIPTION), true),
+                new VoiceModel("kokoro", Set.of(Kind.SPEECH), true, List.of(new Voice("af_heart", "en-US", "female"))),
+                new VoiceModel("voxcpm2", Set.of(Kind.SPEECH), false)));
+        assertEquals(true, listing.get("stt").get(0).get("metadata").get("loaded").asBoolean());
+        assertEquals(true, listing.get("tts").get(0).get("metadata").get("loaded").asBoolean());
+        assertEquals("voxcpm2", listing.get("tts").get(1).get("name").asString());
+        assertEquals(false, listing.get("tts").get(1).get("metadata").get("loaded").asBoolean());
     }
 }
