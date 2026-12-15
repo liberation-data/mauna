@@ -17,8 +17,10 @@ import org.fornax4j.mauna.engine.Audio;
  * plugin of a {@code fornax server}, has one; Mauna over a remote server ({@code FORNAX_SERVER}) doesn't, nor does a
  * server that can't run the worker (any but Linux, for now), and there these formats stay a 415.
  *
- * <p>Only the formats above are asked for, whatever the server's build reads, so what Mauna takes is what its docs
- * promise. Out comes 16 kHz mono, what the engines transcribe, at most an hour of it.
+ * <p>Only the containers and codecs above are asked for, whatever else the server's build reads, so a format added to
+ * the build isn't taken unasked. They are asked for as two lists, which the decoder doesn't pair, so a pairing the docs
+ * don't name (FLAC in Ogg, say) is decoded too, under the same bounds. Out comes 16 kHz mono, what the engines
+ * transcribe, at most an hour of it.
  */
 public final class HostAudio {
 

@@ -315,6 +315,24 @@ class PrerecordedTest {
     }
 
     @Test
+    void aFormatTheServersDecoderRefusesIsA415InMaunasWordsNotItsBuilds() {
+        // the server names every format of its build, which isn't what Mauna takes
+        FakeAudioDecoder d = new FakeAudioDecoder(() -> {
+            throw new AudioDecodeException(AudioDecodeException.Reason.UNSUPPORTED_FORMAT,
+                    "no codec; this build reads the containers ogg, matroska, mp3, flac, wav, with the codecs pcm_s16le");
+        });
+        Reply ogg = decoding(d).handle(Map.of(), null, "OggS\0\2".getBytes());
+        assertEquals(415, ogg.status(), ogg.json());
+        assertTrue(ogg.json().contains("Ogg audio isn't read: send WAV, MP3, FLAC, Opus or Vorbis in Ogg or WebM"),
+                ogg.json());
+        assertFalse(ogg.json().contains("this build"), ogg.json());
+        Reply adpcm = decoding(d).handle(Map.of(), "audio/wav", Wavs.wav(2, 8000, 1, 4, new byte[8]));
+        assertEquals(415, adpcm.status(), adpcm.json());
+        assertTrue(adpcm.json().contains("WAV holding format 2 isn't read"), adpcm.json());
+        assertFalse(adpcm.json().contains("this build"), adpcm.json());
+    }
+
+    @Test
     void theDecodersRefusalsBecomeStatuses() {
         Map<AudioDecodeException.Reason, Integer> expected = Map.of(
                 AudioDecodeException.Reason.UNSUPPORTED_FORMAT, 415,

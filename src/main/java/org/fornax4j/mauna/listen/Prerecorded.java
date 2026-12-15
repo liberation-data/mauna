@@ -138,14 +138,15 @@ public final class Prerecorded {
                 return AudioDecoder.wav(body);
             } catch (UnsupportedAudioException e) {   // μ-law, A-law: the server's decoder may read them
                 if (decoder.isEmpty()) throw e;
-                return host.decode(decoder.get(), body);
+                return hostDecoded(decoder.get(), body, e.getMessage());
             }
         }
         // So does a container's signature. A bare frame's sync is weaker: raw linear16 can start like one.
         String format = AudioDecoder.unread(body);
         if (format != null && (!"linear16".equals(params.encoding()) || !AudioDecoder.isFrameSync(body))) {
-            if (decoder.isPresent() && HostAudio.sends(format)) return host.decode(decoder.get(), body);
-            throw new UnsupportedAudioException(format + " audio isn't read: " + read);
+            String refusal = format + " audio isn't read: " + read;
+            if (decoder.isPresent() && HostAudio.sends(format)) return hostDecoded(decoder.get(), body, refusal);
+            throw new UnsupportedAudioException(refusal);
         }
         if (params.encoding() != null) {
             if (!params.encoding().equals("linear16"))
@@ -154,6 +155,18 @@ public final class Prerecorded {
             return AudioDecoder.linear16(body, params.sampleRate(), params.channels());
         }
         throw new AudioFormatException("this audio isn't read: " + read);
+    }
+
+    /**
+     * {@code body} decoded by the server's decoder, a format it refuses refused with {@code refusal}: the server's own
+     * words name every format of its build, which isn't what Mauna takes.
+     */
+    private Audio hostDecoded(org.fornax4j.api.plugin.AudioDecoder d, byte[] body, String refusal) {
+        try {
+            return host.decode(d, body);
+        } catch (UnsupportedAudioException e) {
+            throw new UnsupportedAudioException(refusal);
+        }
     }
 
     private ObjectNode response(ListenParams params, String model, Audio audio, Transcript transcript, byte[] body) {
