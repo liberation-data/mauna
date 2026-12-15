@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.fornax4j.mauna.audio.Wavs;
@@ -26,10 +27,11 @@ import org.fornax4j.mauna.golden.Golden;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Mauna against Deepgram's own answers, recorded by {@code scripts/record-golden.sh} for the requests in
+ * Mauna against Deepgram's own answers, recorded for the requests in
  * {@code golden/deepgram/requests.txt}. The model's words are Deepgram's punctuated ones, so what's compared is what
  * Mauna makes of them for each request: the transcript, every word and its timing, and the answer's shape.
  */
+@EnabledIf(Golden.PRESENT)
 class GoldenTest {
 
     /** Fields of Deepgram's answer Mauna doesn't give, and why. */

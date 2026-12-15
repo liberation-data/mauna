@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.Test;
 import org.fornax4j.mauna.engine.Audio;
 import org.fornax4j.mauna.engine.FakeVoiceEngines;
@@ -21,12 +22,13 @@ import org.fornax4j.mauna.stats.Stats;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Mauna's speak socket against Deepgram's own messages, recorded once by {@code scripts/record-golden-streams.py}:
+ * Mauna's speak socket against Deepgram's own messages, recorded:
  * the opening Metadata, Flushed and Cleared have Deepgram's fields. Audio and how the socket closed aren't messages,
  * and Deepgram's answer to a message it can't read (it closes the socket; Mauna warns) is a known difference,
  * written down in docs/compatibility.md. And against Deepgram's handling of a {@code speed} and of {@code Close},
- * recorded by {@code scripts/record-speak-checks.py}.
+ * recorded.
  */
+@EnabledIf(Golden.PRESENT)
 class SpeakGoldenTest {
 
     private final Golden.Recorder sink = new Golden.Recorder();

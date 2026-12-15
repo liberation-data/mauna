@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.Test;
 import org.fornax4j.mauna.engine.FakeVoiceEngines;
 import org.fornax4j.mauna.engine.ListenEvent;
@@ -18,10 +19,11 @@ import org.fornax4j.mauna.golden.Golden;
 import org.fornax4j.mauna.stats.Stats;
 
 /**
- * Mauna's listen socket against Deepgram's own messages, recorded once by {@code scripts/record-golden-streams.py}:
+ * Mauna's listen socket against Deepgram's own messages, recorded:
  * each kind of message Deepgram sent, Mauna sends with the same fields. Values aren't compared: the words come from
  * Mauna's model, and the timings from how the audio was sent.
  */
+@EnabledIf(Golden.PRESENT)
 class ListenGoldenTest {
 
     private final Golden.Recorder sink = new Golden.Recorder();

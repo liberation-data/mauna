@@ -3,10 +3,11 @@ package org.fornax4j.mauna.golden;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -18,10 +19,32 @@ import org.fornax4j.mauna.http.Reply;
 import org.fornax4j.mauna.socket.Sink;
 import tools.jackson.databind.JsonNode;
 
-/** Deepgram's own answers and messages, recorded under {@code golden/deepgram}, and the shape of a JSON message. */
+/**
+ * Recorded answers and socket messages, and the shape of a JSON message. The recordings are kept outside this
+ * repository: {@code MAUNA_RECORDED_FIXTURES} names their folder, which holds {@code golden/deepgram}. The tests that
+ * compare with them are {@code @EnabledIf(Golden.PRESENT)}, so they skip without it.
+ */
 public final class Golden {
 
     private Golden() {}
+
+    /** The environment variable naming the recordings' folder. */
+    public static final String VARIABLE = "MAUNA_RECORDED_FIXTURES";
+
+    /** For {@code @EnabledIf}: whether the recordings are here. */
+    public static final String PRESENT = "org.fornax4j.mauna.golden.Golden#present";
+
+    /** Whether {@link #VARIABLE} names a folder holding the recordings. */
+    public static boolean present() {
+        Path dir = folder();
+        return dir != null && Files.isRegularFile(dir.resolve("requests.txt"));
+    }
+
+    /** {@code golden/deepgram} in the folder {@link #VARIABLE} names, or null where it names none. */
+    private static Path folder() {
+        String dir = System.getenv(VARIABLE);
+        return dir == null || dir.isBlank() ? null : Path.of(dir, "golden", "deepgram");
+    }
 
     /**
      * Every field's path, arrays as {@code []}, and the keys of an object keyed by model UUID as {@code *}: shapes
@@ -75,9 +98,10 @@ public final class Golden {
 
     /** A recorded file under {@code golden/deepgram}, as text. */
     public static String read(String file) {
-        try (InputStream in = Golden.class.getResourceAsStream("/golden/deepgram/" + file)) {
-            if (in == null) throw new IllegalArgumentException("no recording " + file);
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        Path dir = folder();
+        if (dir == null) throw new IllegalStateException(VARIABLE + " isn't set: the test should be @EnabledIf(Golden.PRESENT)");
+        try {
+            return Files.readString(dir.resolve(file), StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
