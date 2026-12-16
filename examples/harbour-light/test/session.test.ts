@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatClient, ChatEvent, ChatRequest } from '../src/chat.ts'
+import { EMPTY_BOOKING } from '../src/booking.ts'
+import { cueSink } from '../src/cues.ts'
 import type { CueName } from '../src/cues.ts'
-import { runReply } from '../src/reply.ts'
+import { runReply, updateBooking } from '../src/reply.ts'
 import { Session } from '../src/session.ts'
 import type { Ear, EarHandlers, Listening, Voice, VoiceHandlers } from '../src/session.ts'
 
@@ -433,5 +435,34 @@ describe('a reply', () => {
         expect(chat.requests[2].tools).toBeUndefined()
         chat.open.close()
         await done
+    })
+})
+
+describe('the booking model’s answer', () => {
+    const chatReturning = (content: string): ChatClient => ({
+        model: 'fake',
+        stream: async function* () {},
+        complete: async () => content,
+    })
+
+    it('leaves the card as it was when the answer is not JSON', async () => {
+        const booking = { ...EMPTY_BOOKING, nights: 2 }
+        expect(await updateBooking(chatReturning('Sure! Two nights.'), [], booking, TODAY)).toBe(booking)
+    })
+
+    it('applies an answer that is JSON', async () => {
+        const answer = JSON.stringify({ latest_line: 'asks for a room', check_in: 'friday', nights: 3, guests: null, room: null, add_ons: [] })
+        const booking = await updateBooking(chatReturning(answer), [], EMPTY_BOOKING, TODAY)
+        expect(booking.nights).toBe(3)
+    })
+})
+
+describe('timing cues', () => {
+    it('are dropped unless asked for, and carry the time when they are', () => {
+        const posted: unknown[] = []
+        cueSink(false, (cue) => posted.push(cue))('booking')
+        expect(posted).toEqual([])
+        cueSink(true, (cue) => posted.push(cue))('presidential', { piece: 'The suite.' })
+        expect(posted).toMatchObject([{ cue: 'presidential', piece: 'The suite.', t: expect.any(Number) }])
     })
 })

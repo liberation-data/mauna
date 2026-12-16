@@ -163,6 +163,24 @@ describe('the voice', () => {
         expect(playback.played).toEqual([[5]])
     })
 
+    it('stops dropping audio when the Clear could not be sent', async () => {
+        const { voice, playback, handlers } = setup()
+        voice.begin(handlers)
+        voice.say('One.')
+        await settle()
+        const socket = sockets[0]
+        socket.sendClear = () => {
+            throw new Error('the socket is closing')
+        }
+        voice.stop()
+        await settle()
+
+        voice.begin(handlers)
+        voice.say('Two.')
+        socket.audio(4)
+        await vi.waitFor(() => expect(playback.played).toEqual([[4]]))
+    })
+
     it('keeps an odd byte for the next chunk, but not from audio that was dropped', async () => {
         const { voice, playback, handlers } = setup()
         voice.begin(handlers)
