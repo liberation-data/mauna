@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyUpdate, BOOKING_SCHEMA, checkOut, EMPTY_BOOKING, isComplete, lines, resolveDate, total } from '../src/booking.ts'
+import { applyUpdate, BOOKING_SCHEMA, checkOut, EMPTY_BOOKING, lines, resolveDate, total } from '../src/booking.ts'
 import type { Booking } from '../src/booking.ts'
 import { ADD_ONS, ROOMS, addOn, dollars, lookUpCatalogue, room } from '../src/catalogue.ts'
 import { BOOKING_PROMPT, RECEPTIONIST_PROMPT } from '../src/prompts.ts'
@@ -103,7 +103,6 @@ describe('the booking', () => {
         expect(friday.nights).toBe(2)
         expect(friday.guests).toBe(2)
         expect(checkOut(friday)).toEqual(new Date(2026, 11, 20))
-        expect(isComplete(friday)).toBe(false)
     })
 
     it('keeps what an update leaves out or gives as null', () => {
@@ -124,16 +123,14 @@ describe('the booking', () => {
         expect(applyUpdate(more, { add_ons: [] }, TODAY).addOnIds).toEqual(['limousine', 'champagne', 'rose-petals'])
     })
 
-    it('confirms only when the guest’s line books, and only a complete booking', () => {
+    it('isn’t charged by a line that books: only the card on file is', () => {
         const chosen = applyUpdate(friday, { room: 'presidential', latest_line: 'chooses a room' }, TODAY)
-        expect(chosen.confirmed).toBe(false)
-        expect(applyUpdate(friday, { latest_line: 'book' }, TODAY).confirmed).toBe(false)
-        expect(applyUpdate(chosen, { latest_line: 'book' }, TODAY).confirmed).toBe(true)
+        expect(applyUpdate(chosen, { latest_line: 'book' }, TODAY).payment).toBe('none')
     })
 
-    it('stays as confirmed', () => {
-        const booked = applyUpdate(applyUpdate(friday, { room: 'garden' }, TODAY), { latest_line: 'book' }, TODAY)
-        expect(applyUpdate(booked, { room: 'presidential', add_ons: ['helicopter'] }, TODAY)).toBe(booked)
+    it('stays as it was charged once the card on file is declined', () => {
+        const declined = { ...applyUpdate(friday, { room: 'garden' }, TODAY), payment: 'declined' as const }
+        expect(applyUpdate(declined, { room: 'presidential', add_ons: ['helicopter'] }, TODAY)).toBe(declined)
     })
 })
 
@@ -144,7 +141,7 @@ describe('the total', () => {
         guests: 2,
         roomId: 'presidential',
         addOnIds: ['limousine', 'champagne', 'rose-petals'],
-        confirmed: true,
+        payment: 'declined',
     }
 
     it('prices the room by the night and each add-on once', () => {

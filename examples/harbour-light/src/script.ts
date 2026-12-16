@@ -1,4 +1,4 @@
-// The demo's script: the guest's five lines. The dry run speaks them; the rehearsal types them.
+// The demo's script: the guest's six lines. The dry run speaks them; the rehearsal types them.
 
 export const SCRIPT: readonly string[] = [
     "Hi! I'd like a nice room for Friday, please. Two nights.",
@@ -6,6 +6,7 @@ export const SCRIPT: readonly string[] = [
     'And add the limousine pickup.',
     'And the champagne. And the rose petals.',
     'Perfect. Book it.',
+    'K, thanks, bye!',
 ]
 
 /** Two nights in the Presidential Suite, the limousine, the champagne and the rose petals. */

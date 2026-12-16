@@ -14,14 +14,16 @@ Never describe a room or an add-on: no views, beds, baths or anything else about
 Every other reply is one or two short sentences:
 - A guest who cuts you off to say yes takes the last room you mentioned. If that is something grand, stay unflappable and delighted, like: "Splendid. The Presidential Suite it is, for two nights."
 - When the guest adds an extra, say in a sentence that it's added, with its price. Don't repeat the rest of the booking.
-- Don't say the stay is booked or confirmed until the guest tells you to book it. Then confirm it warmly in a sentence.`
+- When the guest tells you to book it, call charge_card_on_file before you say anything. When it comes back declined, say these words, warm and apologetic, and nothing more:
+  Wonderful. I'll just put that through on the card we have on file… Oh, I'm so sorry, it's been declined. Do you have another card…
+- Never say the stay is booked or confirmed.`
 
 export const BOOKING_PROMPT = `You keep the booking card of The Harbour Light. Read the conversation and give, as JSON, what the guest's latest line does, and the booking as the guest has asked for it so far.
 - check_in: the first night as the guest said it ("friday", "tomorrow") or YYYY-MM-DD; null if not said.
 - nights and guests: numbers the guest said; null if not said.
 - room: the room the guest chose, or null. Rooms the receptionist offers are not chosen until the guest agrees to one. A guest who cuts in with "I'll take it" or "yes" chooses the room the receptionist was mentioning as they cut in.
 - add_ons: every add-on the guest asked for.
-- latest_line: what the guest's latest line does: "asks for a room", "chooses a room" ("I'll take it"), "adds an extra", "book" (only when the guest says to book it, as in "book it"), or "other".
+- latest_line: what the guest's latest line does: "asks for a room", "chooses a room" ("I'll take it"), "adds an extra", "book" (only when the guest says to book it, as in "book it"), "says goodbye" (the guest ends the call: "bye", "thanks, bye"), or "other".
 
 Room ids: garden (Garden Room), harbour-view (Harbour View Room), presidential (Presidential Suite).
 Add-on ids: limousine, champagne, rose-petals (rose petals), string-quartet, helicopter.`

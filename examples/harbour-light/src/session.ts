@@ -4,15 +4,15 @@
 //
 // The ear, the voice and the chat model are interfaces, so the sequencing is tested without a browser.
 
-import { EMPTY_BOOKING } from './booking.ts'
+import { EMPTY_BOOKING, total } from './booking.ts'
 import { dollars, room } from './catalogue.ts'
-import type { Booking } from './booking.ts'
+import type { Booking, LineKind } from './booking.ts'
 import type { ChatClient } from './chat.ts'
 import { Conversation } from './conversation.ts'
 import type { Turn } from './conversation.ts'
 import type { CueSink } from './cues.ts'
 import { RECEPTIONIST_PROMPT } from './prompts.ts'
-import { runReply, updateBooking } from './reply.ts'
+import { readBooking, runReply, updateBooking } from './reply.ts'
 import type { PieceSink, Reply } from './reply.ts'
 
 /** One turn of listening, open until the guest pauses. */
@@ -51,7 +51,8 @@ export interface Voice extends PieceSink {
     stop(): string[]
 }
 
-export type Phase = 'idle' | 'listening' | 'thinking' | 'speaking'
+/** `ended`: the guest said goodbye after the card on file was declined; only Start over goes on from there. */
+export type Phase = 'idle' | 'listening' | 'thinking' | 'speaking' | 'ended'
 
 export interface SessionState {
     readonly phase: Phase
@@ -64,6 +65,8 @@ export interface SessionState {
     readonly error: string | null
     /** Each reply's time from the end of the guest's speech to her first audio, in ms. */
     readonly latencies: readonly number[]
+    /** Whether the guest's line is being read to see if it ends the call: she isn't writing a reply yet. */
+    readonly checking: boolean
 }
 
 export interface SessionDeps {
@@ -74,7 +77,7 @@ export interface SessionDeps {
     readonly today?: () => Date
 }
 
-const INITIAL: SessionState = { phase: 'idle', turns: [], partial: '', writing: '', booking: EMPTY_BOOKING, error: null, latencies: [] }
+const INITIAL: SessionState = { phase: 'idle', turns: [], partial: '', writing: '', booking: EMPTY_BOOKING, error: null, latencies: [], checking: false }
 
 export class Session {
     private readonly deps: SessionDeps
@@ -84,8 +87,11 @@ export class Session {
     private listening: Listening | null = null
     /** Bumped by every new turn, so a late event from an old one is dropped. */
     private turn = 0
-    private reply: { readonly reply: Reply; readonly abort: AbortController; readonly turn: number } | null = null
+    /** The reply being written or spoken; `heard` is how many turns there were up to the guest's line it answers. */
+    private reply: { readonly reply: Reply; readonly abort: AbortController; readonly turn: number; readonly heard: number } | null = null
     private bookingQueue: Promise<void> = Promise.resolve()
+    /** Once the card on file is declined: how many turns there were up to the guest's line that had it charged. */
+    private chargedAfter: number | null = null
 
     constructor(deps: SessionDeps) {
         this.deps = deps
@@ -114,6 +120,8 @@ export class Session {
                 this.interrupt()
                 void this.listen()
                 break
+            case 'ended':
+                break
         }
     }
 
@@ -125,6 +133,7 @@ export class Session {
         if (this.reply) this.interrupt()
         this.conversation = new Conversation(RECEPTIONIST_PROMPT)
         this.bookingQueue = Promise.resolve()
+        this.chargedAfter = null
         this.set(INITIAL)
     }
 
@@ -139,7 +148,7 @@ export class Session {
 
     private async listen(): Promise<void> {
         const turn = ++this.turn
-        this.set({ phase: 'listening', partial: '', error: null })
+        this.set({ phase: 'listening', partial: '', error: null, checking: false })
         this.cue('listening-started')
         let ended = false
         const handlers: EarHandlers = {
@@ -179,9 +188,11 @@ export class Session {
         // written or cut off: the one chat model then isn't asked for both at once.
         const heardSoFar = this.conversation.turns().slice()
         this.set({ phase: 'thinking', partial: '', writing: '', turns: heardSoFar })
+        // Once the card on file is declined, the guest may hang up: a goodbye then ends the call, with no reply.
+        if (this.state.booking.payment === 'declined' && (await this.hangsUp(conversation, heardSoFar, turn))) return
         const reply: Reply = { toolMessages: [], pieces: [], text: '' }
         const abort = new AbortController()
-        this.reply = { reply, abort, turn }
+        this.reply = { reply, abort, turn, heard: heardSoFar.length }
         this.deps.voice.begin({
             onPieceStart: (piece, index, at) => {
                 if (this.reply?.reply !== reply) return
@@ -191,8 +202,13 @@ export class Session {
                     this.cue('speech-started', { latency })
                 }
                 this.cue('piece-started', { index, piece })
+                // The card shows Declined as she says so: the sentence after the charge that gives its status, or else
+                // when the reply ends.
+                if (reply.declinedFrom !== undefined && index >= reply.declinedFrom && /declined/i.test(piece)) this.decline(heardSoFar.length)
                 const price = suitePriceAt(piece)
                 if (price !== null) this.cue('price', { piece, endsAt: price })
+                const another = anotherAt(piece)
+                if (another !== null) this.cue('another', { piece, endsAt: another })
             },
             onFinished: () => {
                 if (this.reply?.reply !== reply) return
@@ -236,23 +252,59 @@ export class Session {
         const current = this.reply
         if (!current) return
         this.reply = null
-        this.conversation.desk(current.reply, heard)
+        // Declined only if she was heard: a reply cut off before a word leaves no trace, its charge included.
+        const kept = this.conversation.desk(current.reply, heard)
+        if (kept && current.reply.declinedFrom !== undefined) this.decline(current.heard)
         this.cue('speech-ended', { interrupted: heard !== null })
         this.set({ phase: 'idle', writing: '', turns: [...this.conversation.turns()] })
     }
 
-    /** Updates the card from `conversation`'s turns, after any update before it, unless the call has started over. */
+    /**
+     * The card on file was charged, in the reply to the guest's line that made `heard` turns: the card shows it
+     * declined, with the stay as it was charged.
+     */
+    private decline(heard: number): void {
+        if (this.state.booking.payment === 'declined') return
+        this.chargedAfter = heard
+        this.set({ booking: { ...this.state.booking, payment: 'declined' } })
+        this.cue('declined', { total: total(this.state.booking) })
+    }
+
+    /**
+     * Whether the guest's line, after the card on file was declined, says goodbye: if so, the call ends. Also true
+     * if the call moved on while the model was asked (a new turn, or Start over), so the old line gets no reply.
+     */
+    private async hangsUp(conversation: Conversation, turns: readonly Turn[], turn: number): Promise<boolean> {
+        let line: LineKind | null = null
+        this.set({ checking: true })
+        try {
+            line = (await readBooking(this.deps.chat, turns, this.state.booking, this.deps.today?.() ?? new Date())).line
+        } catch {
+            // Not knowing, she answers as usual.
+        }
+        if (conversation !== this.conversation || turn !== this.turn) return true
+        this.set({ checking: false })
+        if (line !== 'says goodbye') return false
+        this.set({ phase: 'ended' })
+        this.cue('call-ended')
+        return true
+    }
+
+    /**
+     * Updates the card from `conversation`'s turns, after any update before it, unless the call has started over. A
+     * charged booking stays as it was charged: lines said after the charge don't change it, while the lines up to it
+     * still fill it in, even if their update lands after the card shows Declined.
+     */
     private queueBookingUpdate(conversation: Conversation, turns: readonly Turn[]): void {
+        const afterCharge = () => this.chargedAfter !== null && turns.length > this.chargedAfter
         this.bookingQueue = this.bookingQueue.then(async () => {
-            if (conversation !== this.conversation) return
+            if (conversation !== this.conversation || afterCharge()) return
             try {
                 const today = this.deps.today?.() ?? new Date()
-                const booking = await updateBooking(this.deps.chat, turns, this.state.booking, today)
-                if (conversation !== this.conversation) return
-                const confirmedNow = booking.confirmed && !this.state.booking.confirmed
-                this.set({ booking })
-                this.cue('booking', { roomId: booking.roomId, addOnIds: booking.addOnIds, confirmed: booking.confirmed })
-                if (confirmedNow) this.cue('confirmed')
+                const booking = await updateBooking(this.deps.chat, turns, { ...this.state.booking, payment: 'none' }, today)
+                if (conversation !== this.conversation || afterCharge()) return
+                this.set({ booking: { ...booking, payment: this.state.booking.payment } })
+                this.cue('booking', { roomId: booking.roomId, addOnIds: booking.addOnIds })
             } catch (error) {
                 if (conversation !== this.conversation) return
                 this.set({ error: `Couldn't update the card: ${asError(error).message}. It catches up at your next turn.` })
@@ -277,4 +329,13 @@ export function suitePriceAt(piece: string): number | null {
     if (found < 0) return null
     const ends = piece.indexOf(SUITE_PRICE) >= 0 ? piece.indexOf(SUITE_PRICE) + SUITE_PRICE.length : found + SUITE_PRICE.length - 1
     return ends / piece.length
+}
+
+/**
+ * Where "ano", the start of "another", ends in a piece, as a share of the piece's characters (0 to 1), or null if the
+ * piece doesn't ask for "another card". The cue carries it so a recording can cut in as she asks for another card.
+ */
+export function anotherAt(piece: string): number | null {
+    const found = piece.search(/\banother card\b/i)
+    return found < 0 ? null : (found + 3) / piece.length
 }

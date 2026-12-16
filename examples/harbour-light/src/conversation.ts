@@ -51,16 +51,17 @@ export class Conversation {
     /**
      * Records the desk's reply: its tool exchanges, then what she said. `heard` is null when the reply played to
      * its end, or the pieces that had started playing when the guest cut in. A reply cut off before a word was heard
-     * leaves no trace, its tool exchanges included, as if it had never begun.
+     * leaves no trace, its tool exchanges included, as if it had never begun. Returns whether the reply was kept.
      */
-    desk(reply: { readonly toolMessages: readonly ChatMessage[]; readonly pieces: readonly string[] }, heard: readonly string[] | null): void {
+    desk(reply: { readonly toolMessages: readonly ChatMessage[]; readonly pieces: readonly string[] }, heard: readonly string[] | null): boolean {
         const said = (heard ?? reply.pieces).join(' ').trim()
-        if (!said) return
+        if (!said) return false
         const cutOff = heard !== null
         const text = cutOff ? `${said} …` : said
         this.history.push(...reply.toolMessages, { role: 'assistant', content: text })
         this.spoken.push({ who: 'desk', text: said, cutOff })
         this.cutInOn = cutOff ? (heard?.at(-1) ?? null) : null
+        return true
     }
 }
 

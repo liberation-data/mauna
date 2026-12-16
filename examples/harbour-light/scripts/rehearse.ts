@@ -1,6 +1,6 @@
-// Rehearses the demo's script with a chat model, as text, to see whether the model keeps to it: the five lines, with
-// the guest cutting in on the first reply as the Presidential Suite is offered. Prints each turn, what was checked,
-// and how long the model took; exits 1 if any run went off script.
+// Rehearses the demo's script with a chat model, as text, to see whether the model keeps to it: the six lines, with
+// the guest cutting in as the Presidential Suite is offered, and again as she asks for another card. Prints each
+// turn, what was checked, and how long the model took; exits 1 if any run went off script.
 //
 //   FORNAX_URL=http://127.0.0.1:54154 CHAT_MODEL=qwen3-4b RUNS=5 node scripts/rehearse.ts
 
@@ -9,7 +9,7 @@ import type { Booking } from '../src/booking.ts'
 import { fornaxChat } from '../src/chat.ts'
 import { Conversation } from '../src/conversation.ts'
 import { RECEPTIONIST_PROMPT } from '../src/prompts.ts'
-import { runReply, updateBooking } from '../src/reply.ts'
+import { readBooking, runReply, updateBooking } from '../src/reply.ts'
 import { describesARoom, EXPECTED_TOTAL, SCRIPT } from '../src/script.ts'
 
 const url = process.env.FORNAX_URL ?? 'http://127.0.0.1:54154'
@@ -32,6 +32,13 @@ async function rehearse(run: number): Promise<boolean> {
         conversation.guest(SCRIPT[line])
         // As in the app, the card is updated from the conversation up to the guest's words.
         const heardSoFar = conversation.turns().slice()
+        if (line === SCRIPT.length - 1) {
+            // The last line cuts in on her asking for another card: the app hangs up if it says goodbye, with no reply.
+            const said = (await readBooking(chat, heardSoFar, booking, today)).line
+            console.log(`  [${run}.${line + 1}] guest: ${SCRIPT[line]}\n        the line: ${said}`)
+            check(said === 'says goodbye', `line ${line + 1}: a goodbye, which ends the call (read as ${said})`)
+            continue
+        }
         const started = performance.now()
         let firstPiece = 0
         const sink = { say: () => (firstPiece ||= performance.now() - started), end: () => {} }
@@ -40,6 +47,7 @@ async function rehearse(run: number): Promise<boolean> {
         // The guest cuts in on the first reply once the suite is being offered: what was heard is every piece up
         // to and including the one naming it.
         let heard: string[] | null = null
+        let charged = false
         if (line === 0) {
             const suite = reply.pieces.findIndex((p) => /presidential/i.test(p))
             check(suite >= 0, 'offers the Presidential Suite')
@@ -49,6 +57,15 @@ async function rehearse(run: number): Promise<boolean> {
             }
             check(!/deluxe/i.test(reply.text), 'offers no room the catalogue lacks')
             heard = suite >= 0 ? reply.pieces.slice(0, suite + 1) : reply.pieces
+        } else if (line === SCRIPT.length - 2) {
+            // "Book it": she charges the card on file, it is declined, and she asks for another card, last. The guest
+            // cuts in on that.
+            charged = reply.declinedFrom !== undefined
+            check(charged, 'charges the card on file')
+            check(/declined/i.test(reply.text), 'says the card was declined')
+            const another = reply.pieces.findIndex((p) => /\banother card\b/i.test(p))
+            check(another >= 0 && another === reply.pieces.length - 1, 'asks for another card, last')
+            heard = another >= 0 ? reply.pieces.slice(0, another + 1) : reply.pieces
         } else {
             const sentences = reply.text.split(/[.!?]+(?:\s|$)/).filter((t) => t.trim()).length
             check(sentences <= 3, `line ${line + 1}: a short reply (${sentences} sentences)`)
@@ -56,9 +73,12 @@ async function rehearse(run: number): Promise<boolean> {
         check(!/<think>|\*|#/.test(reply.text), `line ${line + 1}: plain spoken text`)
         check(!describesARoom(reply.text), `line ${line + 1}: names and prices only, no description`)
         check(!/\bha\b/i.test(reply.text), `line ${line + 1}: no "ha"`)
+        check(!/confirm/i.test(reply.text), `line ${line + 1}: never "confirmed"`)
         conversation.desk(reply, heard)
         const before = performance.now()
         booking = await updateBooking(chat, heardSoFar, booking, today)
+        // As in the app, the line that had the card charged still fills in the card; the charge then freezes it.
+        if (charged) booking = { ...booking, payment: 'declined' }
         const kept = performance.now() - before
         console.log(`  [${run}.${line + 1}] guest: ${SCRIPT[line]}`)
         console.log(`        desk (${reply.toolMessages.length ? 'looked up, ' : ''}first piece ${ms(firstPiece)}, all ${ms(written)}): ${reply.text}`)
@@ -68,7 +88,7 @@ async function rehearse(run: number): Promise<boolean> {
         if (line === 2) check(booking.addOnIds.includes('limousine'), 'card: the limousine')
         if (line === 3) check(booking.addOnIds.includes('champagne') && booking.addOnIds.includes('rose-petals'), 'card: champagne and petals')
         if (line === 4) {
-            check(booking.confirmed, 'card: confirmed')
+            check(booking.payment === 'declined', 'card: declined')
             check(total(booking) === EXPECTED_TOTAL, `card: total $${total(booking)}`)
         }
     }

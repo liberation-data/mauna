@@ -51,7 +51,7 @@ body {
     font-size: var(--desk-text-small);
 }
 
-.hl-status-confirmed {
+.hl-status-declined {
     color: var(--desk-ink);
     font-weight: var(--desk-weight-title);
 }
@@ -66,8 +66,8 @@ body {
     transition: border-color 200ms var(--desk-ease);
 }
 
-.hl-card-confirmed {
-    border-color: var(--desk-ok);
+.hl-card-declined {
+    border-color: var(--desk-bad);
 }
 
 .hl-facts {

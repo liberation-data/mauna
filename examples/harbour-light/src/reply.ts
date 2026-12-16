@@ -1,10 +1,11 @@
-// One reply from the desk: streamed from the chat model, looking up the catalogue when it asks, each piece handed
-// to the voice as soon as it is complete. And, once the reply is written, the booking card's JSON for the turn.
+// One reply from the desk: streamed from the chat model, looking up the catalogue or charging the card on file when
+// it asks, each piece handed to the voice as soon as it is complete. And, once the reply is written, the booking card's JSON for the turn.
 
 import { applyUpdate, BOOKING_SCHEMA } from './booking.ts'
-import type { Booking, BookingUpdate } from './booking.ts'
+import type { Booking, BookingUpdate, LineKind } from './booking.ts'
 import { CATALOGUE_TOOL, lookUpCatalogue } from './catalogue.ts'
 import type { ChatClient, ChatMessage, ToolCall } from './chat.ts'
+import { CHARGE_TOOL, chargeCardOnFile } from './payment.ts'
 import { describeBooking, BOOKING_PROMPT } from './prompts.ts'
 import { transcript } from './conversation.ts'
 import type { Turn } from './conversation.ts'
@@ -17,6 +18,8 @@ export interface Reply {
     readonly pieces: string[]
     /** The whole reply as written. */
     text: string
+    /** If the card on file was charged (and so declined): the index of the first piece written after it. */
+    declinedFrom?: number
 }
 
 /** Where a reply's pieces go: the voice queues each, and `end` says no more are coming. */
@@ -52,7 +55,7 @@ export async function runReply(
         let calls: readonly ToolCall[] = []
         // Until the catalogue is in the history, the first round must look it up, so no price is made up.
         const choice = round === 0 && options.lookUpFirst ? ('required' as const) : ('auto' as const)
-        const tools = round < MAX_TOOL_ROUNDS ? { tools: [CATALOGUE_TOOL], tool_choice: choice } : {}
+        const tools = round < MAX_TOOL_ROUNDS ? { tools: [CATALOGUE_TOOL, CHARGE_TOOL], tool_choice: choice } : {}
         const request = { messages: [...messages, ...reply.toolMessages], ...tools, max_tokens: 400, temperature: 0.3 }
         for await (const event of chat.stream(request, options.signal)) {
             if (event.kind === 'tool_calls') {
@@ -74,14 +77,18 @@ export async function runReply(
             return reply
         }
         reply.toolMessages.push({ role: 'assistant', content: written || null, tool_calls: calls })
-        for (const call of calls) reply.toolMessages.push({ role: 'tool', tool_call_id: call.id, content: answer(call) })
+        for (const call of calls) {
+            if (call.function.name === CHARGE_TOOL.function.name) reply.declinedFrom ??= reply.pieces.length
+            reply.toolMessages.push({ role: 'tool', tool_call_id: call.id, content: answer(call) })
+        }
     }
 }
 
-/** The answer to a tool call: the catalogue, or that there is no such tool. */
+/** The answer to a tool call: the catalogue, the card on file's answer, or that there is no such tool. */
 export function answer(call: ToolCall): string {
-    if (call.function.name !== CATALOGUE_TOOL.function.name) return JSON.stringify({ error: `no tool called ${call.function.name}` })
-    return lookUpCatalogue()
+    if (call.function.name === CATALOGUE_TOOL.function.name) return lookUpCatalogue()
+    if (call.function.name === CHARGE_TOOL.function.name) return chargeCardOnFile()
+    return JSON.stringify({ error: `no tool called ${call.function.name}` })
 }
 
 /** The booking model's question: the card so far, the conversation, and the guest's latest line apart. */
@@ -102,6 +109,20 @@ export async function updateBooking(
     today: Date,
     signal?: AbortSignal,
 ): Promise<Booking> {
+    return (await readBooking(chat, turns, booking, today, signal)).booking
+}
+
+/**
+ * Asks the model for the booking as the conversation now has it: the card with it applied, and what the guest's
+ * latest line does (null if the answer wasn't JSON).
+ */
+export async function readBooking(
+    chat: ChatClient,
+    turns: readonly Turn[],
+    booking: Booking,
+    today: Date,
+    signal?: AbortSignal,
+): Promise<{ booking: Booking; line: LineKind | null }> {
     const content = await chat.complete(
         {
             messages: [
@@ -118,7 +139,7 @@ export async function updateBooking(
     try {
         update = JSON.parse(content)
     } catch {
-        return booking
+        return { booking, line: null }
     }
-    return applyUpdate(booking, update, today)
+    return { booking: applyUpdate(booking, update, today), line: update?.latest_line ?? null }
 }

@@ -1,11 +1,12 @@
-// A dry run of the demo with no one at the microphone: a headless Chromium at phone size plays the guest's five
+// A dry run of the demo with no one at the microphone: a headless Chromium at phone size plays the guest's six
 // lines into the app as its microphone, records the screen and everything said (both voices), and muxes them into
-// an MP4. It cuts in on the first reply as the Presidential Suite is offered, timed by the app's cues.
+// an MP4. Timed by the app's cues, it cuts in as she says the Presidential Suite's price, and again as she asks for
+// another card; once the call has ended it holds a beat, then shows an end card.
 //
 // Start the server (README), then the app with cues on, then this:
 //
 //   VITE_CUES=1 CUES_FILE=/tmp/harbour-cues.jsonl npm run dev
-//   CUES_FILE=/tmp/harbour-cues.jsonl LINES=1.wav,2.wav,3.wav,4.wav,5.wav OUT=/tmp/dry-run.mp4 \
+//   CUES_FILE=/tmp/harbour-cues.jsonl LINES=1.wav,2.wav,3.wav,4.wav,5.wav,6.wav OUT=/tmp/dry-run.mp4 \
 //     CHROMIUM=/path/to/chrome npm run dry-run
 //
 // LINES are the guest's lines, in the script's order, as WAV files. COLOR_SCHEME is light (default) or dark. SPEED
@@ -29,13 +30,26 @@ const LINES = required('LINES').split(',')
 const OUT = required('OUT')
 const CHROMIUM = required('CHROMIUM')
 const SCHEME = process.env.COLOR_SCHEME === 'dark' ? 'dark' : 'light'
-/** When the guest cuts in: "I'll take it!" starts this long after she has said the suite's price. */
-const CUT_IN_AFTER_PRICE_MS = Number(process.env.CUT_IN_AFTER_PRICE_MS || 300)
+/** When the guest cuts in: the line starts this long after she says the word cut in on. */
+const CUT_IN_AFTER_MS = Number(process.env.CUT_IN_AFTER_MS || 300)
 /** From a tap to the guest's line starting: the app starts listening, then the line is played 250 ms on. */
 const LINE_LEAD_MS = 280
-/** The model that times her words, to find when she says the price. */
+/** The model that times her words, to find when she says the one cut in on. */
 const LISTEN_MODEL = process.env.LISTEN_MODEL ?? 'whisper-large-v3-turbo'
 const WORK = join(dirname(OUT), 'harbour-light-dry-run')
+/** The end card, shown a beat after the call ends. */
+const END_CARD = ['Mauna + Fornax4j:', 'speech, voice and reasoning, all on this computer.']
+const BEAT_MS = 1000
+const END_CARD_MS = 3000
+
+/**
+ * Where the guest cuts in, by the line it is before: on the cue for the piece she is saying, after the word matched,
+ * or after `part` of it ("ano" is three letters of the seven in "another").
+ */
+const CUT_INS: Record<number, { readonly cue: string; readonly word: RegExp; readonly part: number; readonly what: string }> = {
+    1: { cue: 'price', word: /^\$?4,?800/, part: 1, what: 'the price' },
+    5: { cue: 'another', word: /^another/i, part: 3 / 7, what: '"ano"' },
+}
 
 function required(name: string): string {
     const value = process.env[name]
@@ -43,7 +57,7 @@ function required(name: string): string {
     return value
 }
 
-if (LINES.length !== 5) throw new Error('LINES needs the five lines, in order')
+if (LINES.length !== 6) throw new Error('LINES needs the six lines, in order')
 mkdirSync(WORK, { recursive: true })
 writeFileSync(CUES_FILE, '')
 
@@ -65,12 +79,12 @@ async function cue(name: string, after: number, timeoutMs = 60000): Promise<Cue>
 }
 
 /**
- * When, in ms from the start of the piece's audio, she finishes saying the suite's price. Mauna's speak gives no word
- * timings, so the piece is spoken again by Mauna's speak (the same voice says it the same way) and its words timed by
- * Mauna's listen. If the price isn't among the words heard, it is estimated from where the price ends in the text
- * (`share`, from the cue), scaled by the audio's length.
+ * When, in ms from the start of the piece's audio, she has said the word to cut in on (or `part` of it). Mauna's speak
+ * gives no word timings, so the piece is spoken again by Mauna's speak (the same voice says it the same way) and its
+ * words timed by Mauna's listen. If the word isn't among those heard, it is estimated from where it falls in the
+ * text (`share`, from the cue), scaled by the audio's length.
  */
-async function priceEnds(piece: string, share: number): Promise<{ ms: number; by: 'words' | 'estimate' }> {
+async function wordSaid(piece: string, word: RegExp, part: number, share: number): Promise<{ ms: number; by: 'words' | 'estimate' }> {
     const speech = await fetch(`${MAUNA}/v1/speak?model=${encodeURIComponent(VOICE)}&encoding=linear16&container=wav&sample_rate=24000&speed=${SPEED}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Token local' },
@@ -85,10 +99,11 @@ async function priceEnds(piece: string, share: number): Promise<{ ms: number; by
         body: wav,
     })
     if (heard.ok) {
-        const answer = (await heard.json()) as { results?: { channels?: { alternatives?: { words?: { word: string; punctuated_word?: string; end: number }[] }[] }[] } }
+        type Word = { word: string; punctuated_word?: string; start: number; end: number }
+        const answer = (await heard.json()) as { results?: { channels?: { alternatives?: { words?: Word[] }[] }[] } }
         const words = answer.results?.channels?.[0]?.alternatives?.[0]?.words ?? []
-        const price = words.find((w) => /4,?800/.test(w.punctuated_word ?? w.word))
-        if (price) return { ms: price.end * 1000, by: 'words' }
+        const found = words.find((w) => word.test(w.punctuated_word ?? w.word))
+        if (found) return { ms: (found.start + part * (found.end - found.start)) * 1000, by: 'words' }
     }
     return { ms: share * length, by: 'estimate' }
 }
@@ -202,31 +217,31 @@ const audioStarted: number = await page.evaluate(() => (window as unknown as { _
 await page.waitForTimeout(1500)
 
 const timings: { line: number; ended: number; firstAudio: number | null; appLatency: number | null }[] = []
-const cutIn: { priceEnded?: number; by?: string; tapped?: number; lineStarted?: number } = {}
+const cutIns: { line: number; what: string; said: number; by: string; tapped: number; lineStarted?: number }[] = []
 for (let i = 0; i < LINES.length; i++) {
-    if (i > 0 && i !== 1) {
+    const cutIn = CUT_INS[i]
+    if (i > 0 && !cutIn) {
         await waitForPhase(page, 'idle', 90000)
         await page.waitForTimeout(900)
     }
-    if (i === 1) {
-        // Cut in as the suite's price lands: "I'll take it!" starts just after she says it.
-        const price = await cue('price', 0, 90000)
-        const ends = await priceEnds(String(price.piece), Number(price.endsAt))
-        cutIn.priceEnded = price.t + ends.ms
-        cutIn.by = ends.by
-        const at = cutIn.priceEnded + CUT_IN_AFTER_PRICE_MS - LINE_LEAD_MS
+    if (cutIn) {
+        // Cut in as she says the word: the guest's line starts just after it.
+        const on = await cue(cutIn.cue, timings.at(-1)?.ended ?? 0, 90000)
+        const said = await wordSaid(String(on.piece), cutIn.word, cutIn.part, Number(on.endsAt))
+        const at = on.t + said.ms + CUT_IN_AFTER_MS - LINE_LEAD_MS
         await page.waitForTimeout(Math.max(0, at - Date.now()))
-        cutIn.tapped = Date.now()
+        cutIns.push({ line: i + 1, what: cutIn.what, said: on.t + said.ms, by: said.by, tapped: Date.now() })
     }
     await page.tap('.hl-talk')
     await waitForPhase(page, 'listening', 10000)
     await page.waitForTimeout(250)
     const spoken = await say(page, LINES[i])
-    if (i === 1) {
-        cutIn.lineStarted = spoken.started
-        const after = (t?: number) => (t === undefined || cutIn.priceEnded === undefined ? '?' : `${Math.round(t - cutIn.priceEnded)} ms`)
-        console.log(`cut in: price said (${cutIn.by}), tap ${after(cutIn.tapped)} after it, "I'll take it!" ${after(cutIn.lineStarted)} after it`)
+    if (cutIn) {
+        const c = cutIns[cutIns.length - 1]
+        c.lineStarted = spoken.started
+        console.log(`line ${i + 1} cuts in: ${c.what} said (${c.by}), tap ${Math.round(c.tapped - c.said)} ms after it, the line ${Math.round(spoken.started - c.said)} ms after it`)
     }
+    if (i === LINES.length - 1) break
     const started = await cue('speech-started', spoken.ended, 60000).catch(() => null)
     timings.push({
         line: i + 1,
@@ -242,10 +257,29 @@ for (let i = 0; i < LINES.length; i++) {
         await page.screenshot({ path: join(WORK, `${SCHEME}-speaking.png`) })
     }
 }
-await cue('confirmed', 0, 60000)
-await waitForPhase(page, 'idle', 90000)
-await page.waitForTimeout(2500)
-await page.screenshot({ path: join(WORK, `${SCHEME}-confirmed.png`) })
+// The last line says goodbye: the call ends, with no reply. A beat of silence, then the end card.
+await cue('call-ended', 0, 30000)
+await page.waitForTimeout(BEAT_MS / 2)
+await page.screenshot({ path: join(WORK, `${SCHEME}-declined.png`) })
+await page.waitForTimeout(BEAT_MS / 2)
+await page.evaluate((lines) => {
+    // On Desk's ground, in its type: the tokens are read where the app's window is, so the theme's values apply.
+    const root = document.querySelector<HTMLElement>('.desk-window') ?? document.body
+    const card = document.createElement('div')
+    card.style.cssText =
+        'position:fixed;inset:0;z-index:9999;display:grid;place-content:center;gap:var(--desk-space-2);padding:var(--desk-space-6);' +
+        'background:var(--desk-ground);color:var(--desk-ink);font-family:var(--desk-font);text-align:center;' +
+        'font-size:var(--desk-text-display);line-height:1.4'
+    const [head, rest] = lines
+    const strong = document.createElement('strong')
+    strong.textContent = head
+    strong.style.fontWeight = 'var(--desk-weight-title)'
+    const p = document.createElement('span')
+    p.textContent = rest
+    card.append(strong, p)
+    root.append(card)
+}, END_CARD)
+await page.waitForTimeout(END_CARD_MS)
 
 const audio = Buffer.from(await page.evaluate(() => (window as unknown as { __stopRecording(): Promise<string> }).__stopRecording()), 'base64')
 const video = page.video()
@@ -255,7 +289,7 @@ await browser.close()
 const videoFile = await video!.path()
 const audioFile = join(WORK, 'audio.webm')
 writeFileSync(audioFile, audio)
-writeFileSync(join(WORK, 'timings.json'), JSON.stringify({ videoStarted, audioStarted, timings, cutIn, cues: cues() }, null, 2))
+writeFileSync(join(WORK, 'timings.json'), JSON.stringify({ videoStarted, audioStarted, timings, cutIns, cues: cues() }, null, 2))
 
 // The audio began this long after the video: delay it by as much.
 const offset = Math.max(0, (audioStarted - videoStarted) / 1000)

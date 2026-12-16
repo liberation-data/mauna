@@ -12,8 +12,11 @@ export interface Booking {
     readonly guests: number
     readonly roomId: RoomId | null
     readonly addOnIds: readonly AddOnId[]
-    readonly confirmed: boolean
+    /** The card on file: not charged yet, or charged and declined (it always is). */
+    readonly payment: Payment
 }
+
+export type Payment = 'none' | 'declined'
 
 export const DEFAULT_GUESTS = 2
 
@@ -23,7 +26,7 @@ export const EMPTY_BOOKING: Booking = {
     guests: DEFAULT_GUESTS,
     roomId: null,
     addOnIds: [],
-    confirmed: false,
+    payment: 'none',
 }
 
 /** What the model emits after a turn: the booking as the guest has asked for it so far. */
@@ -34,13 +37,13 @@ export interface BookingUpdate {
     readonly room?: string | null
     readonly add_ons?: readonly string[] | null
     /**
-     * What the guest's latest line does. Only `book` confirms. A small model asked yes-or-no "has the guest asked to
-     * book?" says yes to "I'll take it"; choosing among these it tells the two apart.
+     * What the guest's latest line does. After the card on file is declined, `says goodbye` ends the call. A small
+     * model asked yes-or-no questions answers them loosely; choosing among these it tells the lines apart.
      */
     readonly latest_line?: LineKind | null
 }
 
-export const LINE_KINDS = ['asks for a room', 'chooses a room', 'adds an extra', 'book', 'other'] as const
+export const LINE_KINDS = ['asks for a room', 'chooses a room', 'adds an extra', 'book', 'says goodbye', 'other'] as const
 export type LineKind = (typeof LINE_KINDS)[number]
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
@@ -64,24 +67,18 @@ export const BOOKING_SCHEMA = {
 /**
  * The booking after an update. Anything the update leaves out, or gives as null, stays as it was; anything not in the
  * catalogue, or out of range, is ignored rather than shown. Add-ons only accumulate: the script never takes one away,
- * and a small model forgetting one it listed last turn shouldn't make the card lose it. A confirmed booking stays
- * confirmed and unchanged.
+ * and a small model forgetting one it listed last turn shouldn't make the card lose it. Once the card on file has been
+ * charged, the booking stays as it was charged.
  */
 export function applyUpdate(booking: Booking, update: BookingUpdate, today: Date): Booking {
-    if (booking.confirmed) return booking
+    if (booking.payment !== 'none') return booking
     const checkIn = resolveDate(update.check_in, today) ?? booking.checkIn
     const nights = inRange(update.nights, 1, 30) ?? booking.nights
     const guests = inRange(update.guests, 1, 8) ?? booking.guests
     const roomId = room(update.room)?.id ?? booking.roomId
     const added = (update.add_ons ?? []).map((id) => addOn(id)?.id).filter((id): id is AddOnId => !!id)
     const addOnIds = [...booking.addOnIds, ...added.filter((id, i) => !booking.addOnIds.includes(id) && added.indexOf(id) === i)]
-    const confirmed = update.latest_line === 'book' && isComplete({ ...booking, checkIn, nights, roomId })
-    return { checkIn, nights, guests, roomId, addOnIds, confirmed }
-}
-
-/** Whether there is enough to book: dates and a room. */
-export function isComplete(booking: Pick<Booking, 'checkIn' | 'nights' | 'roomId'>): boolean {
-    return booking.checkIn !== null && booking.nights !== null && booking.roomId !== null
+    return { checkIn, nights, guests, roomId, addOnIds, payment: booking.payment }
 }
 
 export interface Line {

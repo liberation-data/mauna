@@ -124,16 +124,16 @@ function BookingCard({ booking }: { readonly booking: Booking }) {
         <section className="hl-stay" aria-label="Your stay">
             <div className="hl-stay-head">
                 <h2 className="hl-stay-title">Your stay</h2>
-                {booking.confirmed ? (
-                    <span className="hl-status hl-status-confirmed">
-                        <Led color="green" />
-                        Confirmed
+                {booking.payment === 'declined' ? (
+                    <span className="hl-status hl-status-declined">
+                        <Led color="red" />
+                        Declined
                     </span>
                 ) : (
                     <span className="hl-status">Not booked yet</span>
                 )}
             </div>
-            <div className={`hl-card${booking.confirmed ? ' hl-card-confirmed' : ''}`}>
+            <div className={`hl-card${booking.payment === 'declined' ? ' hl-card-declined' : ''}`}>
                 <dl className="hl-facts">
                     <div>
                         <dt>Dates</dt>
@@ -179,7 +179,8 @@ function Conversation({ state }: { readonly state: SessionState }) {
         id: String(i),
         from: turn.who === 'guest' ? 'me' : 'desk',
         authorName: turn.who === 'guest' ? 'You' : 'Marina, front desk',
-        body: turn.cutOff ? `${turn.text} …` : turn.text,
+        // Cut off: an ellipsis, unless she was already trailing off with one.
+        body: turn.cutOff && !turn.text.endsWith('…') ? `${turn.text} …` : turn.text,
     }))
     // Each in-progress message has the id it will keep once said, so the thread sees one message grow.
     const next = String(state.turns.length)
@@ -189,7 +190,7 @@ function Conversation({ state }: { readonly state: SessionState }) {
         <Thread
             label="Conversation"
             messages={messages}
-            typing={state.phase === 'thinking' && !state.writing}
+            typing={state.phase === 'thinking' && !state.writing && !state.checking}
             empty={<p className="hl-hint">Tap Talk and ask for a room.</p>}
         />
     )
@@ -200,6 +201,7 @@ const TALK: Record<Phase, { readonly label: string; readonly status: string }> =
     listening: { label: 'Finish', status: 'Listening. Pause, or tap Finish when you’re done' },
     thinking: { label: 'Cut in', status: 'Marina is answering' },
     speaking: { label: 'Cut in', status: 'Marina is speaking. Tap Cut in to talk over her' },
+    ended: { label: 'Talk', status: 'Call ended' },
 }
 
 function TalkBar({ session, state }: { readonly session: Session; readonly state: SessionState }) {
@@ -228,7 +230,14 @@ function TalkBar({ session, state }: { readonly session: Session; readonly state
                 <p id="hl-talk-status" className="hl-talk-status" aria-live="polite">
                     {talk.status}
                 </p>
-                <Button intent="default" className="hl-talk" data-phase={state.phase} aria-describedby="hl-talk-status" onClick={() => session.tap()}>
+                <Button
+                    intent="default"
+                    className="hl-talk"
+                    data-phase={state.phase}
+                    disabled={state.phase === 'ended'}
+                    aria-describedby="hl-talk-status"
+                    onClick={() => session.tap()}
+                >
                     <MicIcon />
                     {talk.label}
                 </Button>

@@ -8,11 +8,11 @@ the voice go through Deepgram's own JavaScript SDK (`@deepgram/sdk`), pointed at
 The rooms are plain and believable: the Garden Room at $210 a night and the Harbour View Room at $280. The
 receptionist gives names and prices, nothing more, and always ends her list with the Presidential Suite, at $4,800 a
 night, as a joke she expects you to turn down. Take it, and add the limousine, the champagne and the rose petals, and
-watch the total climb.
+watch the total climb. Then say to book it: she puts it through on the card on file, and it is declined.
 
 **[Watch the demo](https://liberation-data.com/mauna/)**
 
-<img src="docs/confirmed.png" width="390" alt="The Harbour Light at phone size: the booking card, Confirmed, with the Presidential Suite for two nights, the limousine pickup, champagne and rose petals, $11,830 in all, above the end of the conversation">
+<img src="docs/declined.png" width="390" alt="The Harbour Light at phone size: the booking card, Declined, with the Presidential Suite for two nights, the limousine pickup, champagne and rose petals, $11,830 in all, above the end of the conversation and Call ended">
 
 It is built on [Desk](https://www.npmjs.com/package/@liberation-data/desk)'s phone layout: one window filling the
 screen.
@@ -22,6 +22,9 @@ screen.
 - **Tap to talk, tap to cut in.** Tap Talk and speak; a pause ends your turn (Mauna's endpointing), or tap Finish.
   While she speaks, tap Cut in: she stops at once, and the app keeps what you heard. "I'll take it!", said over her
   offer of the suite, takes the suite.
+- **The card on file.** Asked to book, the model charges the card on file, a tool that always declines; it is made
+  up, with no card or processor behind it. The card shows Declined as she says so. Said after that, a goodbye ends
+  the call: the app reads the line, and if it says goodbye, shows Call ended and sends no reply.
 - **Streaming all the way.** Each sentence of the reply is sent to be spoken as soon as it is written, so she starts
   talking while the model is still writing the rest.
 - **Structured state, not prose.** The card is driven by JSON the model writes after each of your turns, held to a
@@ -90,11 +93,11 @@ with keys wants `VITE_MAUNA_KEY`, best a short-lived token from `/v1/auth/grant`
 
 ## How fast it is
 
-From the end of the guest's speech to the first sound of the reply: **1.4 to 2.3 s**, over two dry runs of the
-script (10 turns), median 2.1 s. The first turn is the slowest, as it looks the catalogue up first; the shortest
-replies ("I'll take it!", "Book it.") are the quickest. Measured by the dry run below, from the end of each line's
+From the end of the guest's speech to the first sound of the reply: **1.6 to 2.8 s**, over two dry runs of the
+script (10 turns), median 2.4 s. The turns that call a tool first, looking up the catalogue or charging the card on
+file, are the slowest; "I'll take it!" is the quickest. Measured by the dry run below, from the end of each line's
 audio to the moment the reply's first audio played, on an AMD Ryzen AI Max+ 395 laptop (Radeon 8060S, Vulkan), with
-nothing else on the GPU and other work on the CPU (load average about 6 on 32 threads). Of that time, about 0.5 s is
+nothing else on the GPU and other work on the CPU (load average about 10 on 32 threads). Of that time, about 0.5 s is
 the pause that ends the turn.
 
 Her pace is Kokoro's own speed setting, which Mauna's speak takes as `speed` and Fornax4j passes to the model, so
@@ -121,12 +124,14 @@ VITE_CUES=1 CUES_FILE=/tmp/harbour-cues.jsonl npm run dev
 Each line has a `cue` and `t`, the time in ms since the epoch: `listening-started`, `listening-stopped` (with the
 text heard and when the speech ended), `speech-started` (with its latency), `piece-started` (each sentence as it
 starts playing), `price` (when the sentence quoting the Presidential Suite's price starts playing, with `endsAt`,
-where in it the price ends, as a share of its text), `speech-ended` (`interrupted` if cut off), `booking` and
-`confirmed`.
+where in it the price ends, as a share of its text), `another` (when the sentence asking for another card starts
+playing, with `endsAt`, where its "ano" ends), `speech-ended` (`interrupted` if cut off), `booking`, `declined` (when
+the card shows Declined, with the total) and `call-ended`.
 
-`npm run dry-run` uses them: it plays five recorded lines into the app as its microphone in a headless Chromium at
-phone size (drawn at twice its size, so the clip is 780 x 1688), cuts in just as she says the suite's price, and
-writes an MP4 of the screen with both voices. See the top of `scripts/dry-run.ts` for its settings.
+`npm run dry-run` uses them: it plays six recorded lines into the app as its microphone in a headless Chromium at
+phone size (drawn at twice its size, so the clip is 780 x 1688), cuts in just as she says the suite's price and
+again as she asks for another card, and writes an MP4 of the screen with both voices. A beat after the call ends,
+it shows an end card. See the top of `scripts/dry-run.ts` for its settings.
 
 ## Licence
 
