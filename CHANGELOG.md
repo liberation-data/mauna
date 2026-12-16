@@ -14,6 +14,10 @@
 
 ### Other changes
 
+- Mauna says its own name right. Kokoro guessed "Mauna" from its letters, and the guess was heard as "Mana"; Mauna now
+  gives voices a spelling for words they say wrong, `Mauna=Mau-na` by default, set with `MAUNA_SPEAK_PRONOUNCE`
+  (`word=spelling` pairs, or `none`). Only what the voice is given changes: a request's text, and its character count,
+  are as the client sent them ([#27](https://github.com/liberation-data/mauna/issues/27)).
 - A live stream's summary in the log now says how the stream ended: by `CloseStream`, by the client closing (before or
   after `CloseStream`), as idle, or by a failure. A stream stopped before it finished also says how much of its audio
   came after its last final, so a stream with no finals explains itself

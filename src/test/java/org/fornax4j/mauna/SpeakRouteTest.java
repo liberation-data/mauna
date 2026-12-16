@@ -47,6 +47,18 @@ class SpeakRouteTest {
     }
 
     @Test
+    void saysMaunasNameAsSpelledAndCountsTheTextAsSent() throws Exception {
+        FakeVoiceEngines fake = engines();
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), fake)) {
+            HttpResponse<byte[]> r = post(m, "/v1/speak", null, "{\"text\":\"Mauna says hi.\"}");
+            assertEquals(200, r.statusCode());
+            assertEquals("14", r.headers().firstValue("dg-char-count").orElseThrow());
+        }
+        assertEquals(List.of("Mau-na says hi."), fake.calls().stream().filter(c -> c.method().equals("speak"))
+                .map(FakeVoiceEngines.Call::input).toList());
+    }
+
+    @Test
     void speaksInTheLocalVoiceAskedForAndRefusesOneThatIsntHere() throws Exception {
         FakeVoiceEngines voiced = new FakeVoiceEngines(List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH),
                 true, List.of(new Voice("af_heart", "en-US", "female"), new Voice("bm_george", "en-GB", "male")))))

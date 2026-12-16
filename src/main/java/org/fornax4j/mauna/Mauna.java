@@ -37,6 +37,7 @@ import org.fornax4j.mauna.auth.LocalOriginGuard;
 import org.fornax4j.mauna.auth.OriginGuard;
 import org.fornax4j.mauna.auth.Principal;
 import org.fornax4j.mauna.auth.Scope;
+import org.fornax4j.mauna.engine.PronouncingEngines;
 import org.fornax4j.mauna.engine.VoiceEngines;
 import org.fornax4j.mauna.http.Reply;
 import org.fornax4j.mauna.engine.EngineException;
@@ -357,6 +358,8 @@ public final class Mauna implements AutoCloseable {
             this.listenModel = config.listenModel();
             this.speakModel = config.speakModel();
             this.speakVoice = config.speakVoice();
+            // speech says words as the config spells them (mauna#27); Mauna.engines() stays the engines it was given
+            engines = PronouncingEngines.of(engines, config.pronunciations());
             this.engines = engines;
             this.prerecorded = new Prerecorded(engines, config.listenModel(), InstantSource.system(), stats);
             this.speech = new SpeechRequest(engines, config.speakModel(), config.speakVoice(), stats);
