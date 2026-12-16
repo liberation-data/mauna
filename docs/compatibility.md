@@ -49,6 +49,7 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 **Speech: `POST /v1/speak`.**
 - **The body** is `{"text": "..."}`: up to 2000 characters. That limit, and the speak socket's on the text it holds, are what bound a reply's length: a few minutes of speech at most. There is no separate cap on the audio's duration.
 - **The answer** is the text spoken, as `linear16` in a WAV file (`audio/wav`), or raw with `container=none` (`audio/l16`), with Deepgram's `dg-model-name`, `dg-model-uuid`, `dg-char-count` and `dg-request-id` headers.
+- **Pronunciation:** on the socket and `POST /v1/speak` alike, the words set in `MAUNA_SPEAK_PRONOUNCE` (`Mauna` by default) are given to the voice in their spelling; `dg-char-count` and the usage counts are of the text as sent.
 - **Parameters:** `model`, `encoding` (`linear16`), `container` (`wav` or `none`), `sample_rate` (8000 to 48000) and `speed` (0.7 to 1.5, as on the socket). The model is chosen as the speak socket chooses it.
 
 **Models: `GET /v1/models`.** For any valid key or token, as the list of projects is.

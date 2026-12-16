@@ -1,5 +1,6 @@
 package org.fornax4j.mauna;
 
+import org.fornax4j.mauna.engine.Pronunciations;
 import org.fornax4j.mauna.socket.SocketLimit;
 
 import java.nio.file.Path;
@@ -29,9 +30,12 @@ import java.util.stream.Collectors;
  * @param maxSocketsPerKey how many sockets a per-user key, with the tokens it minted, may hold open at once, listen and
  *                  speak together; 0 for no limit
  * @param maxSocketsMaster the same for the master key and its tokens, or for anyone when Mauna has no key; 0 for none
+ * @param pronunciations how to say words the speech models would say wrong, each spelled as the model is to say it
+ *                  ({@link Pronunciations#DEFAULT}: Mauna's own name); null for the default
  */
 public record MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins,
-        String speakModel, String speakVoice, Path dataDir, int maxSocketsPerKey, int maxSocketsMaster) {
+        String speakModel, String speakVoice, Path dataDir, int maxSocketsPerKey, int maxSocketsMaster,
+        Pronunciations pronunciations) {
 
     /** Loopback, so nothing beyond this machine can connect unless the operator says so. */
     public static final String DEFAULT_HOST = "127.0.0.1";
@@ -52,12 +56,20 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
             throw new IllegalArgumentException("maxSocketsPerKey must be 0 or more, not " + maxSocketsPerKey);
         if (maxSocketsMaster < 0)
             throw new IllegalArgumentException("maxSocketsMaster must be 0 or more, not " + maxSocketsMaster);
+        if (pronunciations == null) pronunciations = Pronunciations.DEFAULT;
         // Browsers send an origin's scheme and host in lower case.
         allowedOrigins = allowedOrigins.stream().map(o -> o.toLowerCase(java.util.Locale.ROOT))
                 .collect(Collectors.toUnmodifiableSet());
         for (String o : allowedOrigins)
             if (!o.equals("*") && !o.matches("https?://[^/\\s]+"))
                 throw new IllegalArgumentException("an allowed origin is * or scheme://host[:port], not \"" + o + "\"");
+    }
+
+    /** With the default pronunciations ({@link Pronunciations#DEFAULT}). */
+    public MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins,
+            String speakModel, String speakVoice, Path dataDir, int maxSocketsPerKey, int maxSocketsMaster) {
+        this(host, port, masterKey, listenModel, allowedOrigins, speakModel, speakVoice, dataDir, maxSocketsPerKey,
+                maxSocketsMaster, Pronunciations.DEFAULT);
     }
 
     /** With the default socket limits ({@link SocketLimit#DEFAULT_PER_KEY}, {@link SocketLimit#DEFAULT_MASTER}). */
@@ -92,12 +104,13 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
     /**
      * From environment variables: {@code MAUNA_HOST}, {@code MAUNA_PORT}, {@code MAUNA_API_KEY},
      * {@code MAUNA_LISTEN_MODEL}, {@code MAUNA_ALLOWED_ORIGINS} (comma-separated), {@code MAUNA_SPEAK_MODEL} and
-     * {@code MAUNA_SPEAK_VOICE}, {@code MAUNA_DATA_DIR}, {@code MAUNA_MAX_SOCKETS_PER_KEY} and
-     * {@code MAUNA_MAX_SOCKETS_MASTER}, each falling back to its default when unset or empty.
+     * {@code MAUNA_SPEAK_VOICE}, {@code MAUNA_DATA_DIR}, {@code MAUNA_MAX_SOCKETS_PER_KEY},
+     * {@code MAUNA_MAX_SOCKETS_MASTER} and {@code MAUNA_SPEAK_PRONOUNCE} ({@link Pronunciations#parse}), each falling
+     * back to its default when unset or empty.
      * The data folder's default is the platform's place for an app's data ({@link #defaultDataDir}).
      *
      * @throws IllegalArgumentException for a {@code MAUNA_PORT} that isn't a port number, an origin that isn't one, or
-     *         a socket limit that isn't a whole number from 0
+     *         a socket limit that isn't a whole number from 0, or pronunciations that aren't {@code word=spelling} pairs
      */
     public static MaunaConfig fromEnvironment(Map<String, String> env) {
         String host = value(env, "MAUNA_HOST");
@@ -117,7 +130,17 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
                 listen == null ? null : listen.strip(), allowed, speak == null ? null : speak.strip(),
                 voice == null ? null : voice.strip(), dataDir(env),
                 limit(env, "MAUNA_MAX_SOCKETS_PER_KEY", SocketLimit.DEFAULT_PER_KEY),
-                limit(env, "MAUNA_MAX_SOCKETS_MASTER", SocketLimit.DEFAULT_MASTER));
+                limit(env, "MAUNA_MAX_SOCKETS_MASTER", SocketLimit.DEFAULT_MASTER), pronunciations(env));
+    }
+
+    private static Pronunciations pronunciations(Map<String, String> env) {
+        String set = value(env, "MAUNA_SPEAK_PRONOUNCE");
+        if (set == null) return Pronunciations.DEFAULT;
+        try {
+            return Pronunciations.parse(set);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("MAUNA_SPEAK_PRONOUNCE: " + e.getMessage(), e);
+        }
     }
 
     private static int limit(Map<String, String> env, String name, int otherwise) {
@@ -165,6 +188,7 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
         return "MaunaConfig[host=" + host + ", port=" + port + ", masterKey=" + (masterKey == null ? "none" : "set")
                 + ", listenModel=" + listenModel + ", allowedOrigins=" + allowedOrigins.stream().sorted().toList()
                 + ", speakModel=" + speakModel + ", speakVoice=" + speakVoice + ", dataDir=" + dataDir
-                + ", maxSocketsPerKey=" + maxSocketsPerKey + ", maxSocketsMaster=" + maxSocketsMaster + "]";
+                + ", maxSocketsPerKey=" + maxSocketsPerKey + ", maxSocketsMaster=" + maxSocketsMaster
+                + ", pronunciations=" + pronunciations + "]";
     }
 }

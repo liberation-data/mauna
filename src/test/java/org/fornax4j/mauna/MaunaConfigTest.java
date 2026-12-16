@@ -3,6 +3,7 @@ package org.fornax4j.mauna;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.file.Path;
@@ -64,7 +65,7 @@ class MaunaConfigTest {
         String s = new MaunaConfig("127.0.0.1", 0, "secret-key").toString();
         assertFalse(s.contains("secret-key"), s);
         assertEquals("MaunaConfig[host=127.0.0.1, port=0, masterKey=set, listenModel=null, allowedOrigins=[], "
-                + "speakModel=null, speakVoice=null, dataDir=null, maxSocketsPerKey=8, maxSocketsMaster=64]", s);
+                + "speakModel=null, speakVoice=null, dataDir=null, maxSocketsPerKey=8, maxSocketsMaster=64, pronunciations=Mauna=Mau-na]", s);
     }
 
     @Test
@@ -98,5 +99,16 @@ class MaunaConfigTest {
         for (String bad : new String[] {"-1", "many", "1.5"})
             assertThrows(IllegalArgumentException.class,
                     () -> MaunaConfig.fromEnvironment(Map.of("MAUNA_MAX_SOCKETS_PER_KEY", bad)), bad);
+    }
+
+    @Test
+    void pronunciations_default_to_maunas_own_name_and_are_set_or_turned_off() {
+        assertEquals(org.fornax4j.mauna.engine.Pronunciations.DEFAULT, MaunaConfig.fromEnvironment(Map.of()).pronunciations());
+        assertEquals(Map.of("Kea", "Kay-ah"),
+                MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_PRONOUNCE", "Kea=Kay-ah")).pronunciations().spellings());
+        assertTrue(MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_PRONOUNCE", "none")).pronunciations().isEmpty());
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_PRONOUNCE", "Mauna")));
+        assertTrue(e.getMessage().startsWith("MAUNA_SPEAK_PRONOUNCE: "), e.getMessage());
     }
 }
