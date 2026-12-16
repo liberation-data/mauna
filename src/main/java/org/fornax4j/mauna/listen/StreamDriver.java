@@ -35,9 +35,10 @@ import org.fornax4j.mauna.usage.Usage;
  * finish and close the stream from an event without the two waiting on each other. A posted event that throws closes
  * the socket with {@link #SERVER_ERROR}.
  *
- * <p>Its other methods ({@link #feed}, {@link #finish}, {@link #closing}, {@link #end}, {@link #lag}, {@link #state}
- * and the rest) hold no lock: call them only on the queue, from a client's message, an event, a finish's
- * {@code then} or a posted task.
+ * <p>{@link #open}, {@link #fromClient}, {@link #post} and {@link #clientGone} queue their work themselves; its other
+ * methods ({@link #feed}, {@link #finish}, {@link #closing}, {@link #end}, {@link #lag}, {@link #state} and the rest)
+ * hold no lock: call them only on the queue, from a client's message, an event, a finish's {@code then} or a posted
+ * task.
  */
 public final class StreamDriver {
 
