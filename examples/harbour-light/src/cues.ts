@@ -1,5 +1,5 @@
 // Timing cues for a recording: when the app starts and stops listening, when the desk starts and stops speaking,
-// and when the piece naming the Presidential Suite starts playing. Off unless the dev server runs with VITE_CUES=1;
+// and when the piece quoting the Presidential Suite's price starts playing. Off unless the dev server runs with VITE_CUES=1;
 // then each goes to its /__cue endpoint, which appends it to a file (see vite.config.ts).
 
 export type CueName =
@@ -8,7 +8,7 @@ export type CueName =
     | 'speech-started'
     | 'speech-ended'
     | 'piece-started'
-    | 'presidential'
+    | 'price'
     | 'booking'
     | 'confirmed'
 

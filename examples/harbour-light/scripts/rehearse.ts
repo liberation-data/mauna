@@ -10,7 +10,7 @@ import { fornaxChat } from '../src/chat.ts'
 import { Conversation } from '../src/conversation.ts'
 import { RECEPTIONIST_PROMPT } from '../src/prompts.ts'
 import { runReply, updateBooking } from '../src/reply.ts'
-import { SCRIPT, EXPECTED_TOTAL } from '../src/script.ts'
+import { describesARoom, EXPECTED_TOTAL, SCRIPT } from '../src/script.ts'
 
 const url = process.env.FORNAX_URL ?? 'http://127.0.0.1:54154'
 const model = process.env.CHAT_MODEL ?? 'qwen3-4b'
@@ -54,6 +54,8 @@ async function rehearse(run: number): Promise<boolean> {
             check(sentences <= 3, `line ${line + 1}: a short reply (${sentences} sentences)`)
         }
         check(!/<think>|\*|#/.test(reply.text), `line ${line + 1}: plain spoken text`)
+        check(!describesARoom(reply.text), `line ${line + 1}: names and prices only, no description`)
+        check(!/\bha\b/i.test(reply.text), `line ${line + 1}: no "ha"`)
         conversation.desk(reply, heard)
         const before = performance.now()
         booking = await updateBooking(chat, heardSoFar, booking, today)

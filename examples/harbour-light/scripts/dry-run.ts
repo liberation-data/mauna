@@ -29,11 +29,12 @@ const LINES = required('LINES').split(',')
 const OUT = required('OUT')
 const CHROMIUM = required('CHROMIUM')
 const SCHEME = process.env.COLOR_SCHEME === 'dark' ? 'dark' : 'light'
-/**
- * When the guest cuts in: this long before the suite's piece would end. At its own pace Kokoro's af_heart says its
- * closing "ha" about 0.6 s before the end of the piece's audio, so 650 ms, shortened by the speed, cuts in on the laugh.
- */
-const CUT_IN_BEFORE_END_MS = Number(process.env.CUT_IN_BEFORE_END_MS || Math.round(650 / SPEED))
+/** When the guest cuts in: "I'll take it!" starts this long after she has said the suite's price. */
+const CUT_IN_AFTER_PRICE_MS = Number(process.env.CUT_IN_AFTER_PRICE_MS || 300)
+/** From a tap to the guest's line starting: the app starts listening, then the line is played 250 ms on. */
+const LINE_LEAD_MS = 280
+/** The model that times her words, to find when she says the price. */
+const LISTEN_MODEL = process.env.LISTEN_MODEL ?? 'whisper-large-v3-turbo'
 const WORK = join(dirname(OUT), 'harbour-light-dry-run')
 
 function required(name: string): string {
@@ -63,15 +64,33 @@ async function cue(name: string, after: number, timeoutMs = 60000): Promise<Cue>
     }
 }
 
-/** How long the voice takes to say the text, from Mauna's own speak endpoint, in ms. */
-async function spokenLength(text: string): Promise<number> {
-    const response = await fetch(`${MAUNA}/v1/speak?model=${encodeURIComponent(VOICE)}&encoding=linear16&container=none&sample_rate=24000&speed=${SPEED}`, {
+/**
+ * When, in ms from the start of the piece's audio, she finishes saying the suite's price. Mauna's speak gives no word
+ * timings, so the piece is spoken again by Mauna's speak (the same voice says it the same way) and its words timed by
+ * Mauna's listen. If the price isn't among the words heard, it is estimated from where the price ends in the text
+ * (`share`, from the cue), scaled by the audio's length.
+ */
+async function priceEnds(piece: string, share: number): Promise<{ ms: number; by: 'words' | 'estimate' }> {
+    const speech = await fetch(`${MAUNA}/v1/speak?model=${encodeURIComponent(VOICE)}&encoding=linear16&container=wav&sample_rate=24000&speed=${SPEED}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Token local' },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text: piece }),
     })
-    if (!response.ok) throw new Error(`speak: ${response.status}`)
-    return ((await response.arrayBuffer()).byteLength / 2 / 24000) * 1000
+    if (!speech.ok) throw new Error(`speak: ${speech.status}`)
+    const wav = await speech.arrayBuffer()
+    const length = ((wav.byteLength - 44) / 2 / 24000) * 1000
+    const heard = await fetch(`${MAUNA}/v1/listen?model=${encodeURIComponent(LISTEN_MODEL)}&language=en`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/wav', Authorization: 'Token local' },
+        body: wav,
+    })
+    if (heard.ok) {
+        const answer = (await heard.json()) as { results?: { channels?: { alternatives?: { words?: { word: string; punctuated_word?: string; end: number }[] }[] }[] } }
+        const words = answer.results?.channels?.[0]?.alternatives?.[0]?.words ?? []
+        const price = words.find((w) => /4,?800/.test(w.punctuated_word ?? w.word))
+        if (price) return { ms: price.end * 1000, by: 'words' }
+    }
+    return { ms: share * length, by: 'estimate' }
 }
 
 /**
@@ -183,22 +202,31 @@ const audioStarted: number = await page.evaluate(() => (window as unknown as { _
 await page.waitForTimeout(1500)
 
 const timings: { line: number; ended: number; firstAudio: number | null; appLatency: number | null }[] = []
+const cutIn: { priceEnded?: number; by?: string; tapped?: number; lineStarted?: number } = {}
 for (let i = 0; i < LINES.length; i++) {
     if (i > 0 && i !== 1) {
         await waitForPhase(page, 'idle', 90000)
         await page.waitForTimeout(900)
     }
     if (i === 1) {
-        // Cut in as the suite is offered: shortly before its piece would end, on her "ha".
-        const suite = await cue('presidential', 0, 90000)
-        const length = await spokenLength(String(suite.piece))
-        const at = suite.t + length - CUT_IN_BEFORE_END_MS
+        // Cut in as the suite's price lands: "I'll take it!" starts just after she says it.
+        const price = await cue('price', 0, 90000)
+        const ends = await priceEnds(String(price.piece), Number(price.endsAt))
+        cutIn.priceEnded = price.t + ends.ms
+        cutIn.by = ends.by
+        const at = cutIn.priceEnded + CUT_IN_AFTER_PRICE_MS - LINE_LEAD_MS
         await page.waitForTimeout(Math.max(0, at - Date.now()))
+        cutIn.tapped = Date.now()
     }
     await page.tap('.hl-talk')
     await waitForPhase(page, 'listening', 10000)
     await page.waitForTimeout(250)
     const spoken = await say(page, LINES[i])
+    if (i === 1) {
+        cutIn.lineStarted = spoken.started
+        const after = (t?: number) => (t === undefined || cutIn.priceEnded === undefined ? '?' : `${Math.round(t - cutIn.priceEnded)} ms`)
+        console.log(`cut in: price said (${cutIn.by}), tap ${after(cutIn.tapped)} after it, "I'll take it!" ${after(cutIn.lineStarted)} after it`)
+    }
     const started = await cue('speech-started', spoken.ended, 60000).catch(() => null)
     timings.push({
         line: i + 1,
@@ -227,7 +255,7 @@ await browser.close()
 const videoFile = await video!.path()
 const audioFile = join(WORK, 'audio.webm')
 writeFileSync(audioFile, audio)
-writeFileSync(join(WORK, 'timings.json'), JSON.stringify({ videoStarted, audioStarted, timings, cues: cues() }, null, 2))
+writeFileSync(join(WORK, 'timings.json'), JSON.stringify({ videoStarted, audioStarted, timings, cutIn, cues: cues() }, null, 2))
 
 // The audio began this long after the video: delay it by as much.
 const offset = Math.max(0, (audioStarted - videoStarted) / 1000)

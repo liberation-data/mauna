@@ -21,8 +21,8 @@ describe('cutting a reply into pieces', () => {
     })
 
     it('keeps prices, decimals and abbreviations whole', () => {
-        expect(all(['It is $4,800 a night, ha. ', 'Mr. Smith has 2.5 bars. Fine.'])).toEqual([
-            'It is $4,800 a night, ha.',
+        expect(all(['It is $4,800 a night. ', 'Mr. Smith has 2.5 bars. Fine.'])).toEqual([
+            'It is $4,800 a night.',
             'Mr. Smith has 2.5 bars.',
             'Fine.',
         ])
@@ -125,20 +125,20 @@ describe('the conversation', () => {
     it('keeps a cut-off reply as far as it was heard, and tells the model what the guest cut in on', () => {
         const c = new Conversation('prompt')
         c.guest('A nice room, please.')
-        c.desk(reply(['Lovely.', 'The Harbour View Room is $280 a night.', 'Or there’s the Presidential Suite at $4,800 a night, ha.', 'Unheard.']), [
+        c.desk(reply(['Lovely.', 'The Harbour View Room is $280 a night.', 'Or the Presidential Suite at $4,800 a night.', 'Unheard.']), [
             'Lovely.',
             'The Harbour View Room is $280 a night.',
-            'Or there’s the Presidential Suite at $4,800 a night, ha.',
+            'Or the Presidential Suite at $4,800 a night.',
         ])
         c.guest('I’ll take it!')
         const messages = c.messages()
-        expect(messages.at(-2)).toEqual({ role: 'assistant', content: 'Lovely. The Harbour View Room is $280 a night. Or there’s the Presidential Suite at $4,800 a night, ha. …' })
-        expect(messages.at(-1)).toEqual({ role: 'user', content: '(cutting in as you say "Or there’s the Presidential Suite at $4,800 a night, ha.") I’ll take it!' })
+        expect(messages.at(-2)).toEqual({ role: 'assistant', content: 'Lovely. The Harbour View Room is $280 a night. Or the Presidential Suite at $4,800 a night. …' })
+        expect(messages.at(-1)).toEqual({ role: 'user', content: '(cutting in as you say "Or the Presidential Suite at $4,800 a night.") I’ll take it!' })
         expect(transcript(c.turns())).toBe(
             [
                 'Guest: A nice room, please.',
-                'Receptionist: Lovely. The Harbour View Room is $280 a night. Or there’s the Presidential Suite at $4,800 a night, ha. [the guest cut in here]',
-                'Guest (cutting in as she says "Or there’s the Presidential Suite at $4,800 a night, ha."): I’ll take it!',
+                'Receptionist: Lovely. The Harbour View Room is $280 a night. Or the Presidential Suite at $4,800 a night. [the guest cut in here]',
+                'Guest (cutting in as she says "Or the Presidential Suite at $4,800 a night."): I’ll take it!',
             ].join('\n'),
         )
     })

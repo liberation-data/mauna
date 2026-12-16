@@ -5,6 +5,7 @@
 // The ear, the voice and the chat model are interfaces, so the sequencing is tested without a browser.
 
 import { EMPTY_BOOKING } from './booking.ts'
+import { dollars, room } from './catalogue.ts'
 import type { Booking } from './booking.ts'
 import type { ChatClient } from './chat.ts'
 import { Conversation } from './conversation.ts'
@@ -190,7 +191,8 @@ export class Session {
                     this.cue('speech-started', { latency })
                 }
                 this.cue('piece-started', { index, piece })
-                if (/presidential/i.test(piece)) this.cue('presidential', { piece })
+                const price = suitePriceAt(piece)
+                if (price !== null) this.cue('price', { piece, endsAt: price })
             },
             onFinished: () => {
                 if (this.reply?.reply !== reply) return
@@ -261,4 +263,18 @@ export class Session {
 
 function asError(error: unknown): Error {
     return error instanceof Error ? error : new Error(String(error))
+}
+
+/** The Presidential Suite's price as she says it: "4,800". */
+const SUITE_PRICE = dollars(room('presidential')?.nightly ?? 0)
+
+/**
+ * Where the suite's price ends in a piece, as a share of the piece's characters (0 to 1), or null if the piece doesn't
+ * quote it. The cue carries it so a recording can tell, roughly, when the price is said.
+ */
+export function suitePriceAt(piece: string): number | null {
+    const found = piece.replace(/(\d),(\d)/g, '$1$2').indexOf(SUITE_PRICE.replace(',', ''))
+    if (found < 0) return null
+    const ends = piece.indexOf(SUITE_PRICE) >= 0 ? piece.indexOf(SUITE_PRICE) + SUITE_PRICE.length : found + SUITE_PRICE.length - 1
+    return ends / piece.length
 }

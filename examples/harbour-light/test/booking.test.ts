@@ -3,10 +3,22 @@ import { applyUpdate, BOOKING_SCHEMA, checkOut, EMPTY_BOOKING, isComplete, lines
 import type { Booking } from '../src/booking.ts'
 import { ADD_ONS, ROOMS, addOn, dollars, lookUpCatalogue, room } from '../src/catalogue.ts'
 import { BOOKING_PROMPT, RECEPTIONIST_PROMPT } from '../src/prompts.ts'
-import { EXPECTED_TOTAL } from '../src/script.ts'
+import { describesARoom, EXPECTED_TOTAL } from '../src/script.ts'
 
 // Thursday 17 December 2026.
 const TODAY = new Date(2026, 11, 17, 9, 30)
+
+describe('a reply that describes a room', () => {
+    it('is caught, but names and prices are not', () => {
+        expect(describesARoom('Lovely. We have the Garden Room at $210 a night, or the Harbour View at $280.')).toBe(false)
+        expect(describesARoom('Or, if you’re feeling fancy, the Presidential Suite at $4,800 a night.')).toBe(false)
+        expect(describesARoom('Welcome to The Harbour Light!')).toBe(false)
+        expect(describesARoom('The Garden Room at $210 a night, opening onto the garden.')).toBe(true)
+        expect(describesARoom('The Harbour View Room, overlooking the boats.')).toBe(true)
+        expect(describesARoom('The suite has a deep bath.')).toBe(true)
+        expect(describesARoom('A room with a view of the harbour.')).toBe(true)
+    })
+})
 
 describe('the catalogue', () => {
     it('has the plain rooms at believable prices, then the suite', () => {
@@ -34,6 +46,8 @@ describe('the catalogue', () => {
         expect(catalogue.add_ons).toHaveLength(5)
         expect(catalogue.rooms[2]).toMatchObject({ name: 'Presidential Suite', price: '$4,800 a night' })
         expect(catalogue.add_ons[0]).toMatchObject({ name: 'Limousine pickup', price: '$1,200 for the stay' })
+        // Names and prices only: nothing for her to describe.
+        for (const item of [...catalogue.rooms, ...catalogue.add_ons]) expect(Object.keys(item)).toEqual(['name', 'price'])
     })
 
     it('is the only list of rooms the models are given', () => {

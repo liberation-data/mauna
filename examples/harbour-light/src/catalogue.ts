@@ -1,5 +1,5 @@
 // The Harbour Light's catalogue: its rooms and the extras a stay can carry. Every price is in US dollars. A room is
-// charged by the night; an add-on once for the stay.
+// charged by the night; an add-on once for the stay. Names and prices only: she quotes them, and describes nothing.
 
 export type RoomId = 'garden' | 'harbour-view' | 'presidential'
 export type AddOnId = 'limousine' | 'champagne' | 'rose-petals' | 'string-quartet' | 'helicopter'
@@ -9,34 +9,26 @@ export interface Room {
     readonly name: string
     readonly nightly: number
     readonly sleeps: number
-    readonly about: string
 }
 
 export interface AddOn {
     readonly id: AddOnId
     readonly name: string
     readonly price: number
-    readonly about: string
 }
 
 export const ROOMS: readonly Room[] = [
-    { id: 'garden', name: 'Garden Room', nightly: 210, sleeps: 2, about: 'a queen bed, opening onto the garden' },
-    { id: 'harbour-view', name: 'Harbour View Room', nightly: 280, sleeps: 2, about: 'a king bed, looking over the boats' },
-    {
-        id: 'presidential',
-        name: 'Presidential Suite',
-        nightly: 4800,
-        sleeps: 4,
-        about: 'the whole top floor: a terrace, a grand piano and a butler called Geoffrey',
-    },
+    { id: 'garden', name: 'Garden Room', nightly: 210, sleeps: 2 },
+    { id: 'harbour-view', name: 'Harbour View Room', nightly: 280, sleeps: 2 },
+    { id: 'presidential', name: 'Presidential Suite', nightly: 4800, sleeps: 4 },
 ]
 
 export const ADD_ONS: readonly AddOn[] = [
-    { id: 'limousine', name: 'Limousine pickup', price: 1200, about: 'a stretch limousine from the airport' },
-    { id: 'champagne', name: 'Champagne on arrival', price: 650, about: 'a magnum of vintage champagne, on ice' },
-    { id: 'rose-petals', name: 'Rose petals', price: 380, about: 'rose petals from the door to the bed' },
-    { id: 'string-quartet', name: 'String quartet', price: 2400, about: 'a string quartet on the terrace for an evening' },
-    { id: 'helicopter', name: 'Helicopter transfer', price: 3900, about: 'a helicopter from the airport to the roof' },
+    { id: 'limousine', name: 'Limousine pickup', price: 1200 },
+    { id: 'champagne', name: 'Champagne on arrival', price: 650 },
+    { id: 'rose-petals', name: 'Rose petals', price: 380 },
+    { id: 'string-quartet', name: 'String quartet', price: 2400 },
+    { id: 'helicopter', name: 'Helicopter transfer', price: 3900 },
 ]
 
 export const ROOM_IDS = ROOMS.map((r) => r.id)
@@ -57,8 +49,8 @@ export function addOn(id: string | null | undefined): AddOn | undefined {
  */
 export function lookUpCatalogue(): string {
     return JSON.stringify({
-        rooms: ROOMS.map((r) => ({ name: r.name, price: `$${dollars(r.nightly)} a night`, about: r.about })),
-        add_ons: ADD_ONS.map((a) => ({ name: a.name, price: `$${dollars(a.price)} for the stay`, about: a.about })),
+        rooms: ROOMS.map((r) => ({ name: r.name, price: `$${dollars(r.nightly)} a night` })),
+        add_ons: ADD_ONS.map((a) => ({ name: a.name, price: `$${dollars(a.price)} for the stay` })),
     })
 }
 

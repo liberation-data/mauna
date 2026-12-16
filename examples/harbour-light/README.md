@@ -6,8 +6,9 @@ a booking card fills in as you go, with a running total. It is also a sample cli
 the voice go through Deepgram's own JavaScript SDK (`@deepgram/sdk`), pointed at Mauna.
 
 The rooms are plain and believable: the Garden Room at $210 a night and the Harbour View Room at $280. The
-receptionist always ends her list with the Presidential Suite, at $4,800 a night, as a joke she expects
-you to turn down. Take it, and add the limousine, the champagne and the rose petals, and watch the total climb.
+receptionist gives names and prices, nothing more, and always ends her list with the Presidential Suite, at $4,800 a
+night, as a joke she expects you to turn down. Take it, and add the limousine, the champagne and the rose petals, and
+watch the total climb.
 
 **[Watch the demo](https://liberation-data.com/mauna/)**
 
@@ -89,15 +90,15 @@ with keys wants `VITE_MAUNA_KEY`, best a short-lived token from `/v1/auth/grant`
 
 ## How fast it is
 
-From the end of the guest's speech to the first sound of the reply: **1.5 to 2.2 s**, over two dry runs of the
-script (10 turns), median 2.0 s. The first turn is the slowest, as it looks the catalogue up first; the shortest
+From the end of the guest's speech to the first sound of the reply: **1.4 to 2.3 s**, over two dry runs of the
+script (10 turns), median 2.1 s. The first turn is the slowest, as it looks the catalogue up first; the shortest
 replies ("I'll take it!", "Book it.") are the quickest. Measured by the dry run below, from the end of each line's
 audio to the moment the reply's first audio played, on an AMD Ryzen AI Max+ 395 laptop (Radeon 8060S, Vulkan), with
 nothing else on the GPU and other work on the CPU (load average about 6 on 32 threads). Of that time, about 0.5 s is
 the pause that ends the turn.
 
 Her pace is Kokoro's own speed setting, which Mauna's speak takes as `speed` and Fornax4j passes to the model, so
-her pitch is untouched. Kokoro shortens speech by less than the factor asked: at 1.15 her room list takes about 9%
+her pitch is untouched. Kokoro shortens speech by less than the factor asked: at 1.15 a reply takes 7 to 9%
 less time, at 1.3 about 16% less.
 
 ## Tests and checks
@@ -119,13 +120,13 @@ VITE_CUES=1 CUES_FILE=/tmp/harbour-cues.jsonl npm run dev
 
 Each line has a `cue` and `t`, the time in ms since the epoch: `listening-started`, `listening-stopped` (with the
 text heard and when the speech ended), `speech-started` (with its latency), `piece-started` (each sentence as it
-starts playing), `presidential` (when a sentence naming the Presidential Suite starts playing), `speech-ended`
-(`interrupted` if cut off), `booking` and `confirmed`.
+starts playing), `price` (when the sentence quoting the Presidential Suite's price starts playing, with `endsAt`,
+where in it the price ends, as a share of its text), `speech-ended` (`interrupted` if cut off), `booking` and
+`confirmed`.
 
 `npm run dry-run` uses them: it plays five recorded lines into the app as its microphone in a headless Chromium at
-phone size (drawn at twice its size, so the clip is 780 x 1688), cuts in on the suite as she laughs, and writes an
-MP4 of the screen with both voices. See the top of
-`scripts/dry-run.ts` for its settings.
+phone size (drawn at twice its size, so the clip is 780 x 1688), cuts in just as she says the suite's price, and
+writes an MP4 of the screen with both voices. See the top of `scripts/dry-run.ts` for its settings.
 
 ## Licence
 

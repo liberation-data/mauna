@@ -4,7 +4,7 @@ import { EMPTY_BOOKING } from '../src/booking.ts'
 import { cueLine, cueSink } from '../src/cues.ts'
 import type { CueName } from '../src/cues.ts'
 import { runReply, updateBooking } from '../src/reply.ts'
-import { Session } from '../src/session.ts'
+import { Session, suitePriceAt } from '../src/session.ts'
 import type { Ear, EarHandlers, Listening, Voice, VoiceHandlers } from '../src/session.ts'
 
 const TODAY = new Date(2026, 11, 17)
@@ -234,7 +234,7 @@ describe('cutting in', () => {
         s.ear.hear('A nice room, please.')
         await tick()
         s.chat.text('Lovely. The Harbour View Room is $280 a night. ')
-        s.chat.text('Or, if you’re feeling fancy, there’s the Presidential Suite at $4,800 a night, ha. ')
+        s.chat.text('Or, if you’re feeling fancy, the Presidential Suite at $4,800 a night. ')
         await tick()
         // Three pieces: "Lovely.", the Harbour View, and the suite.
         s.voice.play(2000)
@@ -243,11 +243,19 @@ describe('cutting in', () => {
         return s
     }
 
-    it('cues the moment the suite starts playing', async () => {
+    it('cues the moment the suite’s price starts playing, with where in the piece the price ends', async () => {
         const { cues } = await offerTheSuite()
-        expect(cues.filter((c) => c.cue === 'presidential')).toEqual([
-            { cue: 'presidential', detail: { piece: 'Or, if you’re feeling fancy, there’s the Presidential Suite at $4,800 a night, ha.' } },
+        const piece = 'Or, if you’re feeling fancy, the Presidential Suite at $4,800 a night.'
+        expect(cues.filter((c) => c.cue === 'price')).toEqual([
+            { cue: 'price', detail: { piece, endsAt: (piece.indexOf('4,800') + 5) / piece.length } },
         ])
+    })
+
+    it('finds the suite’s price however it is written, and only that price', () => {
+        expect(suitePriceAt('At $4,800.')).toBeCloseTo(9 / 10)
+        expect(suitePriceAt('At 4800 dollars.')).toBeCloseTo(7 / 16)
+        expect(suitePriceAt('The Presidential Suite it is.')).toBeNull()
+        expect(suitePriceAt('The Garden Room is $210 a night.')).toBeNull()
     })
 
     it('stops her at once, keeps what was heard, and listens', async () => {
@@ -257,7 +265,7 @@ describe('cutting in', () => {
         expect(session.current.phase).toBe('listening')
         expect(session.current.turns.at(-1)).toEqual({
             who: 'desk',
-            text: 'Lovely. The Harbour View Room is $280 a night. Or, if you’re feeling fancy, there’s the Presidential Suite at $4,800 a night, ha.',
+            text: 'Lovely. The Harbour View Room is $280 a night. Or, if you’re feeling fancy, the Presidential Suite at $4,800 a night.',
             cutOff: true,
         })
         expect(cues.filter((c) => c.cue === 'speech-ended')).toEqual([{ cue: 'speech-ended', detail: { interrupted: true } }])
@@ -269,7 +277,7 @@ describe('cutting in', () => {
         const asked = chat.requests.at(-1)!.messages
         expect(asked.at(-1)).toEqual({
             role: 'user',
-            content: '(cutting in as you say "Or, if you’re feeling fancy, there’s the Presidential Suite at $4,800 a night, ha.") I\'ll take it!',
+            content: '(cutting in as you say "Or, if you’re feeling fancy, the Presidential Suite at $4,800 a night.") I\'ll take it!',
         })
     })
 
@@ -476,8 +484,8 @@ describe('timing cues', () => {
         const posted: unknown[] = []
         cueSink(false, (cue) => posted.push(cue))('booking')
         expect(posted).toEqual([])
-        cueSink(true, (cue) => posted.push(cue))('presidential', { piece: 'The suite.' })
-        expect(posted).toMatchObject([{ cue: 'presidential', piece: 'The suite.', t: expect.any(Number) }])
+        cueSink(true, (cue) => posted.push(cue))('price', { piece: 'The suite.' })
+        expect(posted).toMatchObject([{ cue: 'price', piece: 'The suite.', t: expect.any(Number) }])
     })
 
     it('are written to the file only if they are an object with a cue', () => {
