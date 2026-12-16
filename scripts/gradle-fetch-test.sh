@@ -47,6 +47,33 @@ out=$(GRADLE_FETCH_GRADLEW="$d/gradlew" GRADLE_FETCH_FIRST_WAIT=0 "$here/gradle-
 [ "$(cat "$d/runs")" = 2 ] || fail "it ran Gradle $(cat "$d/runs") times on a timeout, not 2"
 grep -q 'Read timed out' <<<"$out" || fail "it didn't show the timeout: $out"
 
+# A plugin refused: Gradle says only that the plugin wasn't found, and the server's answer is in --info's log alone
+# (Gradle 9.1's wording). Tried again.
+cat > "$d/gradlew" <<STUB
+#!/usr/bin/env bash
+n=\$(( \$(cat "$d/runs" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$d/runs"
+if [ "\$n" -lt 2 ]; then
+    echo "Failed to get resource: GET. [HTTP HTTP/1.1 503 Service Unavailable: https://plugins.gradle.org/m2/x/x.gradle.plugin/1/x.gradle.plugin-1.pom)]"
+    echo "Plugin [id: 'x', version: '1'] was not found in any of the following sources:"; exit 1
+fi
+echo "BUILD SUCCESSFUL"
+STUB
+rm -f "$d/runs"
+out=$(GRADLE_FETCH_GRADLEW="$d/gradlew" GRADLE_FETCH_FIRST_WAIT=0 "$here/gradle-fetch.sh") || fail "it failed on a refused plugin: $out"
+[ "$(cat "$d/runs")" = 2 ] || fail "it ran Gradle $(cat "$d/runs") times on a refused plugin, not 2"
+grep -q '503 Service Unavailable' <<<"$out" || fail "it didn't show the plugin's refusal: $out"
+
+# A version Central doesn't have (Gradle 9.1's wording, with --info's line for the 404) isn't tried again.
+cat > "$d/gradlew" <<STUB
+#!/usr/bin/env bash
+n=\$(( \$(cat "$d/runs" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$d/runs"
+echo "Resource missing. [HTTP GET: https://repo.maven.apache.org/maven2/x/y/9/y-9.pom]"
+echo "   > Could not find x:y:9."; exit 1
+STUB
+rm -f "$d/runs"
+if out=$(GRADLE_FETCH_GRADLEW="$d/gradlew" GRADLE_FETCH_FIRST_WAIT=0 "$here/gradle-fetch.sh"); then fail "it passed a missing version"; fi
+[ "$(cat "$d/runs")" = 1 ] || fail "it tried a missing version $(cat "$d/runs") times, not once"
+
 # A failure that isn't a download's (a file to format) isn't tried again, though the diff Spotless shows has a line of
 # source with a word a server's answer might have.
 cat > "$d/gradlew" <<STUB

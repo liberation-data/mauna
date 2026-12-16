@@ -42,7 +42,7 @@ is already there, and then, either way, `gh release upload v<version> --clobber 
 ## Maven Central refusing a runner
 
 Central now and then answers a runner `429 Too Many Requests`. Every job fetches the build's dependencies in one step,
-`scripts/gradle-fetch.sh`, which tries a refused download again on the same host up to four times, 30, 60 and 120 s
+`scripts/gradle-fetch.sh`, which tries a refused download again on the same host, up to four tries 30, 60 and 120 s
 apart, and shows what the server answered; it never turns to another host or a mirror. The `gradle-deps` job fetches
 them before the approval, into a cache kept for the run, and checks the cache is there. `publish` and
 `verify-central` restore it, so after the approval they download nothing (`verify-central` builds `--offline`). If

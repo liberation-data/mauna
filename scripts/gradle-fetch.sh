@@ -16,8 +16,9 @@ wait=${GRADLE_FETCH_FIRST_WAIT:-30}
 gradlew=${GRADLE_FETCH_GRADLEW:-./gradlew}
 # What Gradle logs when a download fails, and nothing else does: only such a failure is tried again. A failure's
 # other lines (a refused or timed-out connection) are shown with them. Words alone (forbidden, timed out) would match a
-# line of source in Spotless's diff of a file to format, which isn't a download's failure.
-download="could not (get|head) '|received status code [0-9]+ from server"
+# line of source in Spotless's diff of a file to format, which isn't a download's failure. A plugin that couldn't be
+# fetched fails as "not found", its server's answer only in --info's "Failed to get resource" line.
+download="could not (get|head) '|received status code [0-9]+ from server|failed to get resource: (get|head)\\."
 network="$download|retry-after|too many requests|connection refused|timed out|connection reset|forbidden"
 log=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gradle-fetch.XXXXXX")
 trap 'rm -f "$log"' EXIT
