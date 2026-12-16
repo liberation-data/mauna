@@ -101,7 +101,7 @@ It is built from OpenAI's published API reference. OpenAI's own SDKs aren't run 
 | Event | Here |
 |---|---|
 | `session.update` | Answered with `session.updated`, showing the whole session. Fields it doesn't send keep their values. The GA fields under `session.audio.input` are read, and the beta's at the session's top level too (`input_audio_format`, `input_audio_transcription`, `turn_detection`, `input_audio_noise_reduction`); where both are sent, the GA one wins. `transcription_session.update`, the beta's name for it, is taken the same way. |
-| `input_audio_buffer.append` | `audio` is base64 PCM: 16-bit little-endian, mono, 24 kHz, up to 15 MiB of it in one event, as OpenAI allows. The first one starts transcribing. |
+| `input_audio_buffer.append` | `audio` is base64 PCM: 16-bit little-endian, mono, 24 kHz, up to about 30 s of it in one event (2 MiB of base64; see Known differences). The first one starts transcribing. |
 | `input_audio_buffer.commit` | Ends the turn now: its transcript is everything heard since the last turn ended. With nothing to commit, an `error` (`input_audio_buffer_commit_empty`). |
 | `input_audio_buffer.clear` | Drops the turn under way: what the stream had made of it is discarded, and `input_audio_buffer.cleared` follows. |
 | Anything else | An `error` (`invalid_request_error`) with the event's `event_id`, and the socket stays open: conversation and response events among them. A binary message gets an `error` too: the protocol is JSON text. |
@@ -137,7 +137,7 @@ Times in `audio_start_ms` and `audio_end_ms` are milliseconds of audio sent, wha
 **Known differences.**
 - **`client_secrets` doesn't keep the session.** OpenAI's secret carries the session it was minted with. Mauna's token is the same as a grant's: the socket starts from the defaults, and the client sends its `session.update` there.
 - **Idle sockets.** A socket that has started transcribing and sends no event for 10 minutes is closed with 1011 (`no audio or event within the timeout`); one that hasn't started, after 10 minutes and 5 seconds with no traffic. That leaves a push-to-talk client (`turn_detection: null`) minutes between turns, while a socket left behind still gives back its stream.
-- **Event size.** An `input_audio_buffer.append` may carry 15 MiB of audio, as OpenAI allows; any other event is at most 64 KiB, as a control message on Mauna's other sockets, or it gets an `error` (`event_too_large`).
+- **Event size.** OpenAI allows 15 MiB of audio in one `input_audio_buffer.append`. Mauna takes up to about 30 s of audio in one (2 MiB of base64, 1.5 MB of PCM), which live clients, sending a fraction of a second per event, stay far under; a larger message closes the socket with 1009 (message too big), and none of its audio is transcribed. The limit keeps the memory each socket holds while it reads an append small. Any other event is at most 64 KiB, as a control message on Mauna's other sockets, or it gets an `error` (`event_too_large`).
 - **`usage`** is the turn's audio in seconds. OpenAI's token counts aren't given.
 - **No logprobs**, and `include` is always null.
 

@@ -147,7 +147,8 @@ class RealtimeRouteTest {
             Heard heard = new Heard();
             WebSocket ws = connect(m, heard, "Bearer sekrit");
             assertEquals("session.created", heard.next().get("type").asString());
-            int samples = 10 * 24000;   // ten seconds: 640 KB of base64, ten times the 64 KiB other sockets take
+            // Thirty seconds, about the most one takes: 1.9 MB of base64, 30 times the 64 KiB other sockets take.
+            int samples = 30 * 24000;
             ws.sendText(append(samples), true).join();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             while ((engines.streams().isEmpty() || engines.streams().get(0).samplesFed() < samples)
@@ -156,6 +157,20 @@ class RealtimeRouteTest {
             assertFalse(heard.closed.isDone(), "closed: " + heard.closed.getNow(null));
             assertEquals(samples, engines.streams().get(0).samplesFed());
             ws.sendClose(1000, "").join();
+        }
+    }
+
+    @Test
+    void anAppendOverTheSocketsLimitClosesItWith1009() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines)) {
+            Heard heard = new Heard();
+            WebSocket ws = connect(m, heard, "Bearer sekrit");
+            assertEquals("session.created", heard.next().get("type").asString());
+            String over = append(800_000);   // 33 s: 2.1 MB of base64
+            assertTrue(over.length() > Mauna.REALTIME_MAX_TEXT, "over the limit");
+            ws.sendText(over, true);
+            assertEquals(1009, heard.closed.get(10, TimeUnit.SECONDS), "Jetty's close for a message too large");
+            assertEquals(0, engines.streams().stream().mapToInt(s -> s.samplesFed()).sum(), "none of it fed");
         }
     }
 

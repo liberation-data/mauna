@@ -300,11 +300,15 @@ public final class Mauna implements AutoCloseable {
      */
     static final Duration REALTIME_IDLE = RealtimeSession.IDLE.plusSeconds(5);
     /**
-     * The longest text message {@code /v1/realtime} takes: an {@code input_audio_buffer.append} of the most audio
-     * OpenAI's reference allows in one, 15 MiB, in base64 (20 MiB), with room for the JSON around it. Other sockets
-     * keep the server's 64 KiB: their audio comes as binary, and their text is control messages.
+     * The longest text message {@code /v1/realtime} takes: an {@code input_audio_buffer.append} of 2 MiB of base64 (1.5
+     * MB of PCM, about 31 s at 24 kHz), with room for the JSON around it. A larger one is refused as Jetty refuses any
+     * message over the limit: the socket closes with 1009. OpenAI allows 15 MiB of audio in one, but taking a message
+     * costs several transient copies of it (the frames, the string, the JSON, the decoded bytes, the samples), held per
+     * socket at once, times a key's sockets: 15 MiB measured at about 150 MiB a message, over 1 GiB for a key's default
+     * 8 sockets and about 10 GiB for the master key's 64. Live clients send a fraction of a second per event. Other
+     * sockets keep the server's 64 KiB: their audio comes as binary, and their text is control messages.
      */
-    static final long REALTIME_MAX_TEXT = (20L << 20) + (4 << 10);
+    static final long REALTIME_MAX_TEXT = (2L << 20) + (4 << 10);
     /**
      * How long a speak socket may sit with no traffic. A voice agent opens one before its reply is written and may
      * wait on a slow LLM. Deepgram held an idle one open for 20 minutes without a word (recorded 2026-12-10), so Mauna

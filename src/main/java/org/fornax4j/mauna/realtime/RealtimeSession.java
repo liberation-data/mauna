@@ -241,13 +241,18 @@ public final class RealtimeSession implements Protocol {
             throw Refusal.invalid("invalid_value", "audio must be base64", "audio").thrown();
         }
         if (driver.state() != StreamDriver.State.LISTENING || data.length == 0) return;
-        byte[] bytes = new byte[leftover.length + data.length];
-        System.arraycopy(leftover, 0, bytes, 0, leftover.length);
-        System.arraycopy(data, 0, bytes, leftover.length, data.length);
+        // An append can be megabytes: joined to a byte left over, or cut to whole samples, only when it must be.
+        byte[] bytes = data;
+        if (leftover.length > 0) {
+            bytes = new byte[leftover.length + data.length];
+            System.arraycopy(leftover, 0, bytes, 0, leftover.length);
+            System.arraycopy(data, 0, bytes, leftover.length, data.length);
+        }
         int whole = bytes.length - bytes.length % 2;
         leftover = Arrays.copyOfRange(bytes, whole, bytes.length);
         if (whole == 0) return;
-        driver.feed(AudioDecoder.linear16(Arrays.copyOf(bytes, whole), SessionConfig.PCM_RATE, 1).samples());
+        driver.feed(AudioDecoder.linear16(whole == bytes.length ? bytes : Arrays.copyOf(bytes, whole),
+                SessionConfig.PCM_RATE, 1).samples());
     }
 
     /** Ends the item: the stream finishes all it has heard, and its finals make the transcript. */
