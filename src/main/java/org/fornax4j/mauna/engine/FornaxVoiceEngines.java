@@ -181,9 +181,13 @@ public final class FornaxVoiceEngines implements VoiceEngines {
                     "model " + model + " refused the request; check " + check);
         }
 
-        /** Bytes as Fornax4j says them, in GiB as its {@code --budget-gb} counts them: one decimal, none when whole. */
+        /**
+         * Bytes as Fornax4j says them, in GiB as its {@code --budget-gb} counts them: one decimal, none when whole. A
+         * size that would round to nothing is "under 0.1 GB", not "0 GB".
+         */
         static String gb(long bytes) {
             String s = String.format(java.util.Locale.ROOT, "%.1f", bytes / (double) (1L << 30));
+            if (s.equals("0.0")) return "under 0.1 GB";
             return (s.endsWith(".0") ? s.substring(0, s.length() - 2) : s) + " GB";
         }
 
@@ -193,7 +197,8 @@ public final class FornaxVoiceEngines implements VoiceEngines {
          */
         String notLoaded(long sizeBytes) {
             if (model == null) return null;
-            // Short, as a socket's close reason holds 123 bytes: the hint first, so a long name cuts only the size.
+            // the size last, as a clause of its own: a socket's close reason that can't hold it drops it whole
+            // (ProtocolSocket.fit), so a size is never cut short into another
             return "model " + model + " isn't loaded: load it first (POST /v1/models/" + model + "/load)"
                     + (sizeBytes > 0 ? "; it needs " + gb(sizeBytes) : "");
         }

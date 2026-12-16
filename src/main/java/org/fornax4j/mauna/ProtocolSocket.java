@@ -221,9 +221,15 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
         if (protocol != null) protocol.closed();
     }
 
-    /** A reason cut to what a close frame holds, on a character's edge. */
+    /**
+     * A reason cut to what a close frame holds: its last clauses (after {@code "; "}) dropped whole while it is too
+     * long, so that a figure in one is never cut short into another; then, where the first is still too long, cut on a
+     * character's edge, with {@code …}.
+     */
     static String fit(String reason) {
         if (reason == null) return "";
+        while (reason.getBytes(StandardCharsets.UTF_8).length > MAX_REASON_BYTES && reason.lastIndexOf("; ") > 0)
+            reason = reason.substring(0, reason.lastIndexOf("; "));
         if (reason.getBytes(StandardCharsets.UTF_8).length <= MAX_REASON_BYTES) return reason;
         StringBuilder out = new StringBuilder();
         int bytes = 0;
