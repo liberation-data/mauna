@@ -51,6 +51,7 @@ import org.fornax4j.mauna.data.DataFile;
 import org.fornax4j.mauna.data.FolderLock;
 import org.fornax4j.mauna.keys.KeyRoutes;
 import org.fornax4j.mauna.keys.KeyStore;
+import org.fornax4j.mauna.realtime.RealtimeSession;
 import org.fornax4j.mauna.socket.Connections;
 import org.fornax4j.mauna.socket.Protocol;
 import org.fornax4j.mauna.socket.RefusalLog;
@@ -306,7 +307,8 @@ public final class Mauna implements AutoCloseable {
     static final Duration SPEAK_WRITE_STALL = Duration.ofSeconds(15);
 
     /**
-     * The routes: {@code GET /health}, {@code POST /v1/auth/grant} for a short-lived token, {@code POST /v1/listen}
+     * The routes: {@code GET /health}, {@code POST /v1/auth/grant} for a short-lived token (and
+     * {@code POST /v1/realtime/client_secrets}, the same in OpenAI's shape), {@code POST /v1/listen}
      * for a whole recording, {@code GET /v1/models} for the models and voices here, {@code GET /v1/stats} for recent
      * timings, and Deepgram's key routes under {@code /v1/projects} ({@link KeyRoutes}); the last two for the master
      * key, an {@code admin} key, or anyone on a keyless loopback Mauna, never a token, but for the list of projects,
@@ -409,12 +411,22 @@ public final class Mauna implements AutoCloseable {
                 if (!method.equals("POST")) return notAllowed(response, callback, "POST");
                 return send(response, callback, grant(request, access));
             }
-            if (opensSocket(request, path)) {
-                boolean listen = path.equals("/v1/listen");
-                if (!caller.may(listen ? Scope.LISTEN : Scope.SPEAK)) return send(response, callback, forbidden());
-                return listen ? listenSocket(request, response, callback, access)
-                        : speakSocket(request, response, callback, access);
+            if (path.equals("/v1/realtime/client_secrets")) {
+                if (!method.equals("POST")) return notAllowed(response, callback, "POST");
+                return send(response, callback, clientSecret(request, access));
             }
+            if (opensSocket(request, path)) {
+                boolean speak = path.equals("/v1/speak");
+                if (!caller.may(speak ? Scope.SPEAK : Scope.LISTEN)) return send(response, callback, forbidden());
+                return switch (path) {
+                    case "/v1/listen" -> listenSocket(request, response, callback, access);
+                    case "/v1/realtime" -> realtimeSocket(request, response, callback, access);
+                    default -> speakSocket(request, response, callback, access);
+                };
+            }
+            if (path.equals("/v1/realtime"))
+                return send(response, callback, Reply.error(HttpStatus.UPGRADE_REQUIRED_426, "Upgrade Required",
+                        "/v1/realtime is a WebSocket: open it with GET and an upgrade"));
             if (LISTINGS.contains(path) && (method.equals("GET") || method.equals("HEAD"))) {
                 // Any valid key may list, as on Deepgram: clients check a key this way, and find what to ask for.
                 if (path.equals("/v1/models")) return send(response, callback, models());
@@ -500,48 +512,97 @@ public final class Mauna implements AutoCloseable {
 
         /**
          * {@code POST /v1/auth/grant}: a short-lived token for a key's holder, as Deepgram's: optional JSON
-         * {@code {"ttl_seconds": n}}, 1 to 3600, default 30. A token can't mint another, so a {@code Bearer} caller
+         * {@code {"ttl_seconds": 60}}, 1 to 3600, default 30. A token can't mint another, so a {@code Bearer} caller
          * is refused unless it is a key presented that way.
          */
         private Reply grant(Request request, Access caller) throws IOException {
-            if (!caller.principal().may(Scope.GRANT)) return forbidden();
+            Minted minted = mint(request, caller, "ttl_seconds", "{\"ttl_seconds\": 60}", body -> null);
+            if (minted.refusal() != null) return minted.refusal();
+            ObjectNode out = Reply.JSON.createObjectNode();
+            out.put("access_token", minted.token());
+            out.put("expires_in", minted.ttl());
+            return Reply.ok(out);
+        }
+
+        /**
+         * {@code POST /v1/realtime/client_secrets}, compatible with OpenAI's Realtime API: a token minted as
+         * {@link #grant} mints one, under the same rules, answered in OpenAI's shape, {@code value},
+         * {@code expires_at} (Unix seconds) and the {@code session} its optional body describes, as the socket would
+         * show it, so a browser app written for OpenAI's short-lived secrets works unchanged. Its life is
+         * {@code expires_after.seconds}, in grant's range. The socket doesn't keep the session: a client sends its
+         * {@code session.update} there.
+         */
+        private Reply clientSecret(Request request, Access caller) throws IOException {
+            ObjectNode[] session = new ObjectNode[1];
+            Minted minted = mint(request, caller, "expires_after.seconds",
+                    "{\"expires_after\": {\"anchor\": \"created_at\", \"seconds\": 60}}", body -> {
+                        try {
+                            session[0] = RealtimeSession.clientSecretSession(body.path("session"), engines);
+                            return null;
+                        } catch (IllegalArgumentException e) {
+                            return Reply.badRequest(e);
+                        } catch (EngineException e) {
+                            return Reply.failure(e);
+                        }
+                    });
+            if (minted.refusal() != null) return minted.refusal();
+            ObjectNode out = Reply.JSON.createObjectNode();
+            out.put("value", minted.token());
+            out.put("expires_at", java.time.Instant.now().getEpochSecond() + minted.ttl());
+            out.set("session", session[0]);
+            return Reply.ok(out);
+        }
+
+        /** A token and its life in seconds, or the refusal of one. */
+        private record Minted(Reply refusal, String token, long ttl) {}
+
+        /**
+         * Mints a token for a key's holder, as both token routes do: the caller must hold {@link Scope#GRANT}, and a
+         * token can't mint another. The optional JSON body's ttl, at {@code ttlPath} (dots between names), is 1 to
+         * 3600 seconds, default 30.
+         *
+         * @param example what a body looks like, for the refusal of one that isn't JSON
+         * @param check   the refusal of the rest of the body, or null; run before a token is minted
+         */
+        private Minted mint(Request request, Access caller, String ttlPath, String example,
+                java.util.function.Function<JsonNode, Reply> check) throws IOException {
+            if (!caller.principal().may(Scope.GRANT)) return refused(forbidden());
             Optional<Credential> presented = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION));
             if (auth.keyed() && presented.map(c -> c.scheme() == Credential.Scheme.BEARER).orElse(false)
-                    && auth.tokenHolder(presented.get().secret()).isPresent()) return forbidden();
+                    && auth.tokenHolder(presented.get().secret()).isPresent()) return refused(forbidden());
             byte[] body = body(request, MAX_GRANT_BYTES);
-            if (body.length > MAX_GRANT_BYTES) return Reply.badRequest("the body is over " + MAX_GRANT_BYTES + " bytes");
+            if (body.length > MAX_GRANT_BYTES)
+                return refused(Reply.badRequest("the body is over " + MAX_GRANT_BYTES + " bytes"));
             long ttl = AccessTokens.DEFAULT_TTL.toSeconds();
-            if (new String(body, StandardCharsets.UTF_8).isBlank()) {
-                // no body: the default
-            } else {
-                JsonNode json;
+            JsonNode json = Reply.JSON.createObjectNode();
+            if (!new String(body, StandardCharsets.UTF_8).isBlank()) {
                 try {
                     json = Reply.JSON.readTree(body);
                 } catch (RuntimeException e) {
-                    return Reply.badRequest("the body must be JSON, such as {\"ttl_seconds\": 60}");
+                    return refused(Reply.badRequest("the body must be JSON, such as " + example));
                 }
-                JsonNode t = json.path("ttl_seconds");
+                JsonNode t = json;
+                for (String name : ttlPath.split("\\.")) t = t.path(name);
                 if (!t.isMissingNode() && !t.isNull()) {
                     if (!t.isIntegralNumber() || !t.canConvertToLong() || t.asLong() < 1
                             || t.asLong() > AccessTokens.MAX_TTL.toSeconds())
-                        return Reply.badRequest("ttl_seconds must be a whole number from 1 to "
-                                + AccessTokens.MAX_TTL.toSeconds());
+                        return refused(Reply.badRequest(ttlPath + " must be a whole number from 1 to "
+                                + AccessTokens.MAX_TTL.toSeconds()));
                     ttl = t.asLong();
                 }
             }
+            Reply rest = check.apply(json);
+            if (rest != null) return refused(rest);
             // A key revoked while the body came in gets no token: one minted now would be dead on arrival anyway.
-            if (!caller.holds()) return Reply.error(401, "INVALID_AUTH", "Invalid credentials.");
-            String token;
+            if (!caller.holds()) return refused(Reply.error(401, "INVALID_AUTH", "Invalid credentials."));
             try {
-                token = auth.grant(caller, Duration.ofSeconds(ttl));
+                return new Minted(null, auth.grant(caller, Duration.ofSeconds(ttl)), ttl);
             } catch (IllegalStateException e) {
-                return Reply.error(HttpStatus.TOO_MANY_REQUESTS_429, "TOO_MANY_REQUESTS", e.getMessage());
+                return refused(Reply.error(HttpStatus.TOO_MANY_REQUESTS_429, "TOO_MANY_REQUESTS", e.getMessage()));
             }
-            ObjectNode out = Reply.JSON.createObjectNode();
-            out.put("access_token", token);
-            out.put("expires_in", ttl);
-            return Reply.ok(out);
         }
+
+        private static Minted refused(Reply reply) { return new Minted(reply, null, 0); }
 
         /** {@code GET /v1/models}: the models here, and each speech model's voices, as Deepgram lists its own. */
         private Reply models() {
@@ -571,7 +632,7 @@ public final class Mauna implements AutoCloseable {
         }
 
         /** The routes that open a WebSocket: the only ones that take a credential as a subprotocol. */
-        private static final Set<String> SOCKETS = Set.of("/v1/listen", "/v1/speak");
+        private static final Set<String> SOCKETS = Set.of("/v1/listen", "/v1/speak", "/v1/realtime");
 
         /** Whether a request opens one of Mauna's sockets: a GET to a socket route asking to upgrade. */
         private static boolean opensSocket(Request request, String path) {
@@ -594,13 +655,21 @@ public final class Mauna implements AutoCloseable {
 
         /**
          * The credential a request presents: its {@code Authorization} header, or, for a WebSocket from a browser,
-         * which can't set headers, its subprotocols ({@code token, <key>} or {@code bearer, <token>}).
+         * which can't set headers, its subprotocols ({@code token, <key>} or {@code bearer, <token>}; on
+         * {@code /v1/realtime}, OpenAI's {@code realtime, openai-insecure-api-key.<token>}, a token only).
          */
         private static Optional<Credential> credential(Request request, String path) {
             Optional<Credential> header = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION));
             // Subprotocols only where a socket is opened: elsewhere they would be a second way in that nothing needs.
             if (header.isPresent() || !opensSocket(request, path)) return header;
-            return Credential.fromSubprotocols(subprotocols(request));
+            return subprotocolCredential(request, path);
+        }
+
+        /** A socket's credential offered as subprotocols, in the form its protocol's browser clients use. */
+        private static Optional<Credential> subprotocolCredential(Request request, String path) {
+            List<String> offered = subprotocols(request);
+            return path.equals("/v1/realtime") ? Credential.fromRealtimeSubprotocols(offered)
+                    : Credential.fromSubprotocols(offered);
         }
 
         /**
@@ -620,6 +689,23 @@ public final class Mauna implements AutoCloseable {
             return openSocket(request, response, callback, sink -> new ListenSession(engines, model, params, sink,
                     InstantSource.system(), stats, System::nanoTime, meter(caller.principal(), "listen")),
                     "transcription failed", caller, LISTEN_IDLE);
+        }
+
+        /**
+         * {@code GET /v1/realtime} as a WebSocket, compatible with OpenAI's Realtime API as a transcription session,
+         * whatever its {@code intent}: a model to transcribe with is checked first, as on the listen socket. Its
+         * {@code model} parameter, OpenAI's conversation model, is ignored: the session picks its transcription model.
+         */
+        private boolean realtimeSocket(Request request, Response response, Callback callback, Access caller) {
+            String model;
+            try {
+                model = ModelChoice.choose(null, listenModel, engines.models(), VoiceModel.Kind.TRANSCRIPTION);
+            } catch (RuntimeException e) {
+                return refuse(response, callback, e, "the realtime socket");
+            }
+            return openSocket(request, response, callback, sink -> new RealtimeSession(engines, model, sink, stats,
+                    System::nanoTime, meter(caller.principal(), "realtime")), "transcription failed", caller,
+                    LISTEN_IDLE);
         }
 
         /** {@code GET /v1/speak} as a WebSocket, checked as the listen socket is. */
@@ -653,9 +739,12 @@ public final class Mauna implements AutoCloseable {
         /** Upgrades to a socket speaking {@code protocols}' protocol, accepting the subprotocol it authenticated by. */
         private boolean openSocket(Request request, Response response, Callback callback,
                 java.util.function.Function<Sink, Protocol> protocols, String failure, Access access, Duration idle) {
-            // A browser drops a socket whose handshake doesn't accept the subprotocol it authenticated with.
-            Optional<Credential> offered = Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION))
-                    .isPresent() ? Optional.empty() : Credential.fromSubprotocols(subprotocols(request));
+            // A browser drops a socket whose handshake doesn't accept the subprotocol it authenticated with. OpenAI's
+            // clients offer realtime whether or not they authenticate by it: it is accepted whenever offered.
+            String path = Request.getPathInContext(request);
+            Optional<String> accept = path.equals("/v1/realtime") ? Optional.of(Credential.REALTIME_PROTOCOL)
+                    : Credential.fromHeader(request.getHeaders().get(HttpHeader.AUTHORIZATION)).isPresent()
+                            ? Optional.empty() : subprotocolCredential(request, path).map(Credential::protocol);
             Principal caller = access.principal();
             Runnable slot = limit.take(caller.keyId(), caller.name());
             if (slot == null) {
@@ -681,7 +770,7 @@ public final class Mauna implements AutoCloseable {
             try {
                 upgraded = sockets.upgrade((req, resp, cb) -> {
                     // As the client spelt it: a browser matches the accepted name exactly.
-                    offered.ifPresent(c -> subprotocols(request).stream().filter(p -> p.equalsIgnoreCase(c.protocol()))
+                    accept.ifPresent(name -> subprotocols(request).stream().filter(p -> p.equalsIgnoreCase(name))
                             .findFirst().ifPresent(resp::setAcceptedSubProtocol));
                     return new ProtocolSocket(protocols, failure, access, connections, idle,
                             SPEAK_WRITE_STALL, slot);

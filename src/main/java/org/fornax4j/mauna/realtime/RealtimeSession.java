@@ -1,0 +1,488 @@
+package org.fornax4j.mauna.realtime;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import org.fornax4j.mauna.audio.AudioDecoder;
+import org.fornax4j.mauna.engine.EngineException;
+import org.fornax4j.mauna.engine.ListenEvent;
+import org.fornax4j.mauna.engine.ListenOptions;
+import org.fornax4j.mauna.engine.VoiceEngines;
+import org.fornax4j.mauna.engine.VoiceModel;
+import org.fornax4j.mauna.http.Reply;
+import org.fornax4j.mauna.listen.StreamDriver;
+import org.fornax4j.mauna.socket.Protocol;
+import org.fornax4j.mauna.socket.Sink;
+import org.fornax4j.mauna.socket.Timers;
+import org.fornax4j.mauna.stats.Stats;
+import org.fornax4j.mauna.usage.Usage;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * One {@code /v1/realtime} socket, compatible with OpenAI's Realtime API as a transcription session: JSON events in
+ * ({@code session.update}, {@code input_audio_buffer.append}, {@code commit} and {@code clear}), and OpenAI's server
+ * events out, with each turn's transcript as deltas and then whole. There is no conversation and no response: speech to
+ * speech is not served.
+ *
+ * <p>Its stream is a {@link StreamDriver}'s, as Deepgram's {@code ListenSession}'s is: client events and engine events
+ * run on one queue, one at a time, so its state needs no lock and what it sends goes out in order. Unlike Deepgram's,
+ * the stream opens at the first audio, not with the socket: the client picks the model, language and turns in its
+ * {@code session.update}s first, and those can't change once audio has started.
+ *
+ * <p>Turns are items, each with an id. With turn detection on, the engine's endpointing ends one: its finals so far are
+ * the item's transcript. With it off ({@code turn_detection: null}) the client's {@code commit} ends one, by finishing
+ * the stream for what it has heard. A delta is sent only for text that extends what the item has sent already: the
+ * engine's partials are whole guesses that may rewrite earlier words, and OpenAI's deltas only ever add. The
+ * {@code completed} event carries the whole transcript, which clients are told to trust.
+ */
+public final class RealtimeSession implements Protocol {
+
+    private static final System.Logger LOG = System.getLogger(RealtimeSession.class.getName());
+
+    /** What an idle socket's close says: the client sent no audio and no event while it listened. */
+    static final String IDLE_REASON = "no audio or event within the timeout";
+
+    /** The client closed the socket. */
+    private static final StreamDriver.Ending GONE = new StreamDriver.Ending("the client closed", false);
+
+    /** A finish under way, and why: a commit's finals make its item; a clear's are dropped. */
+    private enum Finish { COMMIT, CLEAR }
+
+    private final StreamDriver driver;
+    private final Sink sink;
+    private final String defaultModel;
+    private final Supplier<List<String>> localModels;
+    private final String sessionId = id("sess_");
+
+    /** Changed by updates, on the queue; read by the socket's thread only after its own call returns. */
+    private volatile SessionConfig config = SessionConfig.initial();
+    /** Whether the stream has been asked to open: the socket's thread alone reads and sets it. */
+    private boolean opened;
+
+    private byte[] leftover = new byte[0];
+    /** Finishes asked for and not yet done, oldest first: the events before the first's end are its own. */
+    private final ArrayDeque<Finish> finishes = new ArrayDeque<>();
+    private String itemId = id("item_");
+    private String previousItemId;
+    /** Where the item's audio starts, in seconds of the stream. */
+    private double itemStart;
+    /** The item's finals so far. */
+    private final List<String> finals = new ArrayList<>();
+    /** The text its deltas have sent. */
+    private String sent = "";
+    /** Whether {@code speech_started} went out for the item, and its {@code speech_stopped} not yet. */
+    private boolean speaking;
+    private boolean awaitingFirstPartial;
+    private double speechStartedAt;
+    /** Where the latest speech stopped, as the detector heard it; NaN once speech starts again. */
+    private double speechEndedAt = Double.NaN;
+
+    /**
+     * @param defaultModel the configured transcription model: OpenAI's model names mean it, and so does no name
+     * @param meter        served once its stream opens, not before nor if the engine refuses it; its audio counted
+     *                     once, as it ends
+     */
+    public RealtimeSession(VoiceEngines engines, String defaultModel, Sink sink, Stats stats, LongSupplier nanos,
+            Usage.Meter meter) {
+        this(engines, defaultModel, sink, stats, nanos, Thread::startVirtualThread, meter, Timers.IDLE);
+    }
+
+    /**
+     * @param events    runs the queue: {@code Runnable::run} makes a test step by step
+     * @param idleClock where its idle checks are scheduled
+     */
+    RealtimeSession(VoiceEngines engines, String defaultModel, Sink sink, Stats stats, LongSupplier nanos,
+            Executor events, Usage.Meter meter, ScheduledExecutorService idleClock) {
+        this.sink = Objects.requireNonNull(sink, "sink");
+        this.defaultModel = Objects.requireNonNull(defaultModel, "defaultModel");
+        this.localModels = () -> localModels(engines);
+        this.driver = new StreamDriver(LOG, engines, defaultModel, SessionConfig.PCM_RATE, sink, stats,
+                "realtime.stream", nanos, events, meter, idleClock, IDLE_REASON);
+    }
+
+    /** The ids of the models here that transcribe: a local id names one of them. */
+    static List<String> localModels(VoiceEngines engines) {
+        return engines.models().stream().filter(m -> m.kinds().contains(VoiceModel.Kind.TRANSCRIPTION))
+                .map(VoiceModel::id).toList();
+    }
+
+    /** Says the session is there: {@code session.created}, as OpenAI's first event. */
+    @Override
+    public void open() { driver.post(() -> send(sessionEvent("session.created"))); }
+
+    /** OpenAI's protocol is JSON text alone: a binary message is answered with an {@code error}. */
+    @Override
+    public void binary(ByteBuffer data) {
+        driver.fromClient(() -> error(Refusal.invalid("invalid_message", "messages are JSON text: send audio as "
+                + "base64 in input_audio_buffer.append", null), null));
+    }
+
+    /**
+     * A client event. The first {@code input_audio_buffer.append} opens the engine's stream, with the session as it
+     * stands, here on the socket's thread, before the event is queued: opening waits on the queue, so it can't be
+     * done from it.
+     */
+    @Override
+    public void text(String message) {
+        JsonNode event;
+        try {
+            event = Reply.JSON.readTree(message);
+        } catch (RuntimeException e) {
+            event = null;
+        }
+        if (event == null || !event.isObject()) {
+            driver.fromClient(() -> error(Refusal.invalid("invalid_json", "an event must be a JSON object with a type",
+                    null), null));
+            return;
+        }
+        String type = event.path("type").asString("");
+        if (!opened && type.equals("input_audio_buffer.append")) {
+            opened = true;
+            SessionConfig c = config;
+            driver.open(c.engineModel != null ? c.engineModel : defaultModel, new ListenOptions(SessionConfig.PCM_RATE,
+                    c.engineLanguage(), c.vocabulary(), c.endpointingMs(), true), new Events());
+        }
+        JsonNode e = event;
+        driver.fromClient(() -> onEvent(type, e));
+    }
+
+    /** Closes the socket as idle, once the client has sent nothing for {@link StreamDriver#IDLE} while it listens. */
+    void checkIdle() { driver.checkIdle(); }
+
+    /** The client went away: stop transcribing. */
+    @Override
+    public void closed() { driver.clientGone(state -> GONE); }
+
+    private void onEvent(String type, JsonNode event) {
+        if (driver.state() == StreamDriver.State.ENDED) return;
+        JsonNode id = event.path("event_id");
+        String eventId = id.isString() ? id.asString() : null;
+        try {
+            switch (type) {
+                case "session.update", "transcription_session.update" -> update(event);
+                case "input_audio_buffer.append" -> append(event);
+                case "input_audio_buffer.commit" -> commit();
+                case "input_audio_buffer.clear" -> clear();
+                default -> throw Refusal.invalid("unknown_event", "event type \"" + SessionConfig.abbreviate(type)
+                        + "\" isn't served: a transcription session takes session.update and input_audio_buffer's "
+                        + "append, commit and clear", "type").thrown();
+            }
+        } catch (Refusal.Refused r) {
+            error(r.refusal(), eventId);
+        }
+    }
+
+    private void update(JsonNode event) {
+        JsonNode session = event.path("session");
+        if (session.isMissingNode()) throw Refusal.invalid("missing_required_parameter", "session is missing",
+                "session").thrown();
+        SessionConfig next;
+        try {
+            next = config.update(session, localModels);
+        } catch (EngineException e) {
+            if (e.serverSide()) LOG.log(System.Logger.Level.ERROR, "listing the models failed", e);
+            throw new Refusal(e.serverSide() ? "server_error" : "invalid_request_error", "model_list_failed",
+                    e.clientMessage(), "session.audio.input.transcription.model").thrown();
+        }
+        if (driver.state() != StreamDriver.State.OPENING && !next.sameStream(config))
+            throw Refusal.invalid("session_update_after_audio", "the format, transcription and turn detection can't "
+                    + "change once audio has started: open a new session for new ones", "session").thrown();
+        config = next;
+        send(sessionEvent("session.updated"));
+    }
+
+    private void append(JsonNode event) {
+        JsonNode audio = event.path("audio");
+        if (!audio.isString())
+            throw Refusal.invalid("missing_required_parameter", "audio must be a base64 string", "audio").thrown();
+        byte[] data;
+        try {
+            data = Base64.getDecoder().decode(audio.asString());
+        } catch (IllegalArgumentException e) {
+            throw Refusal.invalid("invalid_value", "audio must be base64", "audio").thrown();
+        }
+        if (driver.state() != StreamDriver.State.LISTENING || data.length == 0) return;
+        byte[] bytes = new byte[leftover.length + data.length];
+        System.arraycopy(leftover, 0, bytes, 0, leftover.length);
+        System.arraycopy(data, 0, bytes, leftover.length, data.length);
+        int whole = bytes.length - bytes.length % 2;
+        leftover = Arrays.copyOfRange(bytes, whole, bytes.length);
+        if (whole == 0) return;
+        driver.feed(AudioDecoder.linear16(Arrays.copyOf(bytes, whole), SessionConfig.PCM_RATE, 1).samples());
+    }
+
+    /** Ends the item: the stream finishes all it has heard, and its finals make the transcript. */
+    private void commit() {
+        if (driver.state() != StreamDriver.State.LISTENING || driver.seconds() <= itemStart)
+            throw Refusal.invalid("input_audio_buffer_commit_empty", "the input audio buffer has no audio to commit",
+                    null).thrown();
+        double end = driver.seconds();
+        finishes.addLast(Finish.COMMIT);
+        driver.finish((ok, failure) -> {
+            finishes.pollFirst();
+            if (failure != null) {
+                finishFailed(failure);
+                return;
+            }
+            if (driver.state() == StreamDriver.State.ENDED) return;
+            // A turn the engine ended within the finish has taken this audio already.
+            if (finals.isEmpty() && end <= itemStart) return;
+            complete(end, end);
+        });
+    }
+
+    /** Drops what isn't committed: the stream finishes what it has heard, and the finals that brings are dropped. */
+    private void clear() {
+        if (driver.state() != StreamDriver.State.LISTENING) {
+            send(event("input_audio_buffer.cleared"));
+            return;
+        }
+        double at = driver.seconds();
+        leftover = new byte[0];
+        finishes.addLast(Finish.CLEAR);
+        driver.finish((ok, failure) -> {
+            finishes.pollFirst();
+            if (failure != null) {
+                finishFailed(failure);
+                return;
+            }
+            if (driver.state() == StreamDriver.State.ENDED) return;
+            startItem(at);
+            send(event("input_audio_buffer.cleared"));
+        });
+    }
+
+    /** The engine's events, and its failure, on the queue. */
+    private final class Events implements StreamDriver.Handler {
+        @Override
+        public void event(ListenEvent event) { onEngine(event); }
+
+        @Override
+        public void failed(Throwable error) { tellFailure(error); }
+    }
+
+    private void onEngine(ListenEvent event) {
+        // Within a clear's finish: the audio it is about was cleared.
+        if (finishes.peekFirst() == Finish.CLEAR) return;
+        switch (event) {
+            case ListenEvent.SpeechStarted s -> {
+                awaitingFirstPartial = true;
+                speechStartedAt = s.at();
+                speechEndedAt = Double.NaN;
+                if (config.vad() && !speaking) {
+                    speaking = true;
+                    ObjectNode m = event("input_audio_buffer.speech_started");
+                    m.put("audio_start_ms", ms(s.at()));
+                    m.put("item_id", itemId);
+                    send(m);
+                }
+            }
+            case ListenEvent.Partial p -> {
+                driver.lag("partial_lag", p.end());
+                if (awaitingFirstPartial && !p.text().isBlank()) {
+                    awaitingFirstPartial = false;
+                    driver.lag("speech_to_first_partial", speechStartedAt);
+                }
+                extend(join(finals, p.text()));
+            }
+            case ListenEvent.Final f -> {
+                driver.finalSent(f.end());
+                // A turn's final ends where the endpointing silence did: its lag is timed from where the speech
+                // stopped, before that silence, as a caller waits from then; with no SpeechEnded, from its end.
+                if (f.endOfSpeech())
+                    driver.lag("end_of_speech_to_final", Double.isNaN(speechEndedAt) ? f.end() : speechEndedAt);
+                else
+                    driver.lag("final_lag", f.end());
+                String text = f.transcript().text().strip();
+                if (!text.isEmpty()) finals.add(text);
+                extend(join(finals, ""));
+                if (f.endOfSpeech() && config.vad())
+                    complete(Double.isNaN(speechEndedAt) ? f.end() : speechEndedAt, f.end());
+            }
+            case ListenEvent.SpeechEnded e -> speechEndedAt = e.at();
+            case ListenEvent.Failed f -> throw new IllegalStateException("StreamDriver handles a failure", f.error());
+        }
+    }
+
+    /** Sends the part of {@code hypothesis} past what the item has sent, if it extends it; never takes text back. */
+    private void extend(String hypothesis) {
+        if (hypothesis.length() <= sent.length() || !hypothesis.startsWith(sent)) return;
+        ObjectNode m = event("conversation.item.input_audio_transcription.delta");
+        m.put("item_id", itemId);
+        m.put("content_index", 0);
+        m.put("delta", hypothesis.substring(sent.length()));
+        send(m);
+        sent = hypothesis;
+    }
+
+    /**
+     * Ends the item: {@code speech_stopped} if its speech started, then {@code committed} and {@code completed} with
+     * its finals; the next item starts at {@code end}.
+     *
+     * @param stoppedAt where its speech stopped, in seconds of the stream
+     * @param end       where its audio ends
+     */
+    private void complete(double stoppedAt, double end) {
+        if (speaking) {
+            ObjectNode stopped = event("input_audio_buffer.speech_stopped");
+            stopped.put("audio_end_ms", ms(stoppedAt));
+            stopped.put("item_id", itemId);
+            send(stopped);
+        }
+        ObjectNode committed = event("input_audio_buffer.committed");
+        if (previousItemId == null) committed.putNull("previous_item_id");
+        else committed.put("previous_item_id", previousItemId);
+        committed.put("item_id", itemId);
+        send(committed);
+        ObjectNode completed = event("conversation.item.input_audio_transcription.completed");
+        completed.put("item_id", itemId);
+        completed.put("content_index", 0);
+        completed.put("transcript", join(finals, ""));
+        ObjectNode usage = completed.putObject("usage");
+        usage.put("type", "duration");
+        usage.put("seconds", Math.round(Math.max(0, end - itemStart) * 1000) / 1000.0);
+        send(completed);
+        previousItemId = itemId;
+        startItem(end);
+    }
+
+    /** A new item, its audio from {@code at}, with no text yet. */
+    private void startItem(double at) {
+        itemId = id("item_");
+        itemStart = at;
+        finals.clear();
+        sent = "";
+        speaking = false;
+    }
+
+    /** A finish that failed without the engine's failure ending the stream first: told, then the socket closed. */
+    private void finishFailed(Throwable failure) {
+        if (driver.state() == StreamDriver.State.ENDED) return;
+        LOG.log(System.Logger.Level.ERROR, "the stream failed to finish", failure);
+        tellFailure(failure);
+        driver.end(StreamDriver.SERVER_ERROR, "the stream failed to finish", StreamDriver.Ending.FINISH_FAILED);
+    }
+
+    /**
+     * The stream failed: the item under way, if it has audio, gets {@code failed}, then the session an {@code error};
+     * the socket then closes. An engine's failure is told only in its client message, as everywhere in Mauna.
+     */
+    private void tellFailure(Throwable failure) {
+        boolean clients = failure instanceof EngineException e && !e.serverSide();
+        String message = failure instanceof EngineException e ? e.clientMessage()
+                : "transcription failed; the server's log says why";
+        Refusal r = new Refusal(clients ? "invalid_request_error" : "server_error", "transcription_failed", message,
+                null);
+        if (driver.state() != StreamDriver.State.OPENING && (driver.seconds() > itemStart || !finals.isEmpty())) {
+            ObjectNode m = event("conversation.item.input_audio_transcription.failed");
+            m.put("item_id", itemId);
+            m.put("content_index", 0);
+            ObjectNode err = m.putObject("error");
+            err.put("type", r.type());
+            err.put("code", r.code());
+            err.put("message", r.message());
+            err.putNull("param");
+            send(m);
+        }
+        error(r, null);
+    }
+
+    /** OpenAI's {@code error}: what was refused, and the client's event it answers, if it gave one an id. */
+    private void error(Refusal r, String clientEventId) {
+        ObjectNode m = event("error");
+        ObjectNode err = m.putObject("error");
+        err.put("type", r.type());
+        err.put("code", r.code());
+        err.put("message", r.message());
+        if (r.param() == null) err.putNull("param");
+        else err.put("param", r.param());
+        if (clientEventId == null) err.putNull("event_id");
+        else err.put("event_id", clientEventId);
+        send(m);
+    }
+
+    private ObjectNode sessionEvent(String type) {
+        ObjectNode m = event(type);
+        m.set("session", session(sessionId, config));
+        return m;
+    }
+
+    /** The session, as OpenAI shows a transcription session. */
+    static ObjectNode session(String id, SessionConfig config) {
+        ObjectNode s = Reply.JSON.createObjectNode();
+        s.put("type", "transcription");
+        s.put("object", "realtime.transcription_session");
+        s.put("id", id);
+        s.putObject("audio").set("input", config.audioInput());
+        s.putNull("include");
+        return s;
+    }
+
+    /**
+     * The session a {@code client_secrets} request's {@code session} describes, as {@code session.created} would show
+     * it: a client checks what it asked for. The socket starts from the defaults, whatever the secret said.
+     *
+     * @param session the request's {@code session}, or a missing node for none
+     * @throws IllegalArgumentException for what a {@code session.update} would refuse
+     */
+    public static ObjectNode clientSecretSession(JsonNode session, VoiceEngines engines) {
+        SessionConfig config = SessionConfig.initial();
+        if (!session.isMissingNode() && !session.isNull()) {
+            try {
+                config = config.update(session, () -> localModels(engines));
+            } catch (Refusal.Refused r) {
+                throw new IllegalArgumentException(r.refusal().message()
+                        + (r.refusal().param() == null ? "" : " (" + r.refusal().param() + ")"));
+            }
+        }
+        return session(id("sess_"), config);
+    }
+
+    private static ObjectNode event(String type) {
+        ObjectNode m = Reply.JSON.createObjectNode();
+        m.put("type", type);
+        m.put("event_id", id("event_"));
+        return m;
+    }
+
+    private void send(ObjectNode m) {
+        if (driver.state() == StreamDriver.State.ENDED) return;
+        sink.text(Reply.JSON.writeValueAsString(m));
+    }
+
+    /** Texts joined by single spaces, blanks left out. */
+    private static String join(List<String> texts, String last) {
+        StringBuilder out = new StringBuilder();
+        for (String t : texts) append(out, t);
+        append(out, last.strip());
+        return out.toString();
+    }
+
+    private static void append(StringBuilder out, String t) {
+        if (t.isEmpty()) return;
+        if (!out.isEmpty()) out.append(' ');
+        out.append(t);
+    }
+
+    private static long ms(double seconds) { return Math.round(seconds * 1000); }
+
+    private static final char[] ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".toCharArray();
+
+    /** A unique id, in OpenAI's style: the prefix, then 22 letters and digits (131 bits). Not a secret. */
+    static String id(String prefix) {
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        StringBuilder out = new StringBuilder(prefix);
+        for (int i = 0; i < 22; i++) out.append(ALPHABET[r.nextInt(ALPHABET.length)]);
+        return out.toString();
+    }
+}
