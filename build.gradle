@@ -15,6 +15,22 @@ plugins {
 
 repositories { mavenCentral() }
 
+// ./gradlew resolveDependencies: downloads every external dependency of every resolvable configuration (the plugins
+// resolve when the build configures). scripts/gradle-fetch.sh runs it, with spotlessCheck for the formatter, so CI and
+// the release workflow fetch from Central in one step that backs off when refused, and the release's publish and
+// verify-central jobs, after the approval, restore what it fetched before (#12). Project dependencies and files are
+// skipped: they are built, not downloaded.
+def external = files({
+    configurations.findAll { it.canBeResolved }.collect { c ->
+        c.incoming.artifactView { componentFilter { it instanceof ModuleComponentIdentifier } }.files
+    }
+})
+tasks.register('resolveDependencies') {
+    group = 'build setup'
+    description = 'Downloads every external dependency, for a build that then runs from the cache'
+    doLast { logger.lifecycle("${path}: ${external.files.size()} files") }
+}
+
 // Built with JDK 25, compiled for 22: the release Fornax4j's jars target, so Mauna also loads as a plugin into a
 // Fornax4j server running on any JDK it supports. Virtual threads are final from 21.
 java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }

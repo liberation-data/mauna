@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# gradle-fetch.sh: a refused fetch is tried again and says what the server answered; one refused every time fails.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+d=$(mktemp -d); trap 'rm -rf "${d:?}"' EXIT
+fail() { echo "FAILED: $*"; exit 1; }
+
+# A Gradle refused by Central until its third run, as a runner is now and then.
+cat > "$d/gradlew" <<STUB
+#!/usr/bin/env bash
+n=\$(( \$(cat "$d/runs" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$d/runs"
+echo "args: \$*"
+if [ "\$n" -lt 3 ]; then
+    echo "Could not GET 'https://repo.maven.apache.org/maven2/x.pom'. Received status code 429 from server: Too Many Requests"
+    exit 1
+fi
+echo "> Task :resolveDependencies"; echo ":resolveDependencies: 42 files"; echo "BUILD SUCCESSFUL"
+STUB
+chmod +x "$d/gradlew"
+
+out=$(GRADLE_FETCH_GRADLEW="$d/gradlew" GRADLE_FETCH_FIRST_WAIT=0 "$here/gradle-fetch.sh" -PextraArg) || fail "it failed: $out"
+[ "$(cat "$d/runs")" = 3 ] || fail "it ran Gradle $(cat "$d/runs") times, not 3"
+grep -q 'Fetched on try 3' <<<"$out" || fail "it didn't say which try fetched: $out"
+grep -q 'status code 429' <<<"$out" || fail "it didn't show what the server answered: $out"
+grep -q ':resolveDependencies: 42 files' <<<"$out" || fail "it didn't show the fetch: $out"
+grep -q 'Try 1 failed; trying again in 0 s' <<<"$out" || fail "it didn't say it was trying again: $out"
+
+# Refused every time: it gives up after its tries, saying so.
+rm -f "$d/runs"
+sed -i 's/-lt 3/-lt 1000/' "$d/gradlew"; rm -f "$d/runs"
+if out=$(GRADLE_FETCH_GRADLEW="$d/gradlew" GRADLE_FETCH_FIRST_WAIT=0 GRADLE_FETCH_TRIES=2 "$here/gradle-fetch.sh"); then
+    fail "it passed though every try was refused"
+fi
+[ "$(cat "$d/runs")" = 2 ] || fail "it ran Gradle $(cat "$d/runs") times, not 2"
+grep -q "couldn't fetch the build's dependencies in 2 tries" <<<"$out" || fail "it didn't say it gave up: $out"
+# A failure that isn't a download's (a file to format) isn't tried again.
+cat > "$d/gradlew" <<STUB
+#!/usr/bin/env bash
+n=\$(( \$(cat "$d/runs" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$d/runs"
+echo "> Task :spotlessJavaCheck FAILED"; echo "The following files had format violations"; exit 1
+STUB
+rm -f "$d/runs"
+if out=$(GRADLE_FETCH_GRADLEW="$d/gradlew" GRADLE_FETCH_FIRST_WAIT=0 "$here/gradle-fetch.sh"); then fail "it passed a failed build"; fi
+[ "$(cat "$d/runs")" = 1 ] || fail "it tried a format failure $(cat "$d/runs") times, not once"
+grep -q "not for a download" <<<"$out" || fail "it didn't say the failure wasn't a download's: $out"
+echo "gradle-fetch.sh: OK"

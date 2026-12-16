@@ -18,6 +18,10 @@
   gives voices a spelling for words they say wrong, `Mauna=Mau-na` by default, set with `MAUNA_SPEAK_PRONOUNCE`
   (`word=spelling` pairs, or `none`). Only what the voice is given changes: a request's text, and its character count,
   are as the client sent them ([#27](https://github.com/liberation-data/mauna/issues/27)).
+- CI and the release workflow fetch the build's dependencies from Maven Central in one step that tries a refused
+  download again on the same host, 30, 60 and 120 s apart, and says what Central answered. The release fetches them
+  before the approval, so `publish` and `verify-central` download nothing after it (RELEASING.md)
+  ([#12](https://github.com/liberation-data/mauna/issues/12)).
 - A live stream's summary in the log now says how the stream ended: by `CloseStream`, by the client closing (before or
   after `CloseStream`), as idle, or by a failure. A stream stopped before it finished also says how much of its audio
   came after its last final, so a stream with no finals explains itself
