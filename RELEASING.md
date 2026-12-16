@@ -47,4 +47,5 @@ apart, and shows what the server answered; it never turns to another host or a m
 them before the approval, into a cache kept for the run, and checks the cache is there. `publish` and
 `verify-central` restore it, so after the approval they download nothing (`verify-central` builds `--offline`). If
 `gradle-deps` fails, rerun it: that costs no approval. If `publish` fails because the cache is missing, rerun
-`gradle-deps` and then `publish`: the cache is keyed on the run, so a rerun finds it.
+`gradle-deps`: GitHub runs `publish` again after it, for a new approval, and the cache being keyed on the run, it
+finds it.

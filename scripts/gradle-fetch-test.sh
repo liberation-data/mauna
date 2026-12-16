@@ -9,7 +9,7 @@ fail() { echo "FAILED: $*"; exit 1; }
 cat > "$d/gradlew" <<STUB
 #!/usr/bin/env bash
 n=\$(( \$(cat "$d/runs" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$d/runs"
-echo "args: \$*"
+echo "\$*" > "$d/args"
 if [ "\$n" -lt 3 ]; then
     echo "Could not GET 'https://repo.maven.apache.org/maven2/x.pom'. Received status code 429 from server: Too Many Requests"
     exit 1
@@ -24,15 +24,17 @@ grep -q 'Fetched on try 3' <<<"$out" || fail "it didn't say which try fetched: $
 grep -q 'status code 429' <<<"$out" || fail "it didn't show what the server answered: $out"
 grep -q ':resolveDependencies: 42 files' <<<"$out" || fail "it didn't show the fetch: $out"
 grep -q 'Try 1 failed; trying again in 0 s' <<<"$out" || fail "it didn't say it was trying again: $out"
+grep -q -- '-PextraArg' "$d/args" || fail "it didn't pass its arguments to Gradle: $(cat "$d/args")"
 
 # Refused every time: it gives up after its tries, saying so.
 rm -f "$d/runs"
 sed -i 's/-lt 3/-lt 1000/' "$d/gradlew"; rm -f "$d/runs"
-if out=$(GRADLE_FETCH_GRADLEW="$d/gradlew" GRADLE_FETCH_FIRST_WAIT=0 GRADLE_FETCH_TRIES=2 "$here/gradle-fetch.sh"); then
+if out=$(GRADLE_FETCH_GRADLEW="$d/gradlew" GRADLE_FETCH_FIRST_WAIT=1 GRADLE_FETCH_TRIES=3 "$here/gradle-fetch.sh"); then
     fail "it passed though every try was refused"
 fi
-[ "$(cat "$d/runs")" = 2 ] || fail "it ran Gradle $(cat "$d/runs") times, not 2"
-grep -q "couldn't fetch the build's dependencies in 2 tries" <<<"$out" || fail "it didn't say it gave up: $out"
+[ "$(cat "$d/runs")" = 3 ] || fail "it ran Gradle $(cat "$d/runs") times, not 3"
+grep -q 'Try 2 failed; trying again in 2 s' <<<"$out" || fail "it didn't double its wait: $out"
+grep -q "couldn't fetch the build's dependencies in 3 tries" <<<"$out" || fail "it didn't say it gave up: $out"
 # A connection that timed out is a download's failure too: tried again.
 cat > "$d/gradlew" <<STUB
 #!/usr/bin/env bash
