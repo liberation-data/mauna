@@ -169,6 +169,88 @@ class StreamDriverTest {
         assertTrue(stream().closed());
     }
 
+    /** A protocol that records what it was told of a failure, and whether the socket was still open then. */
+    private final class Telling implements StreamDriver.Handler {
+        final List<Throwable> told = new ArrayList<>();
+        final List<Integer> closeCodeWhenTold = new ArrayList<>();
+        final List<StreamDriver.State> stateWhenTold = new ArrayList<>();
+        StreamDriver driver;
+
+        @Override public void event(ListenEvent event) { handled.add(event); }
+
+        @Override public void failed(Throwable error) {
+            told.add(error);
+            closeCodeWhenTold.add(sink.code);
+            stateWhenTold.add(driver.state());
+        }
+    }
+
+    @Test
+    void aFailedStreamTellsTheProtocolOnceBeforeTheSocketCloses() {
+        StreamDriver d = driver();
+        Telling t = new Telling();
+        t.driver = d;
+        d.open(OPTIONS, t);
+        IllegalStateException cause = new IllegalStateException("fell behind");
+        thrownLogged(LOG_NAME, () -> stream().emit(new ListenEvent.Failed(cause)));
+        assertEquals(List.of(cause), t.told);
+        assertEquals(List.of(-1), t.closeCodeWhenTold, "told while the socket was open, so it can still send");
+        assertEquals(List.of(StreamDriver.State.LISTENING), t.stateWhenTold);
+        assertEquals(StreamDriver.SERVER_ERROR, sink.code);
+        stream().emit(new ListenEvent.Failed(cause));
+        assertEquals(1, t.told.size(), "once");
+    }
+
+    @Test
+    void aStreamThatFailsToOpenTellsTheProtocolBeforeTheSocketCloses() {
+        EngineException refusal = new EngineException(EngineException.Reason.UNSUPPORTED, "no listen", "no streaming",
+                null);
+        engines.failingToListen(refusal);
+        StreamDriver d = driver();
+        Telling t = new Telling();
+        t.driver = d;
+        d.open(OPTIONS, t);
+        assertEquals(List.of(refusal), t.told);
+        assertEquals(List.of(-1), t.closeCodeWhenTold);
+        assertEquals("no streaming", sink.reason);
+    }
+
+    @Test
+    void aProtocolThatThrowsWhenToldStillHasItsSocketClosed() {
+        StreamDriver d = driver();
+        d.open(OPTIONS, new StreamDriver.Handler() {
+            @Override public void event(ListenEvent event) {}
+            @Override public void failed(Throwable error) { throw new IllegalStateException("can't send"); }
+        });
+        List<Throwable> logged = thrownLogged(LOG_NAME,
+                () -> stream().emit(new ListenEvent.Failed(new IllegalStateException("fell behind"))));
+        assertEquals(2, logged.size(), "the failure, and the telling's: " + logged);
+        assertEquals(StreamDriver.SERVER_ERROR, sink.code);
+        assertEquals(StreamDriver.State.ENDED, d.state());
+        assertTrue(stream().closed());
+    }
+
+    @Test
+    void aProtocolNotToldOfAFailureNeedsNoHandlerOfItsOwn() {
+        StreamDriver d = opened();   // handled::add: a lambda, with failed() left as it is
+        thrownLogged(LOG_NAME, () -> stream().emit(new ListenEvent.Failed(new IllegalStateException("x"))));
+        assertEquals(StreamDriver.SERVER_ERROR, sink.code);
+        assertEquals(StreamDriver.State.ENDED, d.state());
+    }
+
+    @Test
+    void theModelNamedAtTheOpenIsTheOneStreamedAndSummarised() {
+        FakeVoiceEngines two = new FakeVoiceEngines(List.of(
+                new VoiceModel("whisper", Set.of(VoiceModel.Kind.TRANSCRIPTION), true),
+                new VoiceModel("parakeet", Set.of(VoiceModel.Kind.TRANSCRIPTION), true)));
+        StreamDriver d = new StreamDriver(System.getLogger(LOG_NAME), two, "whisper", 16000, sink, stats,
+                "test.stream", clockNanos::get, queue, meter, idleClock, "idle");
+        d.open("parakeet", OPTIONS, handled::add);
+        assertEquals("parakeet", two.calls().get(0).model());
+        List<String> summaries = summariesLogged(() -> d.end(StreamDriver.NORMAL, "", ASKED));
+        assertTrue(summaries.get(0).startsWith("test.stream parakeet: "), summaries.toString());
+    }
+
     @Test
     void itIsIdleOnlyWhileItListens() {
         StreamDriver d = driver();
