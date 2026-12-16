@@ -181,6 +181,40 @@ describe('a turn', () => {
         expect(chat.requests).toEqual([])
     })
 
+    it('says what went wrong when the reply fails', async () => {
+        const { ear, voice, chat, session } = setup()
+        chat.stream = async function* () {
+            throw new Error('chat: 503 busy')
+        }
+        session.tap()
+        await tick()
+        ear.hear('Hi')
+        await tick()
+        expect(voice.stops).toBe(1)
+        expect(session.current).toMatchObject({
+            phase: 'idle',
+            error: "Couldn't reply: chat: 503 busy. Check that the Fornax4j server is running, then tap Talk to try again.",
+        })
+    })
+
+    it('stops writing the reply when the voice fails, and says so', async () => {
+        const { ear, voice, chat, session } = setup()
+        session.tap()
+        await tick()
+        ear.hear('Hi')
+        await tick()
+        chat.text('Hello. ')
+        await tick()
+        voice.handlers!.onError(new Error('the speak socket closed'))
+        expect(session.current).toMatchObject({
+            phase: 'idle',
+            error: "Couldn't speak: the speak socket closed. Check that Mauna is running, then tap Talk to try again.",
+        })
+        chat.text('Still talking. More')
+        await tick()
+        expect(voice.said).toEqual(['Hello.'])
+    })
+
     it('says what went wrong when listening fails', async () => {
         const { ear, session } = setup()
         session.tap()
@@ -309,6 +343,36 @@ describe('the card', () => {
         await tick()
         await tick()
         expect(session.current.booking.nights).toBe(2)
+    })
+
+    it('says when the card couldn’t be updated', async () => {
+        const { ear, chat, session } = setup()
+        chat.complete = async () => {
+            throw new Error('chat: 500')
+        }
+        session.tap()
+        await tick()
+        ear.hear('Friday.')
+        await tick()
+        chat.text('Lovely.')
+        chat.open.close()
+        await tick()
+        await tick()
+        expect(session.current.error).toBe("Couldn't update the card: chat: 500. It catches up at your next turn.")
+    })
+
+    it('doesn’t fill a new card from the conversation it started over from', async () => {
+        const { ear, chat, session } = setup()
+        chat.bookings.push(JSON.stringify({ latest_line: 'asks for a room', check_in: 'friday', nights: 2, guests: null, room: null, add_ons: [] }))
+        session.tap()
+        await tick()
+        ear.hear('Friday, two nights.')
+        await tick()
+        session.reset()
+        await tick()
+        await tick()
+        expect(session.current.booking.nights).toBeNull()
+        expect(chat.requests).toHaveLength(1)
     })
 
     it('starts over', async () => {

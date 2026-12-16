@@ -202,4 +202,10 @@ describe('a turn of listening', () => {
         expect(t.add(results('Book it.', { is_final: true, from_finalize: true }))).toBe('ended')
         expect(t.final()).toBe('Book it.')
     })
+
+    it('goes on listening after a final from a Finalize it didn’t send', () => {
+        const t = new TurnText()
+        expect(t.add(results('Book', { is_final: true, from_finalize: true }))).toBe('partial')
+        expect(t.add(results('', { is_final: true, from_finalize: true }))).toBe('none')
+    })
 })

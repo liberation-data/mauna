@@ -171,6 +171,7 @@ export class Session {
     }
 
     private async respond(text: string, speechEndedAt: number, turn: number): Promise<void> {
+        const conversation = this.conversation
         const lookUpFirst = !this.conversation.hasLookedUp()
         this.conversation.guest(text)
         // The card follows the guest's words, so it is updated from the conversation up to them, once the reply is
@@ -197,7 +198,8 @@ export class Session {
             },
             onError: (error) => {
                 if (this.reply?.reply !== reply) return
-                this.settle(this.deps.voice.stop())
+                // Stop writing too: what is written after this would be spoken by a voice no one is listening for.
+                this.interrupt()
                 this.set({ error: `Couldn't speak: ${error.message}. Check that Mauna is running, then tap Talk to try again.` })
             },
         })
@@ -216,7 +218,7 @@ export class Session {
                 this.set({ error: `Couldn't reply: ${asError(error).message}. Check that the Fornax4j server is running, then tap Talk to try again.` })
             }
         }
-        this.queueBookingUpdate(heardSoFar)
+        this.queueBookingUpdate(conversation, heardSoFar)
     }
 
     /** Cuts the desk off: the reply stops being written and spoken, and the history keeps what was heard. */
@@ -237,8 +239,8 @@ export class Session {
         this.set({ phase: 'idle', writing: '', turns: [...this.conversation.turns()] })
     }
 
-    private queueBookingUpdate(turns: readonly Turn[]): void {
-        const conversation = this.conversation
+    /** Updates the card from `conversation`'s turns, after any update before it, unless the call has started over. */
+    private queueBookingUpdate(conversation: Conversation, turns: readonly Turn[]): void {
         this.bookingQueue = this.bookingQueue.then(async () => {
             if (conversation !== this.conversation) return
             try {
@@ -250,6 +252,7 @@ export class Session {
                 this.cue('booking', { roomId: booking.roomId, addOnIds: booking.addOnIds, confirmed: booking.confirmed })
                 if (confirmedNow) this.cue('confirmed')
             } catch (error) {
+                if (conversation !== this.conversation) return
                 this.set({ error: `Couldn't update the card: ${asError(error).message}. It catches up at your next turn.` })
             }
         })

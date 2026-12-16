@@ -2,7 +2,7 @@
 // by BOOKING_SCHEMA), and the app checks that against the catalogue and works out the dates and totals itself, so
 // a figure on the card is never the model's arithmetic.
 
-import { ADD_ON_IDS, addOn, ROOM_IDS, room } from './catalogue.ts'
+import { ADD_ON_IDS, addOn, dollars, ROOM_IDS, room } from './catalogue.ts'
 import type { AddOnId, RoomId } from './catalogue.ts'
 
 export interface Booking {
@@ -95,7 +95,7 @@ export function lines(booking: Booking): Line[] {
     const out: Line[] = []
     const r = room(booking.roomId)
     if (r && booking.nights !== null) {
-        out.push({ label: r.name, detail: `${booking.nights} × $${r.nightly.toLocaleString('en-US')}`, amount: r.nightly * booking.nights })
+        out.push({ label: r.name, detail: `${booking.nights} × $${dollars(r.nightly)}`, amount: r.nightly * booking.nights })
     }
     for (const id of booking.addOnIds) {
         const a = addOn(id)

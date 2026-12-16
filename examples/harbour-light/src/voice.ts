@@ -95,10 +95,15 @@ export class MaunaVoice implements Voice {
         this.playback?.stopAll()
         for (const timer of this.timers) clearTimeout(timer)
         this.timers = []
-        if (this.waiting.length > 0) {
-            // Mauna is still speaking some of it: have it drop the rest, and drop what arrives until it says so.
+        if (this.waiting.length > 0 && this.socket) {
+            // Mauna is still speaking some of it: have it drop the rest, and drop what arrives until it says so. A
+            // socket that never opened sends nothing, so there is nothing to wait for.
             this.clearing = true
-            void this.socket?.then((socket) => socket.sendClear({ type: 'Clear' })).catch(() => {})
+            void this.socket
+                .then((socket) => socket.sendClear({ type: 'Clear' }))
+                .catch(() => {
+                    this.clearing = false
+                })
         }
         this.waiting = []
         this.pieces = []
@@ -117,8 +122,13 @@ export class MaunaVoice implements Voice {
             } as never)
             socket.on('message', (message: unknown) => this.onMessage(message))
             socket.on('close', () => {
-                // Opened again for the next piece; a reply in the middle of one fails.
+                // Opened again for the next piece; a reply in the middle of one fails. A Clear sent to it goes
+                // unanswered, and the next socket brings nothing from before it, so stop dropping audio once what
+                // this one sent is through.
                 this.socket = null
+                this.chunks = this.chunks.then(() => {
+                    this.clearing = false
+                })
                 if (this.waiting.length > 0) this.fail(new Error('the speak socket closed'))
             })
             socket.connect()
@@ -134,7 +144,15 @@ export class MaunaVoice implements Voice {
     private onMessage(message: unknown): void {
         if (message instanceof Blob) {
             const reply = this.reply
-            this.chunks = this.chunks.then(async () => this.onAudio(this.samples(new Uint8Array(await message.arrayBuffer())), reply))
+            this.chunks = this.chunks.then(async () => {
+                const bytes = new Uint8Array(await message.arrayBuffer())
+                if (this.clearing || reply !== this.reply) {
+                    // Dropped, and so is any odd byte of it: it isn't half of a sample in what comes next.
+                    this.carry = null
+                    return
+                }
+                this.onAudio(this.samples(bytes), reply)
+            })
             return
         }
         const type = (message as { type?: string })?.type

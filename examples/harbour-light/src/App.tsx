@@ -6,7 +6,7 @@ import '@liberation-data/desk/desk.css'
 import './app.css'
 import { checkOut, lines, total } from './booking.ts'
 import type { Booking } from './booking.ts'
-import { room } from './catalogue.ts'
+import { dollars, room } from './catalogue.ts'
 import { fornaxChat } from './chat.ts'
 import { config, modelNames } from './config.ts'
 import { cueSink } from './cues.ts'
@@ -107,7 +107,7 @@ function useStayAtEnd() {
     return ref
 }
 
-const money = (n: number) => `$${n.toLocaleString('en-US')}`
+const money = (n: number) => `$${dollars(n)}`
 const day = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' })
 
 function BookingCard({ booking }: { readonly booking: Booking }) {
