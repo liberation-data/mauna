@@ -27,6 +27,7 @@ function makeSession(): Session {
             url: config.maunaUrl,
             apiKey: config.maunaKey,
             model: config.voice,
+            speed: config.speed,
             playback: () => webAudioPlayback((output ??= new AudioContext())),
         }),
         chat: fornaxChat(config.fornaxUrl, config.chatModel),
@@ -82,25 +83,27 @@ function FrontDesk({ session, state }: { readonly session: Session; readonly sta
 }
 
 /**
- * Keeps the conversation at its end when its room shrinks, as the card above it grows: the thread follows new
- * messages only while it is at the end, and a shorter box would otherwise leave it short of the end.
+ * Keeps the conversation at its end while the guest hasn't scrolled back. Desk's thread follows a new message, but not
+ * one that grows as it is written or said, nor a box that shrinks as the card above it grows: this follows both.
  */
 function useStayAtEnd() {
     const ref = useRef<HTMLDivElement>(null)
     useEffect(() => {
-        const el = ref.current
-        if (!el) return
+        const scroller = ref.current?.querySelector<HTMLElement>('.desk-thread-scroll')
+        const column = scroller?.querySelector<HTMLElement>('.desk-thread-column')
+        if (!scroller || !column) return
         let atEnd = true
         const onScroll = () => {
-            atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 32
+            atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 32
         }
         const resized = new ResizeObserver(() => {
-            if (atEnd) el.scrollTop = el.scrollHeight
+            if (atEnd) scroller.scrollTop = scroller.scrollHeight
         })
-        el.addEventListener('scroll', onScroll)
-        resized.observe(el)
+        scroller.addEventListener('scroll', onScroll)
+        resized.observe(scroller)
+        resized.observe(column)
         return () => {
-            el.removeEventListener('scroll', onScroll)
+            scroller.removeEventListener('scroll', onScroll)
             resized.disconnect()
         }
     }, [])

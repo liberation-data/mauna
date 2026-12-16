@@ -36,12 +36,15 @@ class FakeSocket {
 }
 
 const sockets: FakeSocket[] = []
+/** What each speak socket was opened with. */
+const opened: Record<string, unknown>[] = []
 
 vi.mock('@deepgram/sdk', () => ({
     DeepgramClient: class {
         speak = {
             v1: {
-                connect: async () => {
+                connect: async (args: Record<string, unknown>) => {
+                    opened.push(args)
                     const socket = new FakeSocket()
                     sockets.push(socket)
                     return socket
@@ -64,9 +67,9 @@ class FakePlayback implements Playback {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-function setup() {
+function setup(speed?: number) {
     const playback = new FakePlayback()
-    const voice = new MaunaVoice({ url: 'http://mauna', apiKey: 'k', model: 'kokoro-af_heart', playback: () => playback })
+    const voice = new MaunaVoice({ url: 'http://mauna', apiKey: 'k', model: 'kokoro-af_heart', speed, playback: () => playback })
     const events: string[] = []
     const handlers: VoiceHandlers = {
         onPieceStart: (piece, index) => events.push(`start ${index} ${piece}`),
@@ -78,9 +81,22 @@ function setup() {
 
 beforeEach(() => {
     sockets.length = 0
+    opened.length = 0
 })
 
 describe('the voice', () => {
+    it('asks Mauna for its pace when it is given one, and for the model\'s own when not', async () => {
+        const fast = setup(1.15)
+        fast.voice.begin(fast.handlers)
+        fast.voice.say('Lovely.')
+        const own = setup()
+        own.voice.begin(own.handlers)
+        own.voice.say('Lovely.')
+        await settle()
+        expect(opened[0]).toMatchObject({ model: 'kokoro-af_heart', speed: 1.15 })
+        expect(opened[1]).not.toHaveProperty('speed')
+    })
+
     it('speaks each piece with a Flush, knows which is playing, and finishes when all are played', async () => {
         const { voice, playback, events, handlers } = setup()
         voice.begin(handlers)

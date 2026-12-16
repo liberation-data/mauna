@@ -8,8 +8,9 @@
 //   CUES_FILE=/tmp/harbour-cues.jsonl LINES=1.wav,2.wav,3.wav,4.wav,5.wav OUT=/tmp/dry-run.mp4 \
 //     CHROMIUM=/path/to/chrome npm run dry-run
 //
-// LINES are the guest's lines, in the script's order, as WAV files. COLOR_SCHEME is light (default) or dark. The
-// clip is muxed with ffmpeg, which must be on the PATH.
+// LINES are the guest's lines, in the script's order, as WAV files. COLOR_SCHEME is light (default) or dark. SPEED
+// is the voice's pace the app was started with (VITE_SPEED, 1.15 by default). The clip is muxed with ffmpeg, which
+// must be on the PATH.
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -21,16 +22,18 @@ import type { Cue } from '../src/cues.ts'
 const APP = process.env.APP_URL ?? 'http://localhost:5173'
 const MAUNA = process.env.MAUNA_URL ?? 'http://localhost:54155'
 const VOICE = process.env.VOICE ?? 'kokoro-af_heart'
+/** The voice's pace, as the app was started with (VITE_SPEED); the app's default is 1.15. */
+const SPEED = Number(process.env.SPEED || 1.15)
 const CUES_FILE = required('CUES_FILE')
 const LINES = required('LINES').split(',')
 const OUT = required('OUT')
 const CHROMIUM = required('CHROMIUM')
 const SCHEME = process.env.COLOR_SCHEME === 'dark' ? 'dark' : 'light'
 /**
- * When the guest cuts in: this long before the suite's piece would end. Kokoro's af_heart says its closing "ha"
- * about 0.6 s before the end of the piece's audio, so 650 cuts in on the laugh.
+ * When the guest cuts in: this long before the suite's piece would end. At its own pace Kokoro's af_heart says its
+ * closing "ha" about 0.6 s before the end of the piece's audio, so 650 ms, shortened by the speed, cuts in on the laugh.
  */
-const CUT_IN_BEFORE_END_MS = Number(process.env.CUT_IN_BEFORE_END_MS ?? 650)
+const CUT_IN_BEFORE_END_MS = Number(process.env.CUT_IN_BEFORE_END_MS || Math.round(650 / SPEED))
 const WORK = join(dirname(OUT), 'harbour-light-dry-run')
 
 function required(name: string): string {
@@ -62,7 +65,7 @@ async function cue(name: string, after: number, timeoutMs = 60000): Promise<Cue>
 
 /** How long the voice takes to say the text, from Mauna's own speak endpoint, in ms. */
 async function spokenLength(text: string): Promise<number> {
-    const response = await fetch(`${MAUNA}/v1/speak?model=${encodeURIComponent(VOICE)}&encoding=linear16&container=none&sample_rate=24000`, {
+    const response = await fetch(`${MAUNA}/v1/speak?model=${encodeURIComponent(VOICE)}&encoding=linear16&container=none&sample_rate=24000&speed=${SPEED}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Token local' },
         body: JSON.stringify({ text }),
@@ -152,15 +155,21 @@ async function say(page: Page, file: string): Promise<{ started: number; ended: 
 const browser = await chromium.launch({
     executablePath: CHROMIUM,
     headless: true,
-    args: ['--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream', '--mute-audio'],
+    args: [
+        '--autoplay-policy=no-user-gesture-required',
+        '--use-fake-ui-for-media-stream',
+        '--mute-audio',
+        // Headless Chromium hands the recorder frames at the page's CSS size unless the scale is forced: forced, they
+        // are drawn at twice that, so the clip is a real 780 x 1688 and not one scaled up.
+        '--force-device-scale-factor=2',
+    ],
 })
 const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
     hasTouch: true,
     colorScheme: SCHEME,
-    // Playwright records at the page's own size; the clip is scaled up to twice that below.
-    recordVideo: { dir: WORK, size: { width: 390, height: 844 } },
+    recordVideo: { dir: WORK, size: { width: 780, height: 1688 } },
 })
 await context.addInitScript(stage)
 const videoStarted = Date.now()
@@ -227,7 +236,6 @@ execFileSync('ffmpeg', [
     '-i', videoFile,
     '-itsoffset', offset.toFixed(3), '-i', audioFile,
     '-map', '0:v', '-map', '1:a',
-    '-vf', 'scale=780:1688:flags=lanczos',
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-r', '30',
     '-c:a', 'aac', '-b:a', '160k',
     '-shortest', OUT,

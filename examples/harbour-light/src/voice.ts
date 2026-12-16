@@ -33,6 +33,7 @@ export interface Playback {
 export class MaunaVoice implements Voice {
     private readonly client: DeepgramClient
     private readonly model: string
+    private readonly speed: number | undefined
     private readonly makePlayback: () => Playback
     private socket: Promise<SpeakSocket> | null = null
     private playback: Playback | null = null
@@ -50,9 +51,11 @@ export class MaunaVoice implements Voice {
     private carry: Uint8Array | null = null
     private reply = 0
 
-    constructor(options: { url: string; apiKey: string; model: string; playback: () => Playback }) {
+    /** `speed` is the voice's pace, 0.7 to 1.5 times its own, as Mauna's speak takes it; left out, its own. */
+    constructor(options: { url: string; apiKey: string; model: string; speed?: number; playback: () => Playback }) {
         this.client = new DeepgramClient({ apiKey: options.apiKey, baseUrl: options.url })
         this.model = options.model
+        this.speed = options.speed
         this.makePlayback = options.playback
     }
 
@@ -118,6 +121,7 @@ export class MaunaVoice implements Voice {
                 model: this.model as never,
                 encoding: 'linear16',
                 sample_rate: SAMPLE_RATE as never,
+                ...(this.speed === undefined ? {} : { speed: this.speed }),
                 reconnectAttempts: 0,
             } as never)
             socket.on('message', (message: unknown) => this.onMessage(message))

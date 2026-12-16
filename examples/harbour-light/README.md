@@ -29,7 +29,7 @@ screen.
 |---|---|---|
 | Hears you | Whisper large-v3-turbo (q5_0, whisper.cpp) | `whisper-large-v3-turbo` |
 | Answers, and keeps the card | Qwen3 4B Instruct 2507 (Q4_K_M) | `qwen3-4b` |
-| Speaks | Kokoro 82M, voice `af_heart` | `kokoro-af_heart` |
+| Speaks | Kokoro 82M, voice `af_heart`, at 1.15 times its pace | `kokoro-af_heart` |
 
 Qwen3 4B was the smallest model tried that kept to the demo's script: 10 runs in 10 with `npm run rehearse`. Qwen3
 0.6B and Qwen2.5 1.5B didn't keep to it, and Ministral 3 3B kept to it 4 runs in 5.
@@ -78,18 +78,23 @@ npm run dev             # http://localhost:5173
 
 Open it at phone size (a browser's device mode) and allow the microphone. The dev server listens on localhost
 only, which is also what lets the page use the microphone; a phone would need HTTPS and the servers' URLs set.
-`VITE_MAUNA_URL`, `VITE_FORNAX_URL`, `VITE_LISTEN_MODEL`, `VITE_CHAT_MODEL`, `VITE_VOICE` and
-`VITE_ENDPOINTING` (the pause that ends a turn, 500 ms by default) change the defaults; see `src/config.ts`. A Mauna
+`VITE_MAUNA_URL`, `VITE_FORNAX_URL`, `VITE_LISTEN_MODEL`, `VITE_CHAT_MODEL`, `VITE_VOICE`, `VITE_SPEED` (the
+voice's pace: Mauna's speak `speed`, 0.7 to 1.5, 1.15 by default) and `VITE_ENDPOINTING` (the pause that ends a
+turn, 500 ms by default) change the defaults; see `src/config.ts`. A Mauna
 with keys wants `VITE_MAUNA_KEY`, best a short-lived token from `/v1/auth/grant`.
 
 ## How fast it is
 
-From the end of the guest's speech to the first sound of the reply: **1.6 to 2.3 s**, over four dry runs of the
-script (20 turns), median 2.0 s. The first turn is the slowest, as it looks the catalogue up first; the shortest
+From the end of the guest's speech to the first sound of the reply: **1.5 to 2.6 s**, over three dry runs of the
+script (15 turns), median 2.2 s. The first turn is the slowest, as it looks the catalogue up first; the shortest
 replies ("I'll take it!", "Book it.") are the quickest. Measured by the dry run below, from the end of each line's
 audio to the moment the reply's first audio played, on an AMD Ryzen AI Max+ 395 laptop (Radeon 8060S, Vulkan), with
 nothing else on the GPU and other work on the CPU (load average about 6 on 32 threads). Of that time, about 0.5 s is
 the pause that ends the turn.
+
+Her pace is Kokoro's own speed setting, which Mauna's speak takes as `speed` and Fornax4j passes to the model, so
+her pitch is untouched. Kokoro shortens speech by less than the factor asked: at 1.15 a long reply takes about 7%
+less time, at 1.3 about 16% less.
 
 ## Tests and checks
 
@@ -114,7 +119,8 @@ starts playing), `presidential` (when a sentence naming the Presidential Suite s
 (`interrupted` if cut off), `booking` and `confirmed`.
 
 `npm run dry-run` uses them: it plays five recorded lines into the app as its microphone in a headless Chromium at
-phone size, cuts in on the suite as she laughs, and writes an MP4 of the screen with both voices. See the top of
+phone size (drawn at twice its size, so the clip is 780 x 1688), cuts in on the suite as she laughs, and writes an
+MP4 of the screen with both voices. See the top of
 `scripts/dry-run.ts` for its settings.
 
 ## Licence

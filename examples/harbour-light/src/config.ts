@@ -13,6 +13,8 @@ export const config = {
     listenModel: env.VITE_LISTEN_MODEL ?? 'whisper-large-v3-turbo',
     chatModel: env.VITE_CHAT_MODEL ?? 'qwen3-4b',
     voice: env.VITE_VOICE ?? 'kokoro-af_heart',
+    /** The voice's pace: 1.15 times Kokoro's own, which is a little slow for a front desk. Mauna takes 0.7 to 1.5. */
+    speed: Number(env.VITE_SPEED || 1.15),
     /** How long a silence ends the guest's turn, in ms. */
     endpointing: Number(env.VITE_ENDPOINTING ?? 500),
     /** Dev only: report timing cues to the dev server (see vite.config.ts). */
