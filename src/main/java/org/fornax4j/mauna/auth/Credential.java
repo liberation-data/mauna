@@ -8,12 +8,27 @@ import java.util.Optional;
 /**
  * A secret a client presented, and how: {@code Token} for a key, {@code Bearer} for a short-lived token, as Deepgram's
  * API has them. A browser can't set headers on a WebSocket, so it offers them as subprotocols instead:
- * {@code ['token', key]} or {@code ['bearer', token]}.
+ * {@code ['token', key]} or {@code ['bearer', token]}; or, on OpenAI's Realtime socket, as OpenAI's browser clients do,
+ * {@code ['realtime', 'openai-insecure-api-key.<token>']}.
  */
 public record Credential(Scheme scheme, String secret) {
 
     /** How the secret was presented. */
-    public enum Scheme { TOKEN, BEARER }
+    public enum Scheme {
+        TOKEN,
+        BEARER,
+        /**
+         * A short-lived token only, never a key: OpenAI's subprotocol form, which a web page sends where anyone using
+         * the page can read it, as its name warns. A key there would outlive the page; a token expires.
+         */
+        TOKEN_ONLY
+    }
+
+    /** What starts a secret offered as a subprotocol in OpenAI's form. */
+    static final String OPENAI_SECRET_PREFIX = "openai-insecure-api-key.";
+
+    /** The subprotocol OpenAI's Realtime clients offer, which the handshake accepts back. */
+    public static final String REALTIME_PROTOCOL = "realtime";
 
     public Credential {
         Objects.requireNonNull(scheme, "scheme");
@@ -44,8 +59,24 @@ public record Credential(Scheme scheme, String secret) {
         return Optional.empty();
     }
 
-    /** The subprotocol name a handshake accepts for it: {@code token} or {@code bearer}. */
-    public String protocol() { return scheme.name().toLowerCase(Locale.ROOT); }
+    /**
+     * OpenAI's Realtime form of the offered subprotocols: {@code openai-insecure-api-key.<secret>}, beside
+     * {@code realtime}, which the handshake accepts back ({@link #protocol()}). Taken as {@link Scheme#TOKEN_ONLY}.
+     */
+    public static Optional<Credential> fromRealtimeSubprotocols(List<String> offered) {
+        int n = OPENAI_SECRET_PREFIX.length();
+        for (String p : offered) {
+            if (!p.regionMatches(true, 0, OPENAI_SECRET_PREFIX, 0, n)) continue;
+            String secret = p.substring(n).strip();
+            if (!secret.isEmpty()) return Optional.of(new Credential(Scheme.TOKEN_ONLY, secret));
+        }
+        return Optional.empty();
+    }
+
+    /** The subprotocol name a handshake accepts for it: {@code token}, {@code bearer} or {@code realtime}. */
+    public String protocol() {
+        return scheme == Scheme.TOKEN_ONLY ? REALTIME_PROTOCOL : scheme.name().toLowerCase(Locale.ROOT);
+    }
 
     private static Scheme scheme(String s) {
         return switch (s.strip().toLowerCase(Locale.ROOT)) {

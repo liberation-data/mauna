@@ -44,6 +44,8 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
     private final Function<Sink, Protocol> protocols;
     private final Duration idle;
     private final Duration whileWriting;
+    /** The longest text message it takes, in bytes, or 0 for the server's. */
+    private final long maxText;
     /** Audio writes not yet done; guarded by itself, so the idle limit is set in the order writes start and end. */
     private final int[] writing = {0};
     private final String failure;
@@ -77,6 +79,19 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
      */
     ProtocolSocket(Function<Sink, Protocol> protocols, String failure, Access access, Connections connections,
             Duration idle, Duration whileWriting, Runnable slot) {
+        this(protocols, failure, access, connections, idle, whileWriting, slot, 0);
+    }
+
+    /**
+     * As above, with a limit of its own on a text message, for a protocol that sends audio as text (OpenAI's, in
+     * base64), rather than the server's, which suits control messages.
+     *
+     * @param maxText the longest text message it takes, in bytes, or 0 for the server's limit
+     */
+    ProtocolSocket(Function<Sink, Protocol> protocols, String failure, Access access, Connections connections,
+            Duration idle, Duration whileWriting, Runnable slot, long maxText) {
+        if (maxText < 0) throw new IllegalArgumentException("maxText must be 0 or more, not " + maxText);
+        this.maxText = maxText;
         this.slot = slot;
         this.idle = idle;
         this.whileWriting = whileWriting;
@@ -90,6 +105,7 @@ public final class ProtocolSocket implements Session.Listener.AutoDemanding {
     public void onWebSocketOpen(Session session) {
         this.session = session;
         if (idle != null) session.setIdleTimeout(idle);
+        if (maxText > 0) session.setMaxTextMessageSize(maxText);
         try {
             protocol = protocols.apply(new Sink() {
                 @Override

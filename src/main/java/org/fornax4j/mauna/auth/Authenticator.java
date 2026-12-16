@@ -12,7 +12,7 @@ import java.util.function.BooleanSupplier;
  * Turns a presented credential into who's calling. With no key configured, Mauna listens on loopback only and
  * everyone is {@link Principal#ANONYMOUS}; with keys, a {@code Token} must be a key (the master's, {@link KeyCheck}, or
  * a per-user one, {@link KeyStore}) and a {@code Bearer} a token this server minted ({@link AccessTokens}), or a key,
- * as Mauna accepted before tokens.
+ * as Mauna accepted before tokens. A {@link Credential.Scheme#TOKEN_ONLY} must be a token.
  */
 public final class Authenticator {
 
@@ -57,6 +57,7 @@ public final class Authenticator {
         return switch (c.scheme()) {
             case TOKEN -> keyHolder(c.secret());
             case BEARER -> tokens.verify(c.secret()).flatMap(this::withItsKey).or(() -> keyHolder(c.secret()));
+            case TOKEN_ONLY -> tokens.verify(c.secret()).flatMap(this::withItsKey);
         };
     }
 

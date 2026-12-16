@@ -1,8 +1,8 @@
 # Compatibility
 
-Mauna answers a subset of Deepgram's API, in Deepgram's own shapes, so a Deepgram client can use it by changing only its base URL and key. This page says which subset.
+Mauna answers a subset of Deepgram's API, in Deepgram's own shapes, so a Deepgram client can use it by changing only its base URL and key. Its `/v1/realtime` socket is compatible with OpenAI's Realtime API as a transcription session ([below](#realtime-transcription-the-v1realtime-websocket)). This page says which subsets.
 
-Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram is a trademark of its owner.
+Mauna is a Liberation Data project. It is not affiliated with Deepgram or OpenAI; their names are trademarks of their owners.
 
 ## How it is checked
 
@@ -82,11 +82,72 @@ Parameters Deepgram takes that Mauna doesn't act on are accepted and ignored, as
 - **More than 500 characters of `keyterm`s.** Deepgram takes more. Mauna gives the model the first terms that fit 500 characters, and leaves the rest out.
 - **The `message` of a listen socket's `Error`.** Deepgram echoes the whole message it couldn't read. Mauna echoes the first 32 characters, so an error can't be made to carry much of a client's text back.
 
+## Realtime transcription: the `/v1/realtime` WebSocket
+
+`/v1/realtime` is compatible with OpenAI's Realtime API as a transcription session: speech in, its transcript out, turn by turn, with the same events. It is served by Mauna's own models, as `/v1/listen` is; nothing is sent to OpenAI. A client written for OpenAI's API changes its base URL and its key.
+
+It is built from OpenAI's published API reference. OpenAI's own SDKs aren't run against it yet.
+
+**Authentication.**
+- **`Authorization: Bearer <key or token>`**, as on every route: a key, or a short-lived token.
+- **In a browser**, which can't set headers on a WebSocket, OpenAI's subprotocols: `realtime, openai-insecure-api-key.<token>`. Only a short-lived token is taken there, never a key: the page holds it where anyone using the page can read it, as the name warns. A key there is refused with 401. The handshake accepts `realtime` back, as a browser needs.
+- **Short-lived tokens:** `POST /v1/realtime/client_secrets` mints one as `POST /v1/auth/grant` does, under the same rules (a key mints; a token can't mint another), answered in OpenAI's shape: `value` (the token), `expires_at` (Unix seconds) and `session`, the session its optional body's `session` describes, as `session.created` would show it. Its life is `expires_after.seconds`, 1 to 3600, 30 by default, as `ttl_seconds` is for a grant. A body Mauna can't serve (another session type, μ-law, a model that isn't here) is refused with a 400.
+- **Keys, socket limits and usage** are those of `/v1/listen`: a key needs the `listen` scope, its sockets count against the same limit, and its audio is counted as hours transcribed, under the endpoint `realtime`.
+
+**The session.** Every `/v1/realtime` socket is a transcription session, whatever its `intent`; its `model` query parameter, OpenAI's conversation model, is ignored. A `session.update` whose `session.type` is anything but `transcription` gets an `error` (`unsupported_session_type`), and the socket stays open.
+
+**Client events.**
+
+| Event | Here |
+|---|---|
+| `session.update` | Answered with `session.updated`, showing the whole session. Fields it doesn't send keep their values. The GA fields under `session.audio.input` are read, and the beta's at the session's top level too (`input_audio_format`, `input_audio_transcription`, `turn_detection`, `input_audio_noise_reduction`); where both are sent, the GA one wins. `transcription_session.update`, the beta's name for it, is taken the same way. |
+| `input_audio_buffer.append` | `audio` is base64 PCM: 16-bit little-endian, mono, 24 kHz, up to about 30 s of it in one event (2 MiB of base64; see Known differences). The first one starts transcribing. |
+| `input_audio_buffer.commit` | Ends the turn now: its transcript is everything heard since the last turn ended. With nothing to commit, an `error` (`input_audio_buffer_commit_empty`). |
+| `input_audio_buffer.clear` | Drops the turn under way: what the stream had made of it is discarded, and `input_audio_buffer.cleared` follows. |
+| Anything else | An `error` (`invalid_request_error`) with the event's `event_id`, and the socket stays open: conversation and response events among them. A binary message gets an `error` too: the protocol is JSON text. |
+
+**Session settings.**
+- **`audio.input.format`:** `{"type": "audio/pcm", "rate": 24000}`, the default. `audio/pcmu` and `audio/pcma` (`g711_ulaw`, `g711_alaw`) are refused with an `error` for now (`unsupported_audio_format`).
+- **`audio.input.transcription.model`:** OpenAI's names (`gpt-4o-transcribe`, `gpt-4o-mini-transcribe`, `whisper-1`, and any `gpt-4o…-transcribe…`) mean the configured model (`MAUNA_LISTEN_MODEL`), as `nova-3` does on `/v1/listen`. A local model's id is used as given. Any other name gets an `error` that lists the local models. The session shows the name as sent.
+- **`language`** goes to the model without its region (`en-US` is `en`). With none, the model detects the language.
+- **`prompt`** is the model's vocabulary, as `keyterm` is on `/v1/listen`: its words, in order, each once, as many as fit 500 characters.
+- **`turn_detection`:** `server_vad` (the default) ends a turn after `silence_duration_ms` of silence, 500 by default. `semantic_vad` is taken as `server_vad` with 500 ms. `null` is manual turns: a turn ends only at `input_audio_buffer.commit`.
+- **Accepted and ignored:** `noise_reduction`, `semantic_vad`'s `eagerness`, and `server_vad`'s `threshold` and `prefix_padding_ms`. They are shown back as sent.
+- **Once audio has started,** the format, transcription and turn detection can't change: an update that changes them gets an `error` (`session_update_after_audio`) and changes nothing. Noise reduction may still change.
+
+**Server events.** Each has an `event_id` of its own.
+
+| Event | When |
+|---|---|
+| `session.created` | As the socket opens: the session's `id`, `type: "transcription"`, `object: "realtime.transcription_session"`, `audio.input` and `include: null`. |
+| `session.updated` | After each update taken. |
+| `input_audio_buffer.speech_started` | The model heard speech start (with turn detection on): `audio_start_ms`, `item_id`. |
+| `conversation.item.input_audio_transcription.delta` | Text as it is heard: `item_id`, `content_index: 0`, `delta`. |
+| `input_audio_buffer.speech_stopped` | The turn ended on silence: `audio_end_ms`, where the speech stopped, and `item_id`. |
+| `input_audio_buffer.committed` | The turn ended: `previous_item_id`, `item_id`. |
+| `conversation.item.input_audio_transcription.completed` | The turn's whole transcript: `item_id`, `content_index: 0`, `transcript`, `usage` (`{"type": "duration", "seconds": …}`). |
+| `input_audio_buffer.cleared` | After a clear. |
+| `conversation.item.input_audio_transcription.failed`, then `error` | The model failed: the item under way fails, and the socket closes with 1011. A model that can't transcribe live sends `error` and closes the same way at the first audio. |
+| `error` | `error: {type, code, message, param, event_id}`, the last the client's event it answers. |
+
+Times in `audio_start_ms` and `audio_end_ms` are milliseconds of audio sent, whatever the pace it is sent at. Each turn is an item, with an id of its own.
+
+**Deltas only add.** Mauna's models revise their guesses as they hear more, and may rewrite earlier words. OpenAI's deltas only ever add text, so a delta is sent only for text that extends what the item has sent already; a guess that rewrites it sends nothing until a later one extends it again. `completed` always has the whole transcript, which is the one to keep.
+
+**Known differences.**
+- **`client_secrets` doesn't keep the session.** OpenAI's secret carries the session it was minted with. Mauna's token is the same as a grant's: the socket starts from the defaults, and the client sends its `session.update` there.
+- **Idle sockets.** A socket that has started transcribing and sends no event for 10 minutes is closed with 1011 (`no audio or event within the timeout`); one that hasn't started, after 10 minutes and 5 seconds with no traffic. That leaves a push-to-talk client (`turn_detection: null`) minutes between turns, while a socket left behind still gives back its stream.
+- **Event size.** OpenAI allows 15 MiB of audio in one `input_audio_buffer.append`. Mauna takes up to about 30 s of audio in one (2 MiB of base64, 1.5 MiB of PCM), which live clients, sending a fraction of a second per event, stay far under; a larger message closes the socket with 1009 (message too big), and none of its audio is transcribed. The limit keeps the memory each socket holds while it reads an append small. Any other event is at most 64 KiB, as a control message on Mauna's other sockets, or it gets an `error` (`event_too_large`).
+- **`usage`** is the turn's audio in seconds. OpenAI's token counts aren't given.
+- **No logprobs**, and `include` is always null.
+
 ## Not supported yet
 
 | What | Issue |
 |---|---|
 | Compressed audio for pre-recorded transcription (MP3, Opus, FLAC) | #54 |
+| μ-law and A-law audio on `/v1/realtime` | #2 |
+| Realtime speech to speech: conversations and responses | #2 |
 
 ## Not planned
 

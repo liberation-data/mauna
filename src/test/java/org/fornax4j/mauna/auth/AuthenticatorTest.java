@@ -50,6 +50,16 @@ class AuthenticatorTest {
     }
 
     @Test
+    void aTokenOnlyCredentialTakesATokenAndNeverAKey() {
+        AccessTokens tokens = new AccessTokens(InstantSource.system());
+        Authenticator auth = new Authenticator(KeyCheck.master("sekrit"), tokens);
+        String token = auth.grant(access(auth, "Token sekrit"), Duration.ofMinutes(1));
+        assertTrue(auth.authenticate(Optional.of(new Credential(Credential.Scheme.TOKEN_ONLY, token))).isPresent());
+        assertTrue(auth.authenticate(Optional.of(new Credential(Credential.Scheme.TOKEN_ONLY, "sekrit"))).isEmpty());
+        assertTrue(auth.authenticate(Optional.of(new Credential(Credential.Scheme.TOKEN_ONLY, "nonsense"))).isEmpty());
+    }
+
+    @Test
     void aTokenMintedWithAKeyChecksKeyDiesWithTheKeyAndShutsWhatItOpened() {
         Set<String> accepted = ConcurrentHashMap.newKeySet();
         accepted.add("server-key");

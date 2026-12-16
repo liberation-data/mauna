@@ -47,7 +47,7 @@ public final class StreamDriver {
     /** The server couldn't go on: the engine failed. */
     public static final int SERVER_ERROR = 1011;
 
-    /** How long a socket may go with no audio and no message, while it listens, before it is closed. */
+    /** How long a socket may go with no audio and no message, while it listens, before it is closed: by default. */
     public static final Duration IDLE = Duration.ofSeconds(10);
 
     /** The most arrival times it keeps. */
@@ -60,6 +60,17 @@ public final class StreamDriver {
     public interface Handler {
         /** An engine event other than {@link ListenEvent.Failed}, which ends the stream here. */
         void event(ListenEvent event);
+
+        /**
+         * The stream failed to open, or failed once open (the engine's {@link ListenEvent.Failed}, or an event that
+         * threw): told once, on the queue, just before the socket closes, so a protocol whose clients read a failure
+         * from a message rather than the close (OpenAI's {@code error}) can send one. What it throws is logged, and
+         * the socket closes all the same. Nothing by default: Deepgram's clients read the close.
+         *
+         * @param error the engine's failure; an {@link EngineException}'s {@link EngineException#clientMessage()} is
+         *              what its client may be told, and nothing else of it
+         */
+        default void failed(Throwable error) {}
     }
 
     /**
@@ -95,7 +106,8 @@ public final class StreamDriver {
 
     private final System.Logger log;
     private final VoiceEngines engines;
-    private final String model;
+    /** The model its stats and summary name: the one given, or the one {@link #open} named. */
+    private String model;
     private final int sampleRate;
     private final Sink sink;
     private final Stats stats;
@@ -105,6 +117,7 @@ public final class StreamDriver {
     private final Serial events;
     private final ScheduledExecutorService idleClock;
     private final String idleReason;
+    private final Duration idle;
     private final long opened;
 
     private Handler handler;
@@ -122,7 +135,8 @@ public final class StreamDriver {
 
     /**
      * @param log        where its failures are logged: the protocol's own logger, so a log's settings name the protocol
-     * @param model      the engine's model it streams with, which its stats and summary name
+     * @param model      the engine's model it streams with, which its stats and summary name, unless {@link #open}
+     *                   names another
      * @param sampleRate the rate of the audio it is fed, which the engine is told
      * @param sink       where the socket is closed as the stream ends; the protocol sends its own messages to it
      * @param statsName  what its stats and summary are filed under ({@code listen.stream})
@@ -135,6 +149,18 @@ public final class StreamDriver {
     public StreamDriver(System.Logger log, VoiceEngines engines, String model, int sampleRate, Sink sink, Stats stats,
             String statsName, LongSupplier nanos, Executor events, Usage.Meter meter, ScheduledExecutorService idleClock,
             String idleReason) {
+        this(log, engines, model, sampleRate, sink, stats, statsName, nanos, events, meter, idleClock, idleReason, IDLE);
+    }
+
+    /**
+     * As above, with an idle limit of its own rather than {@link #IDLE}: a protocol whose clients may pause longer
+     * between messages (OpenAI's, with push to talk) waits longer before it closes the socket.
+     *
+     * @param idle how long it may go with no audio and no message, while it listens, before it closes the socket
+     */
+    public StreamDriver(System.Logger log, VoiceEngines engines, String model, int sampleRate, Sink sink, Stats stats,
+            String statsName, LongSupplier nanos, Executor events, Usage.Meter meter, ScheduledExecutorService idleClock,
+            String idleReason, Duration idle) {
         this.log = Objects.requireNonNull(log, "log");
         this.engines = Objects.requireNonNull(engines, "engines");
         this.model = Objects.requireNonNull(model, "model");
@@ -148,6 +174,8 @@ public final class StreamDriver {
         this.events = new Serial(Objects.requireNonNull(events, "events"), this::failed);
         this.idleClock = Objects.requireNonNull(idleClock, "idleClock");
         this.idleReason = Objects.requireNonNull(idleReason, "idleReason");
+        this.idle = Objects.requireNonNull(idle, "idle");
+        if (idle.isNegative() || idle.isZero()) throw new IllegalArgumentException("idle must be positive, not " + idle);
         this.opened = nanos.getAsLong();
     }
 
@@ -155,14 +183,23 @@ public final class StreamDriver {
      * Opens the engine's stream, on the queue, the caller waiting: a failure closes the socket with its reason. Its
      * events go to {@code handler}. Served (metered) once it opens, not if the engine refuses it.
      */
-    public void open(ListenOptions options, Handler handler) {
+    public void open(ListenOptions options, Handler handler) { open(model, options, handler); }
+
+    /**
+     * As above, with the model named now: a protocol whose client picks its model once the socket is open (OpenAI's,
+     * in a {@code session.update}) opens the stream only then.
+     */
+    public void open(String model, ListenOptions options, Handler handler) {
+        Objects.requireNonNull(model, "model");
         events.call(() -> {
             if (state != State.OPENING) return;
+            this.model = model;
             this.handler = Objects.requireNonNull(handler, "handler");
             try {
                 stream = engines.listen(model, options, e -> events.post(() -> event(e)));
             } catch (EngineException e) {
                 if (e.serverSide()) log.log(System.Logger.Level.ERROR, "transcription failed to start", e);
+                tell(e);
                 end(SERVER_ERROR, e.clientMessage(), Ending.OPEN_FAILED);
                 return;
             }
@@ -196,11 +233,11 @@ public final class StreamDriver {
     public void post(Runnable task) { events.post(task); }
 
     /**
-     * Closes the socket with {@link #SERVER_ERROR}, once the client has sent nothing for {@link #IDLE} while it
+     * Closes the socket with {@link #SERVER_ERROR}, once the client has sent nothing for its idle limit while it
      * listens. Not while the stream opens (the client waits on it) nor once it closes (the server owes the rest).
      */
     public void checkIdle() {
-        if (state == State.LISTENING && nanos.getAsLong() - lastHeard >= IDLE.toNanos())
+        if (state == State.LISTENING && nanos.getAsLong() - lastHeard >= idle.toNanos())
             end(SERVER_ERROR, idleReason, Ending.IDLE);
     }
 
@@ -330,7 +367,19 @@ public final class StreamDriver {
      */
     private void failed(Throwable t) {
         log.log(System.Logger.Level.ERROR, "transcription failed", t);
+        tell(t);
         end(SERVER_ERROR, "transcription failed; the server's log says why", Ending.FAILED);
+    }
+
+    /** Tells the protocol of a failure, once, before the end: what it throws is logged, and the end comes anyway. */
+    private void tell(Throwable t) {
+        if (handler == null || state == State.ENDED) return;
+        try {
+            handler.failed(t);
+        } catch (RuntimeException e) {
+            e.addSuppressed(t);
+            log.log(System.Logger.Level.ERROR, "telling the client of a failure failed", e);
+        }
     }
 
     /** How many arrival times it holds now; for tests, between events. */

@@ -27,6 +27,9 @@ second copy on the GPU ([docs/fornax4j-plugin.md](docs/fornax4j-plugin.md)). It 
   `SpeechStarted`, `UtteranceEnd`.
 - **Speak:** a WebSocket for streamed speech, sentence by sentence, as linear16. Deepgram's `Speak`, `Flush`, `Clear` and
   `Close` control messages, so a reply can be cut short when someone talks over it.
+- **Realtime:** a WebSocket at `/v1/realtime` compatible with OpenAI's Realtime API as a transcription session:
+  `session.update`, `input_audio_buffer` events in; deltas and each turn's completed transcript out. Browsers use its
+  short-lived tokens (`/v1/realtime/client_secrets`). Speech to speech is not served.
 - **Pre-recorded:** transcription of a whole file over REST.
 - **Keys:** short-lived tokens (`/v1/auth/grant`) a server can give a browser, so no long-lived secret reaches the page.
 - **Sessions:** many at once, each holding its memory through Fornax4j's model pool.
@@ -57,7 +60,8 @@ The streaming engines are Fornax4j library features, useful without Mauna. Mauna
 
 Mauna aims at a documented subset of Deepgram's listen, speak and pre-recorded APIs, written down in
 [docs/compatibility.md](docs/compatibility.md) and tested against Deepgram's own Python and JavaScript SDKs
-(`./gradlew compatTest`).
+(`./gradlew compatTest`). Its `/v1/realtime` socket is compatible with OpenAI's Realtime API as a transcription
+session, as the same page says.
 Moving a client over: [docs/switching-from-deepgram.md](docs/switching-from-deepgram.md).
 Its answers are also checked against recorded fixtures kept outside this repository, when `MAUNA_RECORDED_FIXTURES`
 points at them: the transcript, every word and its timing, sentences, and the answer's fields.
@@ -99,13 +103,13 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 | `MAUNA_HOST` | `127.0.0.1` | The address to bind. Any address but loopback needs `MAUNA_API_KEY`, which then opens the Fornax4j server in `mauna`'s process too: per-user keys alone are not enough there, as the server requires a key of its own for anything past loopback. Over a remote Fornax4j server (`FORNAX_SERVER`), per-user keys alone still do. |
 | `MAUNA_PORT` | `54155` | The port; `0` picks a free one. |
 | `MAUNA_API_KEY` | none | The master key, sent as `Authorization: Token <key>`; the Fornax4j server in `mauna`'s process takes it too, as `Bearer <key>`. It mints short-lived tokens for clients (`POST /v1/auth/grant`, used as `Bearer <token>`), so a browser or device never holds the key. Without it, Mauna, and the Fornax4j server in `mauna`'s process, answer anyone on this machine. |
-| `MAUNA_LISTEN_MODEL` | the first loaded | The local model that transcribes for clients that name one of Deepgram's (`nova-3`). For the listen socket it must be one that transcribes live: a Whisper model (`whisper-base.en`, `whisper-large-v3-turbo`). `mauna` downloads it at start if it is a Fornax4j catalogue name not on disk yet; any other must be on disk already. Unset, a model already on disk is used, and nothing is downloaded. |
+| `MAUNA_LISTEN_MODEL` | the first loaded | The local model that transcribes for clients that name one of Deepgram's (`nova-3`), or one of OpenAI's on `/v1/realtime` (`gpt-4o-transcribe`). For the listen socket it must be one that transcribes live: a Whisper model (`whisper-base.en`, `whisper-large-v3-turbo`). `mauna` downloads it at start if it is a Fornax4j catalogue name not on disk yet; any other must be on disk already. Unset, a model already on disk is used, and nothing is downloaded. |
 | `MAUNA_SPEAK_MODEL` | the first loaded | The local model that speaks for clients that name no voice. Downloaded at start as `MAUNA_LISTEN_MODEL` is. |
 | `MAUNA_SPEAK_VOICE` | the model's default | The voice it speaks in (`af_heart` for Kokoro). A client naming another local model gets that model's default; one naming `<model>-<voice>` gets that voice. |
 | `MAUNA_SPEAK_PRONOUNCE` | `Mauna=Mau-na` | How to say words a voice would say wrong, as `word=spelling` pairs, comma-separated (`Mauna=Mau-na,Kea=Kay-ah`), or `none`. Each word is matched whole and with its case, and the voice is given the spelling in its place (a text over the 4096 characters Fornax4j's voices take once spelled is said as sent); what a client sent is still what is counted (`dg-char-count`). Kokoro says Mauna's own name so it is heard as "Mana" until it is spelled `Mau-na`. Setting this replaces the default, so list `Mauna=Mau-na` too to keep it. |
 | `MAUNA_ALLOWED_ORIGINS` | none | Web origins whose pages may call, comma-separated (`http://localhost:5173`), or `*`; the Fornax4j server in `mauna`'s process allows the same ones, so `*` lets any web page use Mauna and the embedded Fornax4j API. Mauna refuses any other page, since a page you visit could otherwise reach a server on your own machine. On loopback it also refuses a request addressed to any name but `localhost` or a loopback address. |
 | `MAUNA_DATA_DIR` | `$XDG_DATA_HOME/mauna`, else `~/.local/share/mauna` (Linux), `~/Library/Application Support/Mauna` (macOS), `%LOCALAPPDATA%\Mauna` (Windows) | Where Mauna keeps per-user keys and usage. One Mauna per data folder at a time: a second on the same folder, standalone or in a Fornax4j server, refuses to start, so give each its own, and so does one that can't write the folder. `mauna keys` works on a folder in use. |
-| `MAUNA_MAX_SOCKETS_PER_KEY` | `8` | How many sockets (listen and speak together) a per-user key may hold open at once, the tokens it minted included. One more is refused with HTTP 429 before the upgrade. The server logs a warning naming the key by its id, never its secret: at a key's first refusal, then at most one a minute with the count while refusals go on, so a key's holder can't flood the log. `0` for no limit. |
+| `MAUNA_MAX_SOCKETS_PER_KEY` | `8` | How many sockets (listen, realtime and speak together) a per-user key may hold open at once, the tokens it minted included. One more is refused with HTTP 429 before the upgrade. The server logs a warning naming the key by its id, never its secret: at a key's first refusal, then at most one a minute with the count while refusals go on, so a key's holder can't flood the log. `0` for no limit. |
 | `MAUNA_MAX_SOCKETS_MASTER` | `64` | The same for the master key and its tokens, or for anyone on this machine when Mauna has no key. |
 
 ### In a Fornax4j server
