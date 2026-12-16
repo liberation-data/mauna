@@ -205,6 +205,18 @@ class RealtimeSessionTest {
         assertEquals("high", input.get("turn_detection").get("eagerness").asString());
         s.text(append(0.1));
         assertEquals(500, stream().options.endpointingMs(), "semantic_vad is taken as server_vad");
+
+        RealtimeSession g711 = open();
+        g711.text(update("{\"input_audio_format\":\"g711_ulaw\",\"audio\":{\"input\":{\"format\":"
+                + "{\"type\":\"audio/pcma\"}}}}"));
+        assertEquals("audio/pcma", sink.last().get("session").get("audio").get("input").get("format").get("type")
+                .asString(), "the GA format wins");
+        g711.text(update("{\"input_audio_format\":\"g711_ulaw\",\"audio\":{\"input\":{\"format\":"
+                + "null}}}"));
+        assertEquals("audio/pcmu", sink.last().get("session").get("audio").get("input").get("format").get("type")
+                .asString(), "a GA format of null leaves the beta's");
+        g711.text(append(new byte[] {(byte) 0x80}));
+        assertArrayEquals(new float[] {32124 / 32768f}, engines.streams().getLast().fed().get(0), 0f);
     }
 
     @Test

@@ -93,8 +93,8 @@ final class SessionConfig {
 
     /** A new session's: PCM at 24 kHz, the configured model, the language detected, server VAD. */
     static SessionConfig initial() {
-        return new SessionConfig(Format.PCM, null, null, null, null, serverVad(Reply.JSON.createObjectNode(), "turn_detection"),
-                null);
+        return new SessionConfig(Format.PCM, null, null, null, null,
+                serverVad(Reply.JSON.createObjectNode(), "turn_detection"), null);
     }
 
     /**
