@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### New
+
+- A `/v1/realtime` WebSocket, compatible with OpenAI's Realtime API as a transcription session, over the same local
+  models as `/v1/listen`: `session.update` (the GA fields, and the beta's), `input_audio_buffer.append`, `commit` and
+  `clear` in; `session.created` and `updated`, `speech_started` and `speech_stopped`, `committed`, transcription
+  `delta`s and `completed`, `cleared`, `failed` and `error` out. Turns end on silence (`server_vad`, `semantic_vad`
+  taken as it) or at the client's commit (`turn_detection: null`). OpenAI's transcription model names mean
+  `MAUNA_LISTEN_MODEL`; a local model's id is used as given. Audio is 24 kHz PCM; μ-law and A-law are refused for now.
+  Keys, socket limits, usage (endpoint `realtime`) and the idle close are those of `/v1/listen`. Browsers authenticate
+  with OpenAI's subprotocol form, which takes a short-lived token only, never a key, minted by the new
+  `POST /v1/realtime/client_secrets` in OpenAI's shape. Nothing is sent to OpenAI. docs/compatibility.md has the
+  details ([#2](https://github.com/liberation-data/mauna/issues/2)).
+
 ### Behaviour changes
 
 - **Breaking, for clients that name a Deepgram voice:** the speak socket and `POST /v1/speak` take Mauna's local voices
