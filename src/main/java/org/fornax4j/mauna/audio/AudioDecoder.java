@@ -6,9 +6,10 @@ import java.nio.charset.StandardCharsets;
 import org.fornax4j.mauna.engine.Audio;
 
 /**
- * Turns the bytes a client sends into mono samples: a WAV file (PCM of 8, 16, 24 or 32 bits, or 32-bit float), or raw
- * linear16 when the client names its encoding and rate, as Deepgram's API has it. Several channels are mixed to one,
- * since the engines transcribe one voice track. Compressed formats (MP3, Opus, FLAC) aren't read yet.
+ * Turns the bytes a client sends into mono samples: a WAV file (PCM of 8, 16, 24 or 32 bits, or 32-bit float), raw
+ * linear16 when the client names its encoding and rate, as Deepgram's API has it, or raw G.711 μ-law or A-law, as
+ * OpenAI's Realtime API takes from telephony clients. Several channels are mixed to one, since the engines transcribe
+ * one voice track. Compressed formats (MP3, Opus, FLAC) aren't read yet.
  */
 public final class AudioDecoder {
 
@@ -19,6 +20,18 @@ public final class AudioDecoder {
      * Checked before anything is allocated, so a small 8-bit file can't decode to four times its size unbounded.
      */
     static final int MAX_SAMPLES = 128 << 20;
+
+    /** Each μ-law byte's sample: 256 values, so a lookup costs less than decoding each byte's bits again. */
+    private static final float[] MULAW = new float[256];
+    /** Each A-law byte's sample. */
+    private static final float[] ALAW = new float[256];
+
+    static {
+        for (int code = 0; code < 256; code++) {
+            MULAW[code] = mulawLinear(code) / 32768f;
+            ALAW[code] = alawLinear(code) / 32768f;
+        }
+    }
 
     private AudioDecoder() {}
 
@@ -37,6 +50,47 @@ public final class AudioDecoder {
                     + "-byte frames, and " + bytes.length + " bytes isn't a whole number of them");
         return new Audio(mix(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN), capped(bytes.length / frame),
                 channels, FORMAT_PCM, 16), sampleRate);
+    }
+
+    /**
+     * G.711 μ-law: one byte a sample, mono, as telephone networks and SIP carry voice, and as OpenAI's Realtime API
+     * takes it ({@code audio/pcmu}). Each byte is a sign, a 3-bit segment and a 4-bit step, logarithmic so that 8 bits
+     * keep about 14 bits' range for quiet speech. Decoded to the 16-bit value G.711 gives it, then scaled to -1..1.
+     *
+     * @throws AudioFormatException for a rate out of range
+     */
+    public static Audio mulaw(byte[] bytes, int sampleRate) { return companded(bytes, sampleRate, MULAW); }
+
+    /**
+     * G.711 A-law: as {@link #mulaw}, in the form used outside North America and Japan ({@code audio/pcma}). Its
+     * segments differ a little, and its bits are sent with every other one inverted.
+     *
+     * @throws AudioFormatException for a rate out of range
+     */
+    public static Audio alaw(byte[] bytes, int sampleRate) { return companded(bytes, sampleRate, ALAW); }
+
+    private static Audio companded(byte[] bytes, int sampleRate, float[] table) {
+        if (sampleRate < 8000 || sampleRate > 384000)
+            throw new AudioFormatException("sample_rate must be 8000 to 384000, not " + sampleRate);
+        float[] out = new float[capped(bytes.length)];
+        for (int i = 0; i < out.length; i++) out[i] = table[bytes[i] & 0xFF];
+        return new Audio(out, sampleRate);
+    }
+
+    /** G.711's 16-bit value for a μ-law byte: its bits are sent inverted, and its segments are offset by 132. */
+    static int mulawLinear(int code) {
+        int u = ~code & 0xFF;
+        int t = (((u & 0x0F) << 3) + 0x84) << ((u & 0x70) >> 4);
+        return (u & 0x80) != 0 ? 0x84 - t : t - 0x84;
+    }
+
+    /** G.711's 16-bit value for an A-law byte: its even bits are sent inverted; its first segment is linear. */
+    static int alawLinear(int code) {
+        int a = code ^ 0x55;
+        int t = (a & 0x0F) << 4;
+        int segment = (a & 0x70) >> 4;
+        t = segment == 0 ? t + 8 : (t + 0x108) << (segment - 1);
+        return (a & 0x80) != 0 ? t : -t;
     }
 
     /**

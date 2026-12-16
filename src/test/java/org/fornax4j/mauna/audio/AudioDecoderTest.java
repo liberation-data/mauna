@@ -104,6 +104,78 @@ class AudioDecoderTest {
     }
 
     @Test
+    void decodesMuLawAsG711Has() {
+        assertEquals(0, AudioDecoder.mulawLinear(0xFF));
+        assertEquals(0, AudioDecoder.mulawLinear(0x7F));   // negative zero
+        assertEquals(-32124, AudioDecoder.mulawLinear(0x00));
+        assertEquals(32124, AudioDecoder.mulawLinear(0x80));
+        assertEquals(-8, AudioDecoder.mulawLinear(0x7E));   // the smallest step
+        for (int code = 0; code < 256; code++)
+            assertEquals(g711MuLaw(code), AudioDecoder.mulawLinear(code), "code " + code);
+    }
+
+    @Test
+    void decodesALawAsG711Has() {
+        assertEquals(8, AudioDecoder.alawLinear(0xD5));
+        assertEquals(-8, AudioDecoder.alawLinear(0x55));
+        assertEquals(-32256, AudioDecoder.alawLinear(0x2A));
+        assertEquals(32256, AudioDecoder.alawLinear(0xAA));
+        for (int code = 0; code < 256; code++)
+            assertEquals(g711ALaw(code), AudioDecoder.alawLinear(code), "code " + code);
+    }
+
+    @Test
+    void readsRawG711AsFloats() {
+        byte[] codes = new byte[256];
+        for (int i = 0; i < 256; i++) codes[i] = (byte) i;
+        Audio mu = AudioDecoder.mulaw(codes, 8000);
+        Audio a = AudioDecoder.alaw(codes, 8000);
+        assertEquals(8000, mu.sampleRate());
+        assertEquals(8000, a.sampleRate());
+        for (int code = 0; code < 256; code++) {
+            assertEquals(g711MuLaw(code) / 32768f, mu.samples()[code], 0f, "mu-law code " + code);
+            assertEquals(g711ALaw(code) / 32768f, a.samples()[code], 0f, "A-law code " + code);
+        }
+        assertArrayEquals(new float[] {0f, -32124 / 32768f}, AudioDecoder.mulaw(new byte[] {(byte) 0xFF, 0}, 8000).samples(), 0f);
+        assertEquals(0, AudioDecoder.mulaw(new byte[0], 8000).samples().length);
+    }
+
+    @Test
+    void refusesG711AtARateOutOfRange() {
+        assertThrows(AudioFormatException.class, () -> AudioDecoder.mulaw(new byte[2], 100));
+        assertThrows(AudioFormatException.class, () -> AudioDecoder.alaw(new byte[2], 100));
+        assertThrows(AudioFormatException.class, () -> AudioDecoder.mulaw(new byte[2], 400000));
+        assertThrows(AudioFormatException.class, () -> AudioDecoder.alaw(new byte[2], 400000));
+    }
+
+    /**
+     * μ-law as G.711's tables describe it, worked out another way than the decoder's: the byte inverted is a sign, a
+     * 3-bit exponent and a 4-bit mantissa, for a 14-bit magnitude of (2m + 33) * 2^e - 33, shifted to 16 bits.
+     */
+    private static int g711MuLaw(int code) {
+        int inverted = ~code & 0xFF;
+        boolean negative = (inverted & 0x80) != 0;
+        int exponent = (inverted >> 4) & 7;
+        int mantissa = inverted & 0xF;
+        int magnitude = ((2 * mantissa + 33) * (1 << exponent) - 33) * 4;
+        return negative ? -magnitude : magnitude;
+    }
+
+    /**
+     * A-law as G.711's tables describe it: the byte with its even bits inverted is a sign (set for positive), a 3-bit
+     * exponent and a 4-bit mantissa, for a 13-bit magnitude of 2m + 1 in the first segment and (2m + 33) * 2^(e - 1)
+     * after, each the middle of its step, shifted to 16 bits.
+     */
+    private static int g711ALaw(int code) {
+        int a = code ^ 0x55;
+        boolean positive = (a & 0x80) != 0;
+        int exponent = (a >> 4) & 7;
+        int mantissa = a & 0xF;
+        int magnitude = (exponent == 0 ? 2 * mantissa + 1 : (2 * mantissa + 33) * (1 << (exponent - 1))) * 8;
+        return positive ? magnitude : -magnitude;
+    }
+
+    @Test
     void knowsAWav() {
         assertTrue(AudioDecoder.isWav(Wavs.pcm16(16000, 1, 0f)));
         assertFalse(AudioDecoder.isWav(new byte[] {1, 2, 3}));
