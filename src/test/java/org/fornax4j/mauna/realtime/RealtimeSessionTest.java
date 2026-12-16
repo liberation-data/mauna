@@ -452,6 +452,21 @@ class RealtimeSessionTest {
     }
 
     @Test
+    void aCommitWithVadWhoseFinishEndsTheTurnCommitsItOnce() {
+        RealtimeSession s = open();
+        s.text(append(1.0));
+        stream().emit(new ListenEvent.SpeechStarted(0.1));
+        sink.messages.clear();
+        // The finish's final ends the turn on its own, a little before the audio committed.
+        stream().onFinish(() -> stream().emit(fin("Hi.", 0.1, 0.9, true)));
+        s.text(COMMIT);
+        assertEquals(1, sink.of("input_audio_buffer.committed").size(), sink.types().toString());
+        List<JsonNode> completed = sink.of("conversation.item.input_audio_transcription.completed");
+        assertEquals(1, completed.size());
+        assertEquals("Hi.", completed.get(0).get("transcript").asString());
+    }
+
+    @Test
     void aClearDropsTheFinalsAndPartialsItsFinishBringsAndStartsANewItem() {
         RealtimeSession s = open();
         s.text(MANUAL);
@@ -544,17 +559,35 @@ class RealtimeSessionTest {
     @Test
     void itIsIdleOnlyOnceItListens() {
         RealtimeSession s = open();
-        clockNanos.addAndGet(StreamDriver.IDLE.toNanos());
+        clockNanos.addAndGet(RealtimeSession.IDLE.toNanos());
         s.checkIdle();
         assertEquals(-1, sink.closeCode, "no stream yet: the socket's own idle limit holds it");
         s.text(append(0.1));
-        clockNanos.addAndGet(StreamDriver.IDLE.toNanos() - 1);
+        clockNanos.addAndGet(RealtimeSession.IDLE.toNanos() - 1);
         s.checkIdle();
         assertEquals(-1, sink.closeCode);
         clockNanos.addAndGet(1);
         s.checkIdle();
         assertEquals(StreamDriver.SERVER_ERROR, sink.closeCode);
         assertEquals(RealtimeSession.IDLE_REASON, sink.closeReason);
+    }
+
+    @Test
+    void aPushToTalkClientMayPauseBetweenTurnsFarLongerThanListensIdleLimit() {
+        RealtimeSession s = open();
+        s.text(MANUAL);
+        s.text(append(0.5));
+        stream().onFinish(() -> stream().emit(fin("One.", 0, 0.4, false)));
+        s.text(COMMIT);
+        clockNanos.addAndGet(Duration.ofMinutes(5).toNanos());   // the user is quiet: nothing is sent
+        s.checkIdle();
+        assertEquals(-1, sink.closeCode, "closed after a pause of " + Duration.ofMinutes(5));
+        stream().onFinish(() -> stream().emit(fin("Two.", 0.5, 0.9, false)));
+        s.text(append(0.5));
+        s.text(COMMIT);
+        assertEquals("Two.", sink.last().get("transcript").asString());
+        assertTrue(RealtimeSession.IDLE.compareTo(Duration.ofMinutes(5)) >= 0, RealtimeSession.IDLE.toString());
+        assertTrue(RealtimeSession.IDLE.compareTo(Duration.ofHours(1)) <= 0, "still bounded");
     }
 
     @Test

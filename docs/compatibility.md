@@ -92,7 +92,7 @@ It is built from OpenAI's published API reference. OpenAI's own SDKs aren't run 
 - **`Authorization: Bearer <key or token>`**, as on every route: a key, or a short-lived token.
 - **In a browser**, which can't set headers on a WebSocket, OpenAI's subprotocols: `realtime, openai-insecure-api-key.<token>`. Only a short-lived token is taken there, never a key: the page holds it where anyone using the page can read it, as the name warns. A key there is refused with 401. The handshake accepts `realtime` back, as a browser needs.
 - **Short-lived tokens:** `POST /v1/realtime/client_secrets` mints one as `POST /v1/auth/grant` does, under the same rules (a key mints; a token can't mint another), answered in OpenAI's shape: `value` (the token), `expires_at` (Unix seconds) and `session`, the session its optional body's `session` describes, as `session.created` would show it. Its life is `expires_after.seconds`, 1 to 3600, 30 by default, as `ttl_seconds` is for a grant. A body Mauna can't serve (another session type, μ-law, a model that isn't here) is refused with a 400.
-- **Keys, socket limits, usage and the idle close** are those of `/v1/listen`: a key needs the `listen` scope, its sockets count against the same limit, and its audio is counted as hours transcribed, under the endpoint `realtime`.
+- **Keys, socket limits and usage** are those of `/v1/listen`: a key needs the `listen` scope, its sockets count against the same limit, and its audio is counted as hours transcribed, under the endpoint `realtime`.
 
 **The session.** Every `/v1/realtime` socket is a transcription session, whatever its `intent`; its `model` query parameter, OpenAI's conversation model, is ignored. A `session.update` whose `session.type` is anything but `transcription` gets an `error` (`unsupported_session_type`), and the socket stays open.
 
@@ -101,7 +101,7 @@ It is built from OpenAI's published API reference. OpenAI's own SDKs aren't run 
 | Event | Here |
 |---|---|
 | `session.update` | Answered with `session.updated`, showing the whole session. Fields it doesn't send keep their values. The GA fields under `session.audio.input` are read, and the beta's at the session's top level too (`input_audio_format`, `input_audio_transcription`, `turn_detection`, `input_audio_noise_reduction`); where both are sent, the GA one wins. `transcription_session.update`, the beta's name for it, is taken the same way. |
-| `input_audio_buffer.append` | `audio` is base64 PCM: 16-bit little-endian, mono, 24 kHz. The first one starts transcribing. |
+| `input_audio_buffer.append` | `audio` is base64 PCM: 16-bit little-endian, mono, 24 kHz, up to 15 MiB of it in one event, as OpenAI allows. The first one starts transcribing. |
 | `input_audio_buffer.commit` | Ends the turn now: its transcript is everything heard since the last turn ended. With nothing to commit, an `error` (`input_audio_buffer_commit_empty`). |
 | `input_audio_buffer.clear` | Drops the turn under way: what the stream had made of it is discarded, and `input_audio_buffer.cleared` follows. |
 | Anything else | An `error` (`invalid_request_error`) with the event's `event_id`, and the socket stays open: conversation and response events among them. A binary message gets an `error` too: the protocol is JSON text. |
@@ -136,8 +136,7 @@ Times in `audio_start_ms` and `audio_end_ms` are milliseconds of audio sent, wha
 
 **Known differences.**
 - **`client_secrets` doesn't keep the session.** OpenAI's secret carries the session it was minted with. Mauna's token is the same as a grant's: the socket starts from the defaults, and the client sends its `session.update` there.
-- **Idle sockets.** A socket that has started transcribing and sends no event for 10 seconds is closed with 1011 (`no audio or event within the timeout`), as `/v1/listen` closes one. One that hasn't started is closed after 15 seconds with no traffic. Send audio, silence included, to hold it open.
-- **The size of an append.** A message holds at most 64 KiB of text, about one second of audio in base64: send audio in smaller pieces, as a live client does.
+- **Idle sockets.** A socket that has started transcribing and sends no event for 10 minutes is closed with 1011 (`no audio or event within the timeout`); one that hasn't started, after 10 minutes and 5 seconds with no traffic. That leaves a push-to-talk client (`turn_detection: null`) minutes between turns, while a socket left behind still gives back its stream.
 - **`usage`** is the turn's audio in seconds. OpenAI's token counts aren't given.
 - **No logprobs**, and `include` is always null.
 

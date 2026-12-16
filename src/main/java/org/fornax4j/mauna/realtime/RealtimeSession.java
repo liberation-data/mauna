@@ -1,6 +1,7 @@
 package org.fornax4j.mauna.realtime;
 
 import java.nio.ByteBuffer;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -49,6 +50,14 @@ public final class RealtimeSession implements Protocol {
 
     private static final System.Logger LOG = System.getLogger(RealtimeSession.class.getName());
 
+    /**
+     * How long a socket may go with no audio and no event, once it has started transcribing, before it is closed. Far
+     * longer than {@code /v1/listen}'s 10 s: a push-to-talk client ({@code turn_detection: null}) sends nothing
+     * between turns, for as long as its user is quiet, and OpenAI keeps such a session open. Still bounded, so a socket
+     * a client has left behind gives back its stream.
+     */
+    public static final Duration IDLE = Duration.ofMinutes(10);
+
     /** What an idle socket's close says: the client sent no audio and no event while it listened. */
     static final String IDLE_REASON = "no audio or event within the timeout";
 
@@ -84,6 +93,8 @@ public final class RealtimeSession implements Protocol {
     private boolean speaking;
     private boolean awaitingFirstPartial;
     private double speechStartedAt;
+    /** How many turns the engine's endpointing has ended: a commit whose finish ends one has no item left to end. */
+    private int endpointedTurns;
     /** Where the latest speech stopped, as the detector heard it; NaN once speech starts again. */
     private double speechEndedAt = Double.NaN;
 
@@ -107,7 +118,7 @@ public final class RealtimeSession implements Protocol {
         this.defaultModel = Objects.requireNonNull(defaultModel, "defaultModel");
         this.localModels = () -> localModels(engines);
         this.driver = new StreamDriver(LOG, engines, defaultModel, SessionConfig.PCM_RATE, sink, stats,
-                "realtime.stream", nanos, events, meter, idleClock, IDLE_REASON);
+                "realtime.stream", nanos, events, meter, idleClock, IDLE_REASON, IDLE);
     }
 
     /** The ids of the models here that transcribe: a local id names one of them. */
@@ -156,7 +167,7 @@ public final class RealtimeSession implements Protocol {
         driver.fromClient(() -> onEvent(type, e));
     }
 
-    /** Closes the socket as idle, once the client has sent nothing for {@link StreamDriver#IDLE} while it listens. */
+    /** Closes the socket as idle, once the client has sent nothing for {@link #IDLE} while it listens. */
     void checkIdle() { driver.checkIdle(); }
 
     /** The client went away: stop transcribing. */
@@ -227,6 +238,7 @@ public final class RealtimeSession implements Protocol {
             throw Refusal.invalid("input_audio_buffer_commit_empty", "the input audio buffer has no audio to commit",
                     null).thrown();
         double end = driver.seconds();
+        int endpointed = endpointedTurns;
         finishes.addLast(Finish.COMMIT);
         driver.finish((ok, failure) -> {
             finishes.pollFirst();
@@ -235,8 +247,9 @@ public final class RealtimeSession implements Protocol {
                 return;
             }
             if (driver.state() == StreamDriver.State.ENDED) return;
-            // A turn the engine ended within the finish has taken this audio already.
-            if (finals.isEmpty() && end <= itemStart) return;
+            // A turn the engine ended within the finish has taken this audio already: what is left of it, past where
+            // that turn's final ended, is the silence that ended it, not an item of its own.
+            if (finals.isEmpty() && (end <= itemStart || endpointedTurns != endpointed)) return;
             complete(end, end);
         });
     }
@@ -306,8 +319,10 @@ public final class RealtimeSession implements Protocol {
                 String text = f.transcript().text().strip();
                 if (!text.isEmpty()) finals.add(text);
                 extend(join(finals, ""));
-                if (f.endOfSpeech() && config.vad())
+                if (f.endOfSpeech() && config.vad()) {
+                    endpointedTurns++;
                     complete(Double.isNaN(speechEndedAt) ? f.end() : speechEndedAt, f.end());
+                }
             }
             case ListenEvent.SpeechEnded e -> speechEndedAt = e.at();
             case ListenEvent.Failed f -> throw new IllegalStateException("StreamDriver handles a failure", f.error());

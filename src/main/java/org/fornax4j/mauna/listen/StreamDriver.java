@@ -47,7 +47,7 @@ public final class StreamDriver {
     /** The server couldn't go on: the engine failed. */
     public static final int SERVER_ERROR = 1011;
 
-    /** How long a socket may go with no audio and no message, while it listens, before it is closed. */
+    /** How long a socket may go with no audio and no message, while it listens, before it is closed: by default. */
     public static final Duration IDLE = Duration.ofSeconds(10);
 
     /** The most arrival times it keeps. */
@@ -117,6 +117,7 @@ public final class StreamDriver {
     private final Serial events;
     private final ScheduledExecutorService idleClock;
     private final String idleReason;
+    private final Duration idle;
     private final long opened;
 
     private Handler handler;
@@ -148,6 +149,18 @@ public final class StreamDriver {
     public StreamDriver(System.Logger log, VoiceEngines engines, String model, int sampleRate, Sink sink, Stats stats,
             String statsName, LongSupplier nanos, Executor events, Usage.Meter meter, ScheduledExecutorService idleClock,
             String idleReason) {
+        this(log, engines, model, sampleRate, sink, stats, statsName, nanos, events, meter, idleClock, idleReason, IDLE);
+    }
+
+    /**
+     * As above, with an idle limit of its own rather than {@link #IDLE}: a protocol whose clients may pause longer
+     * between messages (OpenAI's, with push to talk) waits longer before it closes the socket.
+     *
+     * @param idle how long it may go with no audio and no message, while it listens, before it closes the socket
+     */
+    public StreamDriver(System.Logger log, VoiceEngines engines, String model, int sampleRate, Sink sink, Stats stats,
+            String statsName, LongSupplier nanos, Executor events, Usage.Meter meter, ScheduledExecutorService idleClock,
+            String idleReason, Duration idle) {
         this.log = Objects.requireNonNull(log, "log");
         this.engines = Objects.requireNonNull(engines, "engines");
         this.model = Objects.requireNonNull(model, "model");
@@ -161,6 +174,8 @@ public final class StreamDriver {
         this.events = new Serial(Objects.requireNonNull(events, "events"), this::failed);
         this.idleClock = Objects.requireNonNull(idleClock, "idleClock");
         this.idleReason = Objects.requireNonNull(idleReason, "idleReason");
+        this.idle = Objects.requireNonNull(idle, "idle");
+        if (idle.isNegative() || idle.isZero()) throw new IllegalArgumentException("idle must be positive, not " + idle);
         this.opened = nanos.getAsLong();
     }
 
@@ -218,11 +233,11 @@ public final class StreamDriver {
     public void post(Runnable task) { events.post(task); }
 
     /**
-     * Closes the socket with {@link #SERVER_ERROR}, once the client has sent nothing for {@link #IDLE} while it
+     * Closes the socket with {@link #SERVER_ERROR}, once the client has sent nothing for its idle limit while it
      * listens. Not while the stream opens (the client waits on it) nor once it closes (the server owes the rest).
      */
     public void checkIdle() {
-        if (state == State.LISTENING && nanos.getAsLong() - lastHeard >= IDLE.toNanos())
+        if (state == State.LISTENING && nanos.getAsLong() - lastHeard >= idle.toNanos())
             end(SERVER_ERROR, idleReason, Ending.IDLE);
     }
 

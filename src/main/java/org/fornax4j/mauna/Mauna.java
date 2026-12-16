@@ -227,10 +227,10 @@ public final class Mauna implements AutoCloseable {
                 : new LocalOriginGuard(address.isLoopbackAddress(), connector::getLocalPort, config.allowedOrigins());
         ServerWebSocketContainer sockets = ServerWebSocketContainer.ensure(server);
         // Jetty's default for a socket that sets no idle limit of its own. Each of Mauna's sets one once open
-        // (LISTEN_IDLE, SPEAK_IDLE); the handshake before that runs under the connector's own idle timeout.
+        // (LISTEN_IDLE, REALTIME_IDLE, SPEAK_IDLE); the handshake before that runs under the connector's own idle timeout.
         sockets.setIdleTimeout(Duration.ofSeconds(15));
         sockets.setMaxBinaryMessageSize(1 << 20);
-        sockets.setMaxTextMessageSize(64 << 10);
+        sockets.setMaxTextMessageSize(64 << 10);   // /v1/realtime raises its own: REALTIME_MAX_TEXT
         server.setHandler(new Routes(config, engines, new Authenticator(keys, new AccessTokens(InstantSource.system()),
                 store), origins, sockets, store, connections, usage));
         server.setStopAtShutdown(false);
@@ -294,6 +294,17 @@ public final class Mauna implements AutoCloseable {
 
     /** A backstop past a listen session's own idle close, at 10 s with Deepgram's 1011 (ListenSession.IDLE). */
     static final Duration LISTEN_IDLE = Duration.ofSeconds(15);
+    /**
+     * A backstop past a realtime session's own idle close ({@link RealtimeSession#IDLE}), which also holds a socket
+     * that hasn't started transcribing: an OpenAI client may open its session well before its user first speaks.
+     */
+    static final Duration REALTIME_IDLE = RealtimeSession.IDLE.plusSeconds(5);
+    /**
+     * The longest text message {@code /v1/realtime} takes: an {@code input_audio_buffer.append} of the most audio
+     * OpenAI's reference allows in one, 15 MiB, in base64 (20 MiB), with room for the JSON around it. Other sockets
+     * keep the server's 64 KiB: their audio comes as binary, and their text is control messages.
+     */
+    static final long REALTIME_MAX_TEXT = (20L << 20) + (4 << 10);
     /**
      * How long a speak socket may sit with no traffic. A voice agent opens one before its reply is written and may
      * wait on a slow LLM. Deepgram held an idle one open for 20 minutes without a word (recorded 2026-12-10), so Mauna
@@ -705,7 +716,7 @@ public final class Mauna implements AutoCloseable {
             }
             return openSocket(request, response, callback, sink -> new RealtimeSession(engines, model, sink, stats,
                     System::nanoTime, meter(caller.principal(), "realtime")), "transcription failed", caller,
-                    LISTEN_IDLE);
+                    REALTIME_IDLE);
         }
 
         /** {@code GET /v1/speak} as a WebSocket, checked as the listen socket is. */
@@ -773,7 +784,7 @@ public final class Mauna implements AutoCloseable {
                     accept.ifPresent(name -> subprotocols(request).stream().filter(p -> p.equalsIgnoreCase(name))
                             .findFirst().ifPresent(resp::setAcceptedSubProtocol));
                     return new ProtocolSocket(protocols, failure, access, connections, idle,
-                            SPEAK_WRITE_STALL, slot);
+                            SPEAK_WRITE_STALL, slot, path.equals("/v1/realtime") ? REALTIME_MAX_TEXT : 0);
                 }, request, response, answered);
             } catch (RuntimeException | Error e) {
                 slot.run();

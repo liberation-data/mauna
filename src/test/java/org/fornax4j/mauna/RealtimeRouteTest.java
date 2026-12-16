@@ -140,6 +140,26 @@ class RealtimeRouteTest {
     }
 
     @Test
+    void anAppendFarOverTheServersTextLimitIsTakenWhole() throws Exception {
+        assertTrue(Mauna.REALTIME_IDLE.compareTo(org.fornax4j.mauna.realtime.RealtimeSession.IDLE) > 0,
+                "the socket's own limit is a backstop past the session's idle close");
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines)) {
+            Heard heard = new Heard();
+            WebSocket ws = connect(m, heard, "Bearer sekrit");
+            assertEquals("session.created", heard.next().get("type").asString());
+            int samples = 10 * 24000;   // ten seconds: 640 KB of base64, ten times the 64 KiB other sockets take
+            ws.sendText(append(samples), true).join();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while ((engines.streams().isEmpty() || engines.streams().get(0).samplesFed() < samples)
+                    && System.nanoTime() < deadline && !heard.closed.isDone())
+                Thread.sleep(20);
+            assertFalse(heard.closed.isDone(), "closed: " + heard.closed.getNow(null));
+            assertEquals(samples, engines.streams().get(0).samplesFed());
+            ws.sendClose(1000, "").join();
+        }
+    }
+
+    @Test
     void aTokenOpensItAsBearerOrAsOpenAIsSubprotocolWhichIsAcceptedBack() throws Exception {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines)) {
             String token = token(m);
