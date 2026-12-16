@@ -45,6 +45,14 @@ class MaunaPluginTest {
     }
 
     @Test
+    void pronunciationsAreASetting() {
+        MaunaConfig c = MaunaPlugin.config(Map.of("MAUNA_SPEAK_PRONOUNCE", "Kea=Kay-ah"), LOOPBACK, Map.of());
+        assertEquals(Map.of("Kea", "Kay-ah"), c.pronunciations().spellings());
+        assertTrue(MaunaPlugin.config(Map.of("MAUNA_SPEAK_PRONOUNCE", "none"), LOOPBACK, Map.of()).pronunciations()
+                .isEmpty());
+    }
+
+    @Test
     void noSettingsAreMaunasDefaultsOnTheServersAddress() {
         MaunaConfig c = MaunaPlugin.config(Map.of(), LOOPBACK, Map.of());
         assertEquals("127.0.0.1", c.host());

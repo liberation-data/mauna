@@ -114,6 +114,34 @@ class SpeakSocketTest {
     }
 
     @Test
+    void theEngineIsGivenTheSpellingOfAWordSplitAcrossSpeakMessagesAndNoMoreThanItTakes() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            Heard heard = new Heard();
+            WebSocket ws = HTTP.newWebSocketBuilder()
+                    .buildAsync(URI.create(m.url().replace("http", "ws") + QUERY), heard).join();
+            assertEquals("Metadata", heard.next());
+            ws.sendText("{\"type\":\"Speak\",\"text\":\"Hi from Mau\"}", true).join();
+            ws.sendText("{\"type\":\"Speak\",\"text\":\"na.\"}", true).join();
+            ws.sendText("{\"type\":\"Flush\"}", true).join();
+            assertEquals("audio:4800", heard.next());
+            assertEquals("Flushed", heard.next());
+            // Two Speak messages within Deepgram's 2000 characters each: one call, past 4096 characters if spelled.
+            String half = "Mauna ".repeat(333);
+            for (int i = 0; i < 2; i++) ws.sendText("{\"type\":\"Speak\",\"text\":\"" + half + "\"}", true).join();
+            ws.sendText("{\"type\":\"Flush\"}", true).join();
+            assertEquals("audio:4800", heard.next());
+            assertEquals("Flushed", heard.next());
+            ws.sendText("{\"type\":\"Close\"}", true).join();
+            assertEquals(1000, heard.closed.get(10, TimeUnit.SECONDS));
+        }
+        List<String> given = engines.calls().stream().filter(c -> c.method().equals("speak"))
+                .map(c -> (String) c.input()).toList();
+        assertEquals("Hi from Mau-na.", given.get(0));
+        assertEquals(2, given.size(), given.toString());
+        assertTrue(given.get(1).length() <= 4096, Integer.toString(given.get(1).length()));
+    }
+
+    @Test
     void aSpeakSocketWaitsPastTheListenSocketsIdleLimit() throws Exception {
         // A voice agent opens its speak socket before its reply is written: it must outlast a slow LLM, as Deepgram's
         // does, where a listen socket closes at 10 s and Jetty's backstop for it is 15.

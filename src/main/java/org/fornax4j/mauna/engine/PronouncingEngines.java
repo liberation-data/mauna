@@ -8,8 +8,17 @@ import java.util.function.Consumer;
 /**
  * Engines that speak with {@link Pronunciations}: the text each model is given has the words spelled as they say, and
  * everything else is the engines' own. A decorator, so the engines themselves, Fornax4j's or a test's, are unchanged.
+ *
+ * <p>A spelling is longer than its word, so a text that fits Fornax4j's speakers as the client sent it may not once
+ * spelled; such a text is said as sent ({@link #MAX_SPOKEN}) rather than refused.
  */
 public final class PronouncingEngines implements VoiceEngines {
+
+    /**
+     * The longest text given spelled: Fornax4j's speakers take up to 4096 characters, and the speak socket cuts the
+     * client's text into calls of 4000, which many spelled words can take past it.
+     */
+    static final int MAX_SPOKEN = 4096;
 
     private final VoiceEngines engines;
     private final Pronunciations pronunciations;
@@ -36,13 +45,19 @@ public final class PronouncingEngines implements VoiceEngines {
 
     @Override
     public Audio speak(String model, String text, String voice, float speed, int sampleRate) {
-        return engines.speak(model, pronunciations.apply(text), voice, speed, sampleRate);
+        return engines.speak(model, spelled(text), voice, speed, sampleRate);
     }
 
     @Override
     public CompletableFuture<Void> speakStream(String model, String text, String voice, float speed, int sampleRate,
             Consumer<Audio> onChunk) {
-        return engines.speakStream(model, pronunciations.apply(text), voice, speed, sampleRate, onChunk);
+        return engines.speakStream(model, spelled(text), voice, speed, sampleRate, onChunk);
+    }
+
+    /** {@code text} with its words spelled, unless that takes it past {@link #MAX_SPOKEN}: then as it is. */
+    private String spelled(String text) {
+        String spelled = pronunciations.apply(text);
+        return spelled == null || spelled.length() <= Math.max(MAX_SPOKEN, text.length()) ? spelled : text;
     }
 
     @Override

@@ -68,7 +68,8 @@ class EmbeddedSetupTest {
     @Test
     void thePluginReadsTheSettingsAsMaunaOnItsOwnReadsTheEnvironment() {
         Map<String, String> env = Map.of("MAUNA_LISTEN_MODEL", " whisper ", "MAUNA_SPEAK_VOICE", "af_heart",
-                "MAUNA_DATA_DIR", "/srv/mauna", "MAUNA_MAX_SOCKETS_MASTER", "3", "MAUNA_PORT", "9");
+                "MAUNA_DATA_DIR", "/srv/mauna", "MAUNA_MAX_SOCKETS_MASTER", "3", "MAUNA_PORT", "9",
+                "MAUNA_SPEAK_PRONOUNCE", "Kea=Kay-ah");
         MaunaConfig own = MaunaConfig.fromEnvironment(env);
         EmbeddedSetup s = EmbeddedSetup.of(own, env);
         assertEquals(own, MaunaPlugin.config(s.settings(), s.listen(), Map.of()));

@@ -63,4 +63,17 @@ class PronunciationsTest {
         assertEquals(fake.models(), e.models());
         assertSame(fake, PronouncingEngines.of(fake, Pronunciations.NONE), "no pronunciations, no wrapper");
     }
+
+    @Test
+    void a_text_its_spellings_would_take_past_what_the_speakers_take_is_said_as_sent() {
+        FakeVoiceEngines fake = new FakeVoiceEngines(List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)))
+                .speaking(t -> new Audio(new float[240], 24000));
+        VoiceEngines e = PronouncingEngines.of(fake, Pronunciations.DEFAULT);
+        String many = "Mauna ".repeat(680).strip();   // 4079 characters, 4759 spelled
+        e.speak("kokoro", many, null, 0, 0);
+        e.speak("kokoro", "Mauna " + "x".repeat(4000), null, 0, 0);
+        List<String> given = fake.calls().stream().filter(c -> c.method().equals("speak")).map(c -> (String) c.input()).toList();
+        assertEquals(many, given.get(0));
+        assertEquals("Mau-na " + "x".repeat(4000), given.get(1), "one spelling more still fits");
+    }
 }
