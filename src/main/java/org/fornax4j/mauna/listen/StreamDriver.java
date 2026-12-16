@@ -34,6 +34,10 @@ import org.fornax4j.mauna.usage.Usage;
  * a finish's completion are {@linkplain #post posted}: the engine never waits on the session, so the session may feed,
  * finish and close the stream from an event without the two waiting on each other. A posted event that throws closes
  * the socket with {@link #SERVER_ERROR}.
+ *
+ * <p>Its other methods ({@link #feed}, {@link #finish}, {@link #closing}, {@link #end}, {@link #lag}, {@link #state}
+ * and the rest) hold no lock: call them only on the queue, from a client's message, an event, a finish's
+ * {@code then} or a posted task.
  */
 public final class StreamDriver {
 
