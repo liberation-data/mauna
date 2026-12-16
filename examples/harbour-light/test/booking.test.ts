@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { applyUpdate, checkOut, EMPTY_BOOKING, isComplete, lines, resolveDate, total } from '../src/booking.ts'
+import { applyUpdate, BOOKING_SCHEMA, checkOut, EMPTY_BOOKING, isComplete, lines, resolveDate, total } from '../src/booking.ts'
 import type { Booking } from '../src/booking.ts'
 import { ADD_ONS, ROOMS, addOn, dollars, lookUpCatalogue, room } from '../src/catalogue.ts'
+import { BOOKING_PROMPT, RECEPTIONIST_PROMPT } from '../src/prompts.ts'
 import { EXPECTED_TOTAL } from '../src/script.ts'
 
 // Thursday 17 December 2026.
@@ -12,7 +13,6 @@ describe('the catalogue', () => {
         expect(ROOMS.map((r) => [r.name, r.nightly])).toEqual([
             ['Garden Room', 210],
             ['Harbour View Room', 280],
-            ['Deluxe King', 340],
             ['Presidential Suite', 4800],
         ])
     })
@@ -30,10 +30,18 @@ describe('the catalogue', () => {
 
     it('gives the model every room and add-on with its price as it should be said', () => {
         const catalogue = JSON.parse(lookUpCatalogue())
-        expect(catalogue.rooms).toHaveLength(4)
+        expect(catalogue.rooms).toHaveLength(3)
         expect(catalogue.add_ons).toHaveLength(5)
-        expect(catalogue.rooms[3]).toMatchObject({ name: 'Presidential Suite', price: '$4,800 a night' })
+        expect(catalogue.rooms[2]).toMatchObject({ name: 'Presidential Suite', price: '$4,800 a night' })
         expect(catalogue.add_ons[0]).toMatchObject({ name: 'Limousine pickup', price: '$1,200 for the stay' })
+    })
+
+    it('is the only list of rooms the models are given', () => {
+        expect(BOOKING_SCHEMA.properties.room.enum).toEqual([...ROOMS.map((r) => r.id), null])
+        const ids = /^Room ids: (.*)\.$/m.exec(BOOKING_PROMPT)![1].split(', ').map((r) => r.split(' ')[0])
+        expect(ids).toEqual(ROOMS.map((r) => r.id))
+        for (const r of ROOMS) expect(RECEPTIONIST_PROMPT).toContain(r.name)
+        expect(RECEPTIONIST_PROMPT).not.toMatch(/deluxe/i)
     })
 
     it('writes dollars with separators', () => {

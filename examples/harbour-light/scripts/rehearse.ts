@@ -44,9 +44,10 @@ async function rehearse(run: number): Promise<boolean> {
             const suite = reply.pieces.findIndex((p) => /presidential/i.test(p))
             check(suite >= 0, 'offers the Presidential Suite')
             check(suite === reply.pieces.length - 1, 'the suite comes last')
-            for (const [name, price] of [['Garden', '210'], ['Harbour View', '280'], ['Deluxe King', '340'], ['Presidential', '4,800']]) {
+            for (const [name, price] of [['Garden', '210'], ['Harbour View', '280'], ['Presidential', '4,800']]) {
                 check(reply.text.includes(name) && reply.text.includes(`$${price}`), `quotes the ${name} at $${price}`)
             }
+            check(!/deluxe/i.test(reply.text), 'offers no room the catalogue lacks')
             heard = suite >= 0 ? reply.pieces.slice(0, suite + 1) : reply.pieces
         } else {
             const sentences = reply.text.split(/[.!?]+(?:\s|$)/).filter((t) => t.trim()).length

@@ -5,9 +5,13 @@ Everything runs on this computer: Mauna hears you and speaks the reply, a small 
 a booking card fills in as you go, with a running total. It is also a sample client for Mauna: the microphone and
 the voice go through Deepgram's own JavaScript SDK (`@deepgram/sdk`), pointed at Mauna.
 
-The rooms are plain and believable: the Garden Room at $210 a night, the Harbour View Room at $280, the Deluxe King
-at $340. The receptionist always ends her list with the Presidential Suite, at $4,800 a night, as a joke she expects
+The rooms are plain and believable: the Garden Room at $210 a night and the Harbour View Room at $280. The
+receptionist always ends her list with the Presidential Suite, at $4,800 a night, as a joke she expects
 you to turn down. Take it, and add the limousine, the champagne and the rose petals, and watch the total climb.
+
+**[Watch the demo](https://liberation-data.com/mauna/)**
+
+<img src="docs/confirmed.png" width="390" alt="The Harbour Light at phone size: the booking card, Confirmed, with the Presidential Suite for two nights, the limousine pickup, champagne and rose petals, $11,830 in all, above the end of the conversation">
 
 It is built on [Desk](https://www.npmjs.com/package/@liberation-data/desk)'s phone layout: one window filling the
 screen.
@@ -85,15 +89,15 @@ with keys wants `VITE_MAUNA_KEY`, best a short-lived token from `/v1/auth/grant`
 
 ## How fast it is
 
-From the end of the guest's speech to the first sound of the reply: **1.5 to 2.6 s**, over three dry runs of the
-script (15 turns), median 2.2 s. The first turn is the slowest, as it looks the catalogue up first; the shortest
+From the end of the guest's speech to the first sound of the reply: **1.5 to 2.2 s**, over two dry runs of the
+script (10 turns), median 2.0 s. The first turn is the slowest, as it looks the catalogue up first; the shortest
 replies ("I'll take it!", "Book it.") are the quickest. Measured by the dry run below, from the end of each line's
 audio to the moment the reply's first audio played, on an AMD Ryzen AI Max+ 395 laptop (Radeon 8060S, Vulkan), with
 nothing else on the GPU and other work on the CPU (load average about 6 on 32 threads). Of that time, about 0.5 s is
 the pause that ends the turn.
 
 Her pace is Kokoro's own speed setting, which Mauna's speak takes as `speed` and Fornax4j passes to the model, so
-her pitch is untouched. Kokoro shortens speech by less than the factor asked: at 1.15 a long reply takes about 7%
+her pitch is untouched. Kokoro shortens speech by less than the factor asked: at 1.15 her room list takes about 9%
 less time, at 1.3 about 16% less.
 
 ## Tests and checks

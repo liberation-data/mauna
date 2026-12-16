@@ -1,7 +1,7 @@
 // The Harbour Light's catalogue: its rooms and the extras a stay can carry. Every price is in US dollars. A room is
 // charged by the night; an add-on once for the stay.
 
-export type RoomId = 'garden' | 'harbour-view' | 'deluxe-king' | 'presidential'
+export type RoomId = 'garden' | 'harbour-view' | 'presidential'
 export type AddOnId = 'limousine' | 'champagne' | 'rose-petals' | 'string-quartet' | 'helicopter'
 
 export interface Room {
@@ -22,7 +22,6 @@ export interface AddOn {
 export const ROOMS: readonly Room[] = [
     { id: 'garden', name: 'Garden Room', nightly: 210, sleeps: 2, about: 'a queen bed, opening onto the garden' },
     { id: 'harbour-view', name: 'Harbour View Room', nightly: 280, sleeps: 2, about: 'a king bed, looking over the boats' },
-    { id: 'deluxe-king', name: 'Deluxe King', nightly: 340, sleeps: 2, about: 'a king bed, a sofa and a deep bath' },
     {
         id: 'presidential',
         name: 'Presidential Suite',

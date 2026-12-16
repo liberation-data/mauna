@@ -233,10 +233,10 @@ describe('cutting in', () => {
         await tick()
         s.ear.hear('A nice room, please.')
         await tick()
-        s.chat.text('Lovely. The Deluxe King is $340 a night. ')
+        s.chat.text('Lovely. The Harbour View Room is $280 a night. ')
         s.chat.text('Or, if you’re feeling fancy, there’s the Presidential Suite at $4,800 a night, ha. ')
         await tick()
-        // Three pieces: "Lovely.", the Deluxe King, and the suite.
+        // Three pieces: "Lovely.", the Harbour View, and the suite.
         s.voice.play(2000)
         s.voice.play(3000)
         s.voice.play(4500)
@@ -257,7 +257,7 @@ describe('cutting in', () => {
         expect(session.current.phase).toBe('listening')
         expect(session.current.turns.at(-1)).toEqual({
             who: 'desk',
-            text: 'Lovely. The Deluxe King is $340 a night. Or, if you’re feeling fancy, there’s the Presidential Suite at $4,800 a night, ha.',
+            text: 'Lovely. The Harbour View Room is $280 a night. Or, if you’re feeling fancy, there’s the Presidential Suite at $4,800 a night, ha.',
             cutOff: true,
         })
         expect(cues.filter((c) => c.cue === 'speech-ended')).toEqual([{ cue: 'speech-ended', detail: { interrupted: true } }])
@@ -406,7 +406,7 @@ describe('a reply', () => {
         expect(said).toEqual(['One moment.', 'It is $210.'])
         expect(reply.text).toBe('One moment. It is $210.')
         expect(reply.toolMessages[0]).toMatchObject({ role: 'assistant', content: 'One moment.' })
-        expect(JSON.parse(reply.toolMessages[1].content as string).rooms).toHaveLength(4)
+        expect(JSON.parse(reply.toolMessages[1].content as string).rooms).toHaveLength(3)
         expect(ended).toBe(1)
     })
 

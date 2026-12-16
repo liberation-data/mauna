@@ -29,7 +29,7 @@ describe('cutting a reply into pieces', () => {
     })
 
     it('cuts at a spaced dash, where a speaker pauses', () => {
-        expect(all(['The Deluxe King — or, if you’re feeling fancy, the suite.'])).toEqual(['The Deluxe King —', 'or, if you’re feeling fancy, the suite.'])
+        expect(all(['The Harbour View — or, if you’re feeling fancy, the suite.'])).toEqual(['The Harbour View —', 'or, if you’re feeling fancy, the suite.'])
     })
 
     it('ends a piece after closing quotes and ellipses', () => {
@@ -125,19 +125,19 @@ describe('the conversation', () => {
     it('keeps a cut-off reply as far as it was heard, and tells the model what the guest cut in on', () => {
         const c = new Conversation('prompt')
         c.guest('A nice room, please.')
-        c.desk(reply(['Lovely.', 'The Deluxe King is $340 a night.', 'Or there’s the Presidential Suite at $4,800 a night, ha.', 'Unheard.']), [
+        c.desk(reply(['Lovely.', 'The Harbour View Room is $280 a night.', 'Or there’s the Presidential Suite at $4,800 a night, ha.', 'Unheard.']), [
             'Lovely.',
-            'The Deluxe King is $340 a night.',
+            'The Harbour View Room is $280 a night.',
             'Or there’s the Presidential Suite at $4,800 a night, ha.',
         ])
         c.guest('I’ll take it!')
         const messages = c.messages()
-        expect(messages.at(-2)).toEqual({ role: 'assistant', content: 'Lovely. The Deluxe King is $340 a night. Or there’s the Presidential Suite at $4,800 a night, ha. …' })
+        expect(messages.at(-2)).toEqual({ role: 'assistant', content: 'Lovely. The Harbour View Room is $280 a night. Or there’s the Presidential Suite at $4,800 a night, ha. …' })
         expect(messages.at(-1)).toEqual({ role: 'user', content: '(cutting in as you say "Or there’s the Presidential Suite at $4,800 a night, ha.") I’ll take it!' })
         expect(transcript(c.turns())).toBe(
             [
                 'Guest: A nice room, please.',
-                'Receptionist: Lovely. The Deluxe King is $340 a night. Or there’s the Presidential Suite at $4,800 a night, ha. [the guest cut in here]',
+                'Receptionist: Lovely. The Harbour View Room is $280 a night. Or there’s the Presidential Suite at $4,800 a night, ha. [the guest cut in here]',
                 'Guest (cutting in as she says "Or there’s the Presidential Suite at $4,800 a night, ha."): I’ll take it!',
             ].join('\n'),
         )
