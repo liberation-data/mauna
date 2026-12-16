@@ -1,6 +1,7 @@
 package org.fornax4j.mauna;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
@@ -12,6 +13,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.fornax4j.mauna.engine.Audio;
 import org.fornax4j.mauna.engine.FakeVoiceEngines;
+import org.fornax4j.mauna.engine.Pronunciations;
 import org.fornax4j.mauna.engine.Voice;
 import org.fornax4j.mauna.engine.VoiceModel;
 import org.fornax4j.mauna.http.Reply;
@@ -53,8 +55,21 @@ class SpeakRouteTest {
             HttpResponse<byte[]> r = post(m, "/v1/speak", null, "{\"text\":\"Mauna says hi.\"}");
             assertEquals(200, r.statusCode());
             assertEquals("14", r.headers().firstValue("dg-char-count").orElseThrow());
+            assertSame(fake, m.engines(), "Mauna.engines() stays the engines it was given");
         }
         assertEquals(List.of("Mau-na says hi."), fake.calls().stream().filter(c -> c.method().equals("speak"))
+                .map(FakeVoiceEngines.Call::input).toList());
+    }
+
+    @Test
+    void saysTheTextAsSentWithPronunciationsTurnedOff() throws Exception {
+        FakeVoiceEngines fake = engines();
+        MaunaConfig off = new MaunaConfig("127.0.0.1", 0, null, null, Set.of(), null, null, null, 8, 64,
+                Pronunciations.NONE);
+        try (Mauna m = Mauna.start(off, fake)) {
+            assertEquals(200, post(m, "/v1/speak", null, "{\"text\":\"Mauna says hi.\"}").statusCode());
+        }
+        assertEquals(List.of("Mauna says hi."), fake.calls().stream().filter(c -> c.method().equals("speak"))
                 .map(FakeVoiceEngines.Call::input).toList());
     }
 
