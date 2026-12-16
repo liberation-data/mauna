@@ -8,13 +8,15 @@
 //   CUES_FILE=/tmp/harbour-cues.jsonl LINES=1.wav,2.wav,3.wav,4.wav,5.wav OUT=/tmp/dry-run.mp4 \
 //     CHROMIUM=/path/to/chrome npm run dry-run
 //
-// LINES are the guest's lines, in the script's order, as WAV files. COLOR_SCHEME is light (default) or dark.
+// LINES are the guest's lines, in the script's order, as WAV files. COLOR_SCHEME is light (default) or dark. The
+// clip is muxed with ffmpeg, which must be on the PATH.
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { chromium } from 'playwright-core'
 import type { Page } from 'playwright-core'
+import type { Cue } from '../src/cues.ts'
 
 const APP = process.env.APP_URL ?? 'http://localhost:5173'
 const MAUNA = process.env.MAUNA_URL ?? 'http://localhost:54155'
@@ -40,12 +42,6 @@ function required(name: string): string {
 if (LINES.length !== 5) throw new Error('LINES needs the five lines, in order')
 mkdirSync(WORK, { recursive: true })
 writeFileSync(CUES_FILE, '')
-
-interface Cue {
-    readonly cue: string
-    readonly t: number
-    readonly [key: string]: unknown
-}
 
 function cues(): Cue[] {
     return readFileSync(CUES_FILE, 'utf8')
