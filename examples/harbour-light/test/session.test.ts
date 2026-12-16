@@ -1,0 +1,373 @@
+import { describe, expect, it } from 'vitest'
+import type { ChatClient, ChatEvent, ChatRequest } from '../src/chat.ts'
+import type { CueName } from '../src/cues.ts'
+import { runReply } from '../src/reply.ts'
+import { Session } from '../src/session.ts'
+import type { Ear, EarHandlers, Listening, Voice, VoiceHandlers } from '../src/session.ts'
+
+const TODAY = new Date(2026, 11, 17)
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+/** A chat model whose replies the test writes: each `stream` waits for the test to send its events. */
+class FakeChat implements ChatClient {
+    readonly model = 'fake'
+    readonly requests: ChatRequest[] = []
+    readonly bookings: string[] = []
+    private streams: { push(e: ChatEvent): void; close(): void }[] = []
+
+    async *stream(request: ChatRequest, signal?: AbortSignal): AsyncIterable<ChatEvent> {
+        this.requests.push(request)
+        const queue: (ChatEvent | null)[] = []
+        let wake: (() => void) | null = null
+        this.streams.push({
+            push: (e) => (queue.push(e), wake?.()),
+            close: () => (queue.push(null), wake?.()),
+        })
+        for (;;) {
+            if (signal?.aborted) throw new DOMException('aborted', 'AbortError')
+            const next = queue.shift()
+            if (next === null) return
+            if (next) {
+                yield next
+                continue
+            }
+            await new Promise<void>((resolve) => {
+                wake = resolve
+                signal?.addEventListener('abort', () => resolve(), { once: true })
+            })
+        }
+    }
+
+    async complete(request: ChatRequest): Promise<string> {
+        this.requests.push(request)
+        return this.bookings.shift() ?? '{}'
+    }
+
+    /** The latest stream: send text, a tool call, or the end. */
+    get open() {
+        return this.streams.at(-1)!
+    }
+
+    text(t: string) {
+        this.open.push({ kind: 'text', text: t })
+    }
+}
+
+class FakeEar implements Ear {
+    handlers: EarHandlers | null = null
+    finished = 0
+    cancelled = 0
+    async listen(handlers: EarHandlers): Promise<Listening> {
+        this.handlers = handlers
+        return { finish: () => this.finished++, cancel: () => this.cancelled++ }
+    }
+    hear(text: string, at = 1000) {
+        this.handlers!.onHeard(text, at)
+    }
+}
+
+class FakeVoice implements Voice {
+    handlers: VoiceHandlers | null = null
+    said: string[] = []
+    ended = false
+    started = 0
+    stops = 0
+    begin(handlers: VoiceHandlers) {
+        this.handlers = handlers
+        this.said = []
+        this.ended = false
+        this.started = 0
+    }
+    say(piece: string) {
+        this.said.push(piece)
+    }
+    end() {
+        this.ended = true
+    }
+    stop() {
+        this.stops++
+        return this.said.slice(0, this.started)
+    }
+    /** The next piece starts playing, at `at`. */
+    play(at: number) {
+        const i = this.started++
+        this.handlers!.onPieceStart(this.said[i], i, at)
+    }
+}
+
+function setup() {
+    const ear = new FakeEar()
+    const voice = new FakeVoice()
+    const chat = new FakeChat()
+    const cues: { cue: CueName; detail?: Record<string, unknown> }[] = []
+    const session = new Session({ ear, voice, chat, today: () => TODAY, cue: (cue, detail) => cues.push({ cue, detail }) })
+    return { ear, voice, chat, cues, session }
+}
+
+describe('a turn', () => {
+    it('listens on a tap, replies to what was heard, and speaks it piece by piece', async () => {
+        const { ear, voice, chat, cues, session } = setup()
+        session.tap()
+        await tick()
+        expect(session.current.phase).toBe('listening')
+        ear.handlers!.onPartial('Hi')
+        expect(session.current.partial).toBe('Hi')
+        ear.hear('Hi! A nice room, please.', 1000)
+        await tick()
+        expect(session.current.phase).toBe('thinking')
+        expect(session.current.turns).toEqual([{ who: 'guest', text: 'Hi! A nice room, please.' }])
+
+        chat.text('Lovely. We have')
+        await tick()
+        expect(voice.said).toEqual(['Lovely.'])
+        expect(session.current.writing).toBe('Lovely. We have')
+        voice.play(3400)
+        expect(session.current.phase).toBe('speaking')
+        expect(session.current.latencies).toEqual([2400])
+
+        chat.text(' rooms.')
+        chat.open.close()
+        await tick()
+        expect(voice.said).toEqual(['Lovely.', 'We have rooms.'])
+        expect(voice.ended).toBe(true)
+        voice.play(4000)
+        voice.handlers!.onFinished()
+        expect(session.current.phase).toBe('idle')
+        expect(session.current.turns.at(-1)).toEqual({ who: 'desk', text: 'Lovely. We have rooms.', cutOff: false })
+        expect(cues.map((c) => c.cue)).toEqual([
+            'listening-started',
+            'listening-stopped',
+            'speech-started',
+            'piece-started',
+            'booking',
+            'piece-started',
+            'speech-ended',
+        ])
+    })
+
+    it('asks the model to look the catalogue up first, until it has', async () => {
+        const { ear, voice, chat, session } = setup()
+        session.tap()
+        await tick()
+        ear.hear('A room?')
+        await tick()
+        expect(chat.requests[0].tool_choice).toBe('required')
+        chat.open.push({ kind: 'tool_calls', calls: [{ id: 'c', type: 'function', function: { name: 'look_up_catalogue', arguments: '{}' } }] })
+        chat.open.close()
+        await tick()
+        expect(chat.requests[1].tool_choice).toBe('auto')
+        expect(chat.requests[1].messages.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'c' })
+        chat.text('Yes.')
+        chat.open.close()
+        await tick()
+        voice.play(2000)
+        voice.handlers!.onFinished()
+        session.tap()
+        await tick()
+        ear.hear('And?')
+        await tick()
+        expect(chat.requests.at(-1)!.tool_choice).toBe('auto')
+    })
+
+    it('ends listening early on a tap, and goes idle if nothing was said', async () => {
+        const { ear, chat, session } = setup()
+        session.tap()
+        await tick()
+        session.tap()
+        expect(ear.finished).toBe(1)
+        ear.hear('  ')
+        await tick()
+        expect(session.current.phase).toBe('idle')
+        expect(chat.requests).toEqual([])
+    })
+
+    it('says what went wrong when listening fails', async () => {
+        const { ear, session } = setup()
+        session.tap()
+        await tick()
+        ear.handlers!.onError(new Error('no microphone'))
+        expect(session.current).toMatchObject({ phase: 'idle', error: "Couldn't listen: no microphone. Check that Mauna is running and the microphone is allowed, then tap Talk." })
+    })
+})
+
+describe('cutting in', () => {
+    async function offerTheSuite() {
+        const s = setup()
+        s.session.tap()
+        await tick()
+        s.ear.hear('A nice room, please.')
+        await tick()
+        s.chat.text('Lovely. The Deluxe King is $340 a night. ')
+        s.chat.text('Or, if you’re feeling fancy, there’s the Presidential Suite at $4,800 a night, ha. ')
+        await tick()
+        // Three pieces: "Lovely.", the Deluxe King, and the suite.
+        s.voice.play(2000)
+        s.voice.play(3000)
+        s.voice.play(4500)
+        return s
+    }
+
+    it('cues the moment the suite starts playing', async () => {
+        const { cues } = await offerTheSuite()
+        expect(cues.filter((c) => c.cue === 'presidential')).toEqual([
+            { cue: 'presidential', detail: { piece: 'Or, if you’re feeling fancy, there’s the Presidential Suite at $4,800 a night, ha.' } },
+        ])
+    })
+
+    it('stops her at once, keeps what was heard, and listens', async () => {
+        const { ear, voice, chat, cues, session } = await offerTheSuite()
+        session.tap()
+        expect(voice.stops).toBe(1)
+        expect(session.current.phase).toBe('listening')
+        expect(session.current.turns.at(-1)).toEqual({
+            who: 'desk',
+            text: 'Lovely. The Deluxe King is $340 a night. Or, if you’re feeling fancy, there’s the Presidential Suite at $4,800 a night, ha.',
+            cutOff: true,
+        })
+        expect(cues.filter((c) => c.cue === 'speech-ended')).toEqual([{ cue: 'speech-ended', detail: { interrupted: true } }])
+
+        // Late text from the cut-off reply goes nowhere.
+        await tick()
+        ear.hear("I'll take it!")
+        await tick()
+        const asked = chat.requests.at(-1)!.messages
+        expect(asked.at(-1)).toEqual({
+            role: 'user',
+            content: '(cutting in as you say "Or, if you’re feeling fancy, there’s the Presidential Suite at $4,800 a night, ha.") I\'ll take it!',
+        })
+    })
+
+    it('ignores a piece that starts after she was cut off', async () => {
+        const { voice, session } = await offerTheSuite()
+        const stale = voice.handlers!
+        session.tap()
+        stale.onPieceStart('late', 2, 5000)
+        stale.onFinished()
+        expect(session.current.phase).toBe('listening')
+        expect(session.current.latencies).toHaveLength(1)
+    })
+
+    it('cuts in while she is still thinking, before a word', async () => {
+        const { ear, voice, chat, session } = setup()
+        session.tap()
+        await tick()
+        ear.hear('Hello?')
+        await tick()
+        session.tap()
+        await tick()
+        expect(voice.stops).toBe(1)
+        expect(session.current.phase).toBe('listening')
+        expect(session.current.turns).toEqual([{ who: 'guest', text: 'Hello?' }])
+        // The model is asked to look the catalogue up again: the cut-off reply's lookup was dropped.
+        ear.hear('Hi')
+        await tick()
+        expect(chat.requests.at(-1)!.tool_choice).toBe('required')
+    })
+})
+
+describe('the card', () => {
+    it('follows each turn of the guest’s, from the conversation up to their words', async () => {
+        const { ear, voice, chat, cues, session } = setup()
+        chat.bookings.push(JSON.stringify({ latest_line: 'asks for a room', check_in: 'friday', nights: 2, guests: null, room: null, add_ons: [] }))
+        session.tap()
+        await tick()
+        ear.hear('A nice room for Friday. Two nights.')
+        await tick()
+        chat.text('Lovely.')
+        chat.open.close()
+        await tick()
+        await tick()
+        const asked = chat.requests.at(-1)!
+        expect(asked.response_format).toMatchObject({ type: 'json_schema' })
+        expect(asked.messages[1].content).toContain("The guest's latest line: A nice room for Friday. Two nights.")
+        expect(asked.messages[1].content).not.toContain('Receptionist: Lovely.')
+        expect(session.current.booking).toMatchObject({ checkIn: new Date(2026, 11, 18), nights: 2, roomId: null })
+        voice.play(1)
+        voice.handlers!.onFinished()
+
+        chat.bookings.push(JSON.stringify({ latest_line: 'book', check_in: null, nights: null, guests: null, room: 'garden', add_ons: [] }))
+        session.tap()
+        await tick()
+        ear.hear('The garden room. Book it.')
+        await tick()
+        chat.text('Done.')
+        chat.open.close()
+        await tick()
+        await tick()
+        expect(session.current.booking.confirmed).toBe(true)
+        expect(cues.map((c) => c.cue)).toContain('confirmed')
+    })
+
+    it('still follows a turn whose reply was cut off', async () => {
+        const { ear, chat, session } = setup()
+        chat.bookings.push(JSON.stringify({ latest_line: 'asks for a room', check_in: 'friday', nights: 2, guests: null, room: null, add_ons: [] }))
+        session.tap()
+        await tick()
+        ear.hear('Friday, two nights.')
+        await tick()
+        session.tap()
+        await tick()
+        await tick()
+        expect(session.current.booking.nights).toBe(2)
+    })
+
+    it('starts over', async () => {
+        const { ear, chat, session } = setup()
+        session.tap()
+        await tick()
+        ear.hear('Hi')
+        await tick()
+        session.reset()
+        expect(session.current).toMatchObject({ phase: 'idle', turns: [], writing: '' })
+        expect(chat.requests).toHaveLength(1)
+    })
+})
+
+describe('a reply', () => {
+    it('speaks the text written before a lookup, then the rest', async () => {
+        const chat = new FakeChat()
+        const said: string[] = []
+        let ended = 0
+        const done = runReply(chat, [], { say: (p) => said.push(p), end: () => ended++ }, { lookUpFirst: true })
+        await tick()
+        chat.text('One moment.')
+        chat.open.push({ kind: 'tool_calls', calls: [{ id: 'c', type: 'function', function: { name: 'look_up_catalogue', arguments: '' } }] })
+        chat.open.close()
+        await tick()
+        chat.text('It is $210.')
+        chat.open.close()
+        const reply = await done
+        expect(said).toEqual(['One moment.', 'It is $210.'])
+        expect(reply.text).toBe('One moment. It is $210.')
+        expect(reply.toolMessages[0]).toMatchObject({ role: 'assistant', content: 'One moment.' })
+        expect(JSON.parse(reply.toolMessages[1].content as string).rooms).toHaveLength(4)
+        expect(ended).toBe(1)
+    })
+
+    it('answers a call to a tool it doesn’t have with an error', async () => {
+        const chat = new FakeChat()
+        const done = runReply(chat, [], { say: () => {}, end: () => {} })
+        await tick()
+        chat.open.push({ kind: 'tool_calls', calls: [{ id: 'x', type: 'function', function: { name: 'book_room', arguments: '{}' } }] })
+        chat.open.close()
+        await tick()
+        chat.open.close()
+        const reply = await done
+        expect(reply.toolMessages[1].content).toContain('no tool called book_room')
+    })
+
+    it('stops offering the tool after two rounds of calls', async () => {
+        const chat = new FakeChat()
+        const done = runReply(chat, [], { say: () => {}, end: () => {} })
+        const call = { kind: 'tool_calls' as const, calls: [{ id: 'c', type: 'function' as const, function: { name: 'look_up_catalogue', arguments: '{}' } }] }
+        for (let i = 0; i < 2; i++) {
+            await tick()
+            chat.open.push(call)
+            chat.open.close()
+        }
+        await tick()
+        expect(chat.requests[2].tools).toBeUndefined()
+        chat.open.close()
+        await done
+    })
+})

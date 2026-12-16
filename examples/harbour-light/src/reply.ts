@@ -1,0 +1,123 @@
+// One reply from the desk: streamed from the chat model, looking up the catalogue when it asks, each piece handed
+// to the voice as soon as it is complete. And, once the reply is written, the booking card's JSON for the turn.
+
+import { applyUpdate, BOOKING_SCHEMA } from './booking.ts'
+import type { Booking, BookingUpdate } from './booking.ts'
+import { CATALOGUE_TOOL, lookUpCatalogue } from './catalogue.ts'
+import type { ChatClient, ChatMessage, ToolCall } from './chat.ts'
+import { describeBooking, BOOKING_PROMPT } from './prompts.ts'
+import { transcript } from './conversation.ts'
+import type { Turn } from './conversation.ts'
+import { Segmenter, speakable } from './segments.ts'
+
+export interface Reply {
+    /** The tool calls and their answers, in order, for the history. */
+    readonly toolMessages: ChatMessage[]
+    /** The pieces handed to the voice, in order. */
+    readonly pieces: string[]
+    /** The whole reply as written. */
+    text: string
+}
+
+/** Where a reply's pieces go: the voice queues each, and `end` says no more are coming. */
+export interface PieceSink {
+    say(piece: string): void
+    end(): void
+}
+
+const MAX_TOOL_ROUNDS = 2
+
+/**
+ * Streams the desk's reply to `messages`. Each finished piece goes to `sink` as it is written; `onText` sees the
+ * reply so far. Tool calls are answered and the model asked again, at most twice. Aborting `signal` stops it
+ * where it is, throwing the abort; `reply` keeps what was written. With `lookUpFirst`, the model must call the
+ * catalogue before it says anything.
+ */
+export async function runReply(
+    chat: ChatClient,
+    messages: readonly ChatMessage[],
+    sink: PieceSink,
+    options: { signal?: AbortSignal; onText?: (text: string) => void; reply?: Reply; lookUpFirst?: boolean } = {},
+): Promise<Reply> {
+    const reply = options.reply ?? { toolMessages: [], pieces: [], text: '' }
+    const say = (piece: string) => {
+        const words = speakable(piece)
+        if (!words) return
+        reply.pieces.push(words)
+        sink.say(words)
+    }
+    for (let round = 0; ; round++) {
+        const segmenter = new Segmenter()
+        let written = ''
+        let calls: readonly ToolCall[] = []
+        // Until the catalogue is in the history, the first round must look it up, so no price is made up.
+        const choice = round === 0 && options.lookUpFirst ? ('required' as const) : ('auto' as const)
+        const tools = round < MAX_TOOL_ROUNDS ? { tools: [CATALOGUE_TOOL], tool_choice: choice } : {}
+        const request = { messages: [...messages, ...reply.toolMessages], ...tools, max_tokens: 400, temperature: 0.3 }
+        for await (const event of chat.stream(request, options.signal)) {
+            if (event.kind === 'tool_calls') {
+                calls = event.calls
+                continue
+            }
+            // Text from an earlier round (before a tool call) and this round's are one reply, a space apart.
+            if (!written && reply.text && !/\s$/.test(reply.text)) reply.text += ' '
+            written += event.text
+            reply.text += event.text
+            options.onText?.(reply.text)
+            for (const piece of segmenter.push(event.text)) say(piece)
+        }
+        const rest = segmenter.flush()
+        if (rest) say(rest)
+        if (calls.length === 0) {
+            sink.end()
+            return reply
+        }
+        reply.toolMessages.push({ role: 'assistant', content: written || null, tool_calls: calls })
+        for (const call of calls) reply.toolMessages.push({ role: 'tool', tool_call_id: call.id, content: answer(call) })
+    }
+}
+
+/** The answer to a tool call: the catalogue, or that there is no such tool. */
+export function answer(call: ToolCall): string {
+    if (call.function.name !== CATALOGUE_TOOL.function.name) return JSON.stringify({ error: `no tool called ${call.function.name}` })
+    return lookUpCatalogue()
+}
+
+/** The booking model's question: the card so far, the conversation, and the guest's latest line apart. */
+export function bookingRequest(turns: readonly Turn[], booking: Booking): string {
+    const latest = turns.findLast((t) => t.who === 'guest')
+    return [
+        `The card so far: ${describeBooking(booking)}`,
+        `The conversation:\n${transcript(turns)}`,
+        latest ? `The guest's latest line: ${latest.text}` : '',
+    ].filter(Boolean).join('\n\n')
+}
+
+/** Asks the model for the booking as the conversation now has it, and applies it to the card. */
+export async function updateBooking(
+    chat: ChatClient,
+    turns: readonly Turn[],
+    booking: Booking,
+    today: Date,
+    signal?: AbortSignal,
+): Promise<Booking> {
+    const content = await chat.complete(
+        {
+            messages: [
+                { role: 'system', content: BOOKING_PROMPT },
+                { role: 'user', content: bookingRequest(turns, booking) },
+            ],
+            response_format: { type: 'json_schema', json_schema: { name: 'booking', strict: true, schema: BOOKING_SCHEMA } },
+            max_tokens: 200,
+            temperature: 0,
+        },
+        signal,
+    )
+    let update: BookingUpdate
+    try {
+        update = JSON.parse(content)
+    } catch {
+        return booking
+    }
+    return applyUpdate(booking, update, today)
+}

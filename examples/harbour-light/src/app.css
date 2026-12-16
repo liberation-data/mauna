@@ -1,0 +1,183 @@
+/* The Harbour Light: Desk's tokens throughout, so it follows light and dark and the person's text size. */
+
+/* The desk fills the screen, and only the conversation scrolls. */
+html,
+body,
+#root {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+}
+
+body {
+    background: var(--desk-ground);
+    color: var(--desk-ink);
+    font-family: var(--desk-font);
+    font-size: var(--desk-text-body);
+    line-height: 1.5;
+}
+
+.hl-empty {
+    display: grid;
+    place-items: center;
+    height: 100%;
+}
+
+.hl-stay {
+    display: grid;
+    gap: var(--desk-space-2);
+    padding: var(--desk-space-3) var(--desk-space-4);
+    border-bottom: 1px solid var(--desk-rule);
+}
+
+.hl-stay-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--desk-space-3);
+}
+
+.hl-stay-title {
+    margin: 0;
+    font-size: var(--desk-text-lead);
+    font-weight: var(--desk-weight-title);
+}
+
+.hl-status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--desk-space-2);
+    color: var(--desk-muted);
+    font-size: var(--desk-text-small);
+}
+
+.hl-status-confirmed {
+    color: var(--desk-ink);
+    font-weight: var(--desk-weight-title);
+}
+
+.hl-card {
+    display: grid;
+    gap: var(--desk-space-2);
+    padding: var(--desk-space-3);
+    border: 1px solid var(--desk-rule);
+    border-radius: var(--desk-radius);
+    background: var(--desk-surface);
+    transition: border-color 200ms var(--desk-ease);
+}
+
+.hl-card-confirmed {
+    border-color: var(--desk-ok);
+}
+
+.hl-facts {
+    display: grid;
+    gap: var(--desk-space-2);
+    margin: 0;
+}
+
+.hl-facts > div {
+    display: grid;
+    grid-template-columns: 5.5em 1fr;
+    gap: var(--desk-space-3);
+}
+
+.hl-facts dt {
+    color: var(--desk-muted);
+}
+
+.hl-facts dd {
+    margin: 0;
+}
+
+.hl-pending {
+    color: var(--desk-muted);
+}
+
+.hl-lines {
+    display: grid;
+    gap: var(--desk-space-2);
+    margin: 0;
+    padding: var(--desk-space-2) 0 0;
+    border-top: 1px solid var(--desk-rule);
+    list-style: none;
+}
+
+.hl-lines li,
+.hl-total {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--desk-space-3);
+}
+
+.hl-line-detail {
+    margin-left: var(--desk-space-2);
+    color: var(--desk-muted);
+    font-size: var(--desk-text-small);
+}
+
+.hl-amount {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.hl-total {
+    padding-top: var(--desk-space-2);
+    border-top: 1px solid var(--desk-rule);
+    font-size: var(--desk-text-title);
+    font-weight: var(--desk-weight-title);
+}
+
+.hl-hint {
+    margin: 0;
+    color: var(--desk-muted);
+}
+
+.hl-talkbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--desk-space-2);
+    padding: var(--desk-space-3) var(--desk-space-4) max(var(--desk-space-3), env(safe-area-inset-bottom));
+}
+
+.hl-talk-row {
+    display: flex;
+    align-items: center;
+    gap: var(--desk-space-3);
+}
+
+.hl-talk-status {
+    flex: 1;
+    margin: 0;
+    color: var(--desk-muted);
+    font-size: var(--desk-text-small);
+}
+
+.hl-talk {
+    gap: var(--desk-space-2);
+}
+
+.hl-error {
+    margin: 0;
+    color: var(--desk-bad);
+    font-size: var(--desk-text-small);
+}
+
+.hl-models {
+    margin: 0;
+    text-wrap: balance;
+    color: var(--desk-muted);
+    font-size: var(--desk-text-caption);
+    text-align: center;
+}
+
+.hl-model {
+    white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hl-card {
+        transition: none;
+    }
+}
