@@ -1,0 +1,338 @@
+package org.fornax4j.mauna.listen;
+
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
+import java.util.function.LongSupplier;
+import org.fornax4j.mauna.engine.EngineException;
+import org.fornax4j.mauna.engine.ListenEvent;
+import org.fornax4j.mauna.engine.ListenOptions;
+import org.fornax4j.mauna.engine.TranscriptionStream;
+import org.fornax4j.mauna.engine.VoiceEngines;
+import org.fornax4j.mauna.socket.Serial;
+import org.fornax4j.mauna.socket.Sink;
+import org.fornax4j.mauna.stats.Stats;
+import org.fornax4j.mauna.usage.Usage;
+
+/**
+ * A live transcription socket's stream, whatever its protocol: the engine's stream, opened, fed, finished and closed;
+ * the queue its client's messages and the engine's events run on, one at a time and in order; its idle time-out; the
+ * latencies, usage and summary every stream gives. A protocol ({@link ListenSession}, Deepgram's) reads its client's
+ * messages, decodes their audio, and writes its own replies from the engine's events, which reach it through
+ * {@link Handler}; this does the rest, the same for each.
+ *
+ * <p>Client messages are {@linkplain #fromClient called}: the socket's thread waits for each, which holds back a client
+ * that sends faster than it is heard, and lets Jetty reuse the message's buffer once it returns. The engine's events and
+ * a finish's completion are {@linkplain #post posted}: the engine never waits on the session, so the session may feed,
+ * finish and close the stream from an event without the two waiting on each other. A posted event that throws closes
+ * the socket with {@link #SERVER_ERROR}.
+ *
+ * <p>{@link #open}, {@link #fromClient}, {@link #post} and {@link #clientGone} queue their work themselves; its other
+ * methods ({@link #feed}, {@link #finish}, {@link #closing}, {@link #end}, {@link #lag}, {@link #state} and the rest)
+ * hold no lock: call them only on the queue, from a client's message, an event, a finish's {@code then} or a posted
+ * task.
+ */
+public final class StreamDriver {
+
+    /** A normal close: the stream ended as the client asked. */
+    public static final int NORMAL = 1000;
+    /** The server couldn't go on: the engine failed. */
+    public static final int SERVER_ERROR = 1011;
+
+    /** How long a socket may go with no audio and no message, while it listens, before it is closed. */
+    public static final Duration IDLE = Duration.ofSeconds(10);
+
+    /** The most arrival times it keeps. */
+    static final int MAX_ARRIVALS = 4096;
+
+    /** Audio after the last final shorter than this goes unmentioned: the tail of a turn, not audio lost. */
+    private static final double UNFINISHED_MIN_SECONDS = 0.1;
+
+    /** What a protocol does with the engine's events, on the queue, while the stream is open. */
+    public interface Handler {
+        /** An engine event other than {@link ListenEvent.Failed}, which ends the stream here. */
+        void event(ListenEvent event);
+    }
+
+    /**
+     * How a stream ended, for its summary, so a stream with few finals or none explains itself. A protocol adds its own,
+     * in its own terms (Deepgram's {@code CloseStream}, say), to these shared ones.
+     *
+     * @param words what the summary says, after the numbers
+     * @param asked whether the client asked for the end and waited for its last finals: if not, the summary also says
+     *              how much audio came after the last final, which no final covers
+     */
+    public record Ending(String words, boolean asked) {
+        /** Failed to open. */
+        public static final Ending OPEN_FAILED = new Ending("failed to open", false);
+        /** Failed to finish. */
+        public static final Ending FINISH_FAILED = new Ending("failed to finish", false);
+        /** The engine's stream failed, or an event did. */
+        public static final Ending FAILED = new Ending("transcription failed", false);
+        /** Closed as idle. */
+        public static final Ending IDLE = new Ending("closed as idle", false);
+    }
+
+    /** Where the stream is: each event moves it on, or leaves it as it is. */
+    public enum State {
+        /** The engine's stream is opening: nothing to feed yet. */
+        OPENING,
+        /** Audio in, results out. */
+        LISTENING,
+        /** The client asked it to end: no audio after it; waiting for the stream to finish. */
+        CLOSING,
+        /** Nothing more goes out. */
+        ENDED
+    }
+
+    private final System.Logger log;
+    private final VoiceEngines engines;
+    private final String model;
+    private final int sampleRate;
+    private final Sink sink;
+    private final Stats stats;
+    private final String statsName;
+    private final LongSupplier nanos;
+    private final Usage.Meter meter;
+    private final Serial events;
+    private final ScheduledExecutorService idleClock;
+    private final String idleReason;
+    private final long opened;
+
+    private Handler handler;
+    private TranscriptionStream stream;
+    private State state = State.OPENING;
+    private ScheduledFuture<?> idleChecks;
+    /** When the client's last message was handled, or the stream opened: the client could send from then. */
+    private long lastHeard;
+    /** When each fed stretch of audio arrived: its end, in samples, and the time; to time events against it. */
+    private final ArrayDeque<long[]> arrivals = new ArrayDeque<>();
+    private long samples;
+    private int finals;
+    /** Where the latest final ends, in seconds of the stream: the audio after it had no final yet. */
+    private double finalEnd;
+
+    /**
+     * @param log        where its failures are logged: the protocol's own logger, so a log's settings name the protocol
+     * @param model      the engine's model it streams with, which its stats and summary name
+     * @param sampleRate the rate of the audio it is fed, which the engine is told
+     * @param sink       where the socket is closed as the stream ends; the protocol sends its own messages to it
+     * @param statsName  what its stats and summary are filed under ({@code listen.stream})
+     * @param nanos      a monotonic clock in nanoseconds ({@code System::nanoTime})
+     * @param events     runs the queue: {@code Runnable::run} makes a test step by step
+     * @param meter      served once the stream opens (not if the engine refuses it); its audio counted once, as it ends
+     * @param idleClock  where its idle checks are scheduled
+     * @param idleReason the close reason an idle socket is given: each protocol words it as its own service does
+     */
+    public StreamDriver(System.Logger log, VoiceEngines engines, String model, int sampleRate, Sink sink, Stats stats,
+            String statsName, LongSupplier nanos, Executor events, Usage.Meter meter, ScheduledExecutorService idleClock,
+            String idleReason) {
+        this.log = Objects.requireNonNull(log, "log");
+        this.engines = Objects.requireNonNull(engines, "engines");
+        this.model = Objects.requireNonNull(model, "model");
+        if (sampleRate <= 0) throw new IllegalArgumentException("sampleRate must be positive, not " + sampleRate);
+        this.sampleRate = sampleRate;
+        this.sink = Objects.requireNonNull(sink, "sink");
+        this.stats = Objects.requireNonNull(stats, "stats");
+        this.statsName = Objects.requireNonNull(statsName, "statsName");
+        this.nanos = Objects.requireNonNull(nanos, "nanos");
+        this.meter = Objects.requireNonNull(meter, "meter");
+        this.events = new Serial(Objects.requireNonNull(events, "events"), this::failed);
+        this.idleClock = Objects.requireNonNull(idleClock, "idleClock");
+        this.idleReason = Objects.requireNonNull(idleReason, "idleReason");
+        this.opened = nanos.getAsLong();
+    }
+
+    /**
+     * Opens the engine's stream, on the queue, the caller waiting: a failure closes the socket with its reason. Its
+     * events go to {@code handler}. Served (metered) once it opens, not if the engine refuses it.
+     */
+    public void open(ListenOptions options, Handler handler) {
+        events.call(() -> {
+            if (state != State.OPENING) return;
+            this.handler = Objects.requireNonNull(handler, "handler");
+            try {
+                stream = engines.listen(model, options, e -> events.post(() -> event(e)));
+            } catch (EngineException e) {
+                if (e.serverSide()) log.log(System.Logger.Level.ERROR, "transcription failed to start", e);
+                end(SERVER_ERROR, e.clientMessage(), Ending.OPEN_FAILED);
+                return;
+            }
+            state = State.LISTENING;
+            meter.served();
+            // Scheduled here, in turn with end(), so an end that comes as the checks start still cancels them. Timed
+            // from now: the client waits on the open before it sends.
+            lastHeard = nanos.getAsLong();
+            idleChecks = idleClock.scheduleWithFixedDelay(() -> events.post(this::checkIdle), 1, 1, TimeUnit.SECONDS);
+        });
+    }
+
+    /**
+     * Handles a client's message on the queue, the caller waiting, then starts its idle time again: from when it was
+     * handled, not when it came, as the client can't send its next one while an engine slow to take audio holds this one.
+     */
+    public void fromClient(Runnable message) {
+        events.call(() -> {
+            try {
+                message.run();
+            } finally {
+                lastHeard = nanos.getAsLong();
+            }
+        });
+    }
+
+    /**
+     * Runs {@code task} on the queue, later; the caller doesn't wait. For work that must follow what the queue holds now
+     * (an event the engine sent within a feed, say). One that throws ends the stream with {@link #SERVER_ERROR}.
+     */
+    public void post(Runnable task) { events.post(task); }
+
+    /**
+     * Closes the socket with {@link #SERVER_ERROR}, once the client has sent nothing for {@link #IDLE} while it
+     * listens. Not while the stream opens (the client waits on it) nor once it closes (the server owes the rest).
+     */
+    public void checkIdle() {
+        if (state == State.LISTENING && nanos.getAsLong() - lastHeard >= IDLE.toNanos())
+            end(SERVER_ERROR, idleReason, Ending.IDLE);
+    }
+
+    /** Feeds decoded mono audio to the stream, while it listens, noting when it came. */
+    public void feed(float[] mono) {
+        if (state != State.LISTENING || mono.length == 0) return;
+        samples += mono.length;
+        arrivals.addLast(new long[] {samples, nanos.getAsLong()});
+        // An event is about the last minute or so of audio: older arrivals can go.
+        long keep = samples - 120L * sampleRate;
+        while (arrivals.size() > 1 && arrivals.peekFirst()[0] < keep) arrivals.removeFirst();
+        // A client sending tiny messages would otherwise add one per message: the oldest go first.
+        while (arrivals.size() > MAX_ARRIVALS) arrivals.removeFirst();
+        stream.feed(mono);
+    }
+
+    /**
+     * Asks the stream for finals for all it has heard, going on after; {@code then} runs on the queue once it has, from
+     * the thread that completes it, before the engine posts its next event, so a protocol can tell the finals a finish
+     * brought from those after it. Only while the stream is open (listening or closing): before it opens or once it has
+     * ended there is no stream to finish, and nothing happens.
+     *
+     * @param then given the failure, or null once the finish's finals have all come
+     * @return whether it asked: false, and {@code then} never runs, if the stream wasn't open
+     */
+    public boolean finish(BiConsumer<Void, Throwable> then) {
+        if (state != State.LISTENING && state != State.CLOSING) return false;
+        CompletableFuture<Void> f = stream.finish();
+        f.whenComplete((ok, failure) -> events.post(() -> then.accept(ok, failure)));
+        return true;
+    }
+
+    /** No audio after this: the stream is closing ({@link State#CLOSING}), if it listens. Returns whether it did. */
+    public boolean closing() {
+        if (state != State.LISTENING) return false;
+        state = State.CLOSING;
+        return true;
+    }
+
+    /** Where the stream is. */
+    public State state() { return state; }
+
+    /** Samples fed so far. */
+    public long samples() { return samples; }
+
+    /** Seconds of audio fed so far. */
+    public double seconds() { return (double) samples / sampleRate; }
+
+    /** The rate of the audio it is fed. */
+    public int sampleRate() { return sampleRate; }
+
+    /** A final ending at {@code end} seconds was sent: counted for the summary. */
+    public void finalSent(double end) {
+        finals++;
+        finalEnd = Math.max(finalEnd, end);
+    }
+
+    /** Records under {@code metric} how long after the audio at {@code at} seconds arrived this moment is. */
+    public void lag(String metric, double at) {
+        long sample = Math.round(at * sampleRate);
+        for (long[] a : arrivals) {
+            if (a[0] >= sample) {
+                stats.observe(statsName, model, metric, Duration.ofNanos(Math.max(0, nanos.getAsLong() - a[1])));
+                return;
+            }
+        }
+    }
+
+    private void event(ListenEvent event) {
+        if (state == State.ENDED) return;
+        if (event instanceof ListenEvent.Failed f) {
+            failed(f.error());
+            return;
+        }
+        handler.event(event);
+    }
+
+    /**
+     * Ends the stream once: no more messages, the audio metered, the stream closed, then the socket, even if metering
+     * or the stream's close fails: a client would otherwise wait on an open socket that sends nothing more. Ended first,
+     * so a failure here, handled by {@link #failed}, doesn't end it again and meter its audio twice.
+     *
+     * @param code   the close code, or null when the client went: its socket is gone already
+     * @param reason the close reason
+     * @param how    how, for the summary
+     */
+    public void end(Integer code, String reason, Ending how) {
+        if (state == State.ENDED) return;
+        state = State.ENDED;
+        ScheduledFuture<?> checks = idleChecks;
+        if (checks != null) checks.cancel(false);
+        try {
+            summarise(how);
+        } finally {
+            try {
+                if (stream != null) stream.close();
+            } finally {
+                if (code != null) sink.close(code, reason);
+            }
+        }
+    }
+
+    /**
+     * The client went away: ends the stream, on the queue, with no close (its socket is gone already). How it ended is
+     * read on the queue, from the state the stream is in then: a stream closing as the client asked says so.
+     */
+    public void clientGone(Function<State, Ending> how) { events.post(() -> end(null, null, how.apply(state))); }
+
+    /**
+     * Logs the stream (numbers only, and how it ended), and counts its audio: called once, as it ends. A stream stopped
+     * before it finished also says how much audio came after its last final, which no final covers.
+     */
+    private void summarise(Ending how) {
+        double heard = seconds();
+        meter.heard(heard);
+        String summary = String.format(Locale.ROOT, "%s %s: %.1f s of audio over %d ms, %d finals; %s",
+                statsName, model, heard, (nanos.getAsLong() - opened) / 1_000_000, finals, how.words());
+        double unfinished = heard - finalEnd;
+        if (!how.asked() && unfinished >= UNFINISHED_MIN_SECONDS)
+            summary += String.format(Locale.ROOT, ", with the last %.1f s of audio not yet in a final", unfinished);
+        stats.log(summary);
+    }
+
+    /**
+     * The engine's stream failed, or an event from the engine or a finish threw: closes the socket rather than leave it
+     * stuck. A client's message needs no such care: what it throws reaches the socket, which closes.
+     */
+    private void failed(Throwable t) {
+        log.log(System.Logger.Level.ERROR, "transcription failed", t);
+        end(SERVER_ERROR, "transcription failed; the server's log says why", Ending.FAILED);
+    }
+
+    /** How many arrival times it holds now; for tests, between events. */
+    int arrivalsHeld() { return arrivals.size(); }
+}
