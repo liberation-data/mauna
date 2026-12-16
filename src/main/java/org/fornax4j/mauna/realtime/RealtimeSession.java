@@ -13,7 +13,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
-import org.fornax4j.mauna.audio.AudioDecoder;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.ListenEvent;
 import org.fornax4j.mauna.engine.ListenOptions;
@@ -124,7 +123,7 @@ public final class RealtimeSession implements Protocol {
         this.sink = Objects.requireNonNull(sink, "sink");
         this.defaultModel = Objects.requireNonNull(defaultModel, "defaultModel");
         this.localModels = () -> localModels(engines);
-        this.driver = new StreamDriver(LOG, engines, defaultModel, SessionConfig.PCM_RATE, sink, stats,
+        this.driver = new StreamDriver(LOG, engines, defaultModel, sink, stats,
                 "realtime.stream", nanos, events, meter, idleClock, IDLE_REASON, IDLE);
     }
 
@@ -173,7 +172,7 @@ public final class RealtimeSession implements Protocol {
         if (!opened && type.equals("input_audio_buffer.append")) {
             opened = true;
             SessionConfig c = config;
-            driver.open(c.engineModel != null ? c.engineModel : defaultModel, new ListenOptions(SessionConfig.PCM_RATE,
+            driver.open(c.engineModel != null ? c.engineModel : defaultModel, new ListenOptions(c.format.rate,
                     c.engineLanguage(), c.vocabulary(), c.endpointingMs(), true), new Events());
         }
         JsonNode e = event;
@@ -241,6 +240,8 @@ public final class RealtimeSession implements Protocol {
             throw Refusal.invalid("invalid_value", "audio must be base64", "audio").thrown();
         }
         if (driver.state() != StreamDriver.State.LISTENING || data.length == 0) return;
+        // The format can't change once the stream is open: it is the one the stream opened with, at its rate.
+        SessionConfig.Format format = config.format;
         // An append can be megabytes: joined to a byte left over, or cut to whole samples, only when it must be.
         byte[] bytes = data;
         if (leftover.length > 0) {
@@ -248,11 +249,10 @@ public final class RealtimeSession implements Protocol {
             System.arraycopy(leftover, 0, bytes, 0, leftover.length);
             System.arraycopy(data, 0, bytes, leftover.length, data.length);
         }
-        int whole = bytes.length - bytes.length % 2;
+        int whole = bytes.length - bytes.length % format.sampleBytes();
         leftover = Arrays.copyOfRange(bytes, whole, bytes.length);
         if (whole == 0) return;
-        driver.feed(AudioDecoder.linear16(whole == bytes.length ? bytes : Arrays.copyOf(bytes, whole),
-                SessionConfig.PCM_RATE, 1).samples());
+        driver.feed(format.decode(whole == bytes.length ? bytes : Arrays.copyOf(bytes, whole)));
     }
 
     /** Ends the item: the stream finishes all it has heard, and its finals make the transcript. */
