@@ -68,7 +68,8 @@ export async function runReply(
         }
         const rest = segmenter.flush()
         if (rest) say(rest)
-        if (calls.length === 0) {
+        // A model that calls a tool it was no longer offered is not answered: that would go on for ever.
+        if (calls.length === 0 || round >= MAX_TOOL_ROUNDS) {
             sink.end()
             return reply
         }

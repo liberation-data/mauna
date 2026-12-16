@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv } from 'vite'
 import type { Plugin } from 'vite'
+import { cueLine } from './src/cues.ts'
 
 /**
  * Dev only, and off unless VITE_CUES=1: POST /__cue appends the cue's JSON, one line each, to the file CUES_FILE names.
@@ -28,7 +29,7 @@ function cues(file: string | undefined): Plugin {
                 })
                 request.on('end', () => {
                     try {
-                        appendFileSync(file, `${JSON.stringify(JSON.parse(body))}\n`)
+                        appendFileSync(file, cueLine(body))
                         response.statusCode = 204
                     } catch {
                         response.statusCode = 400

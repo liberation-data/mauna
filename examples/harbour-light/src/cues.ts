@@ -31,3 +31,13 @@ export function cueSink(enabled: boolean, post: (cue: Cue) => void = postCue): C
 function postCue(cue: Cue): void {
     void fetch('/__cue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cue), keepalive: true }).catch(() => {})
 }
+
+/**
+ * One line for the cues file from a posted body, or an error if it isn't a cue. The dry run reads the file line by
+ * line and looks at each one's `cue`, so a line of anything else (`null`, say) would break it.
+ */
+export function cueLine(body: string): string {
+    const cue = JSON.parse(body)
+    if (typeof cue !== 'object' || cue === null || Array.isArray(cue) || typeof cue.cue !== 'string') throw new Error('not a cue')
+    return `${JSON.stringify(cue)}\n`
+}

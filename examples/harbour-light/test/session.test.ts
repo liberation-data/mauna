@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatClient, ChatEvent, ChatRequest } from '../src/chat.ts'
 import { EMPTY_BOOKING } from '../src/booking.ts'
-import { cueSink } from '../src/cues.ts'
+import { cueLine, cueSink } from '../src/cues.ts'
 import type { CueName } from '../src/cues.ts'
 import { runReply, updateBooking } from '../src/reply.ts'
 import { Session } from '../src/session.ts'
@@ -436,6 +436,20 @@ describe('a reply', () => {
         chat.open.close()
         await done
     })
+
+    it('ends the reply when the model calls a tool it was no longer offered', async () => {
+        const chat = new FakeChat()
+        const ended: boolean[] = []
+        const done = runReply(chat, [], { say: () => {}, end: () => ended.push(true) })
+        const call = { kind: 'tool_calls' as const, calls: [{ id: 'c', type: 'function' as const, function: { name: 'look_up_catalogue', arguments: '{}' } }] }
+        for (let i = 0; i < 3; i++) {
+            await tick()
+            chat.open.push(call)
+            chat.open.close()
+        }
+        await expect(Promise.race([done, tick().then(tick).then(() => 'looping')])).resolves.not.toBe('looping')
+        expect(ended).toEqual([true])
+    })
 })
 
 describe('the booking model’s answer', () => {
@@ -464,5 +478,10 @@ describe('timing cues', () => {
         expect(posted).toEqual([])
         cueSink(true, (cue) => posted.push(cue))('presidential', { piece: 'The suite.' })
         expect(posted).toMatchObject([{ cue: 'presidential', piece: 'The suite.', t: expect.any(Number) }])
+    })
+
+    it('are written to the file only if they are an object with a cue', () => {
+        expect(cueLine('{"cue":"booking","t":1}')).toBe('{"cue":"booking","t":1}\n')
+        for (const body of ['null', '5', '[]', '{"t":1}', 'not json']) expect(() => cueLine(body)).toThrow()
     })
 })
