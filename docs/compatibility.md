@@ -137,6 +137,7 @@ Times in `audio_start_ms` and `audio_end_ms` are milliseconds of audio sent, wha
 **Known differences.**
 - **`client_secrets` doesn't keep the session.** OpenAI's secret carries the session it was minted with. Mauna's token is the same as a grant's: the socket starts from the defaults, and the client sends its `session.update` there.
 - **Idle sockets.** A socket that has started transcribing and sends no event for 10 minutes is closed with 1011 (`no audio or event within the timeout`); one that hasn't started, after 10 minutes and 5 seconds with no traffic. That leaves a push-to-talk client (`turn_detection: null`) minutes between turns, while a socket left behind still gives back its stream.
+- **Event size.** An `input_audio_buffer.append` may carry 15 MiB of audio, as OpenAI allows; any other event is at most 64 KiB, as a control message on Mauna's other sockets, or it gets an `error` (`event_too_large`).
 - **`usage`** is the turn's audio in seconds. OpenAI's token counts aren't given.
 - **No logprobs**, and `include` is always null.
 

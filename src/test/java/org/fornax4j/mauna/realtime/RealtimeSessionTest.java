@@ -467,6 +467,56 @@ class RealtimeSessionTest {
     }
 
     @Test
+    void anEndOfSpeechAfterACommitTookItsSpeechIsNoItemOfItsOwn() {
+        RealtimeSession s = open();
+        s.text(append(1.0));
+        stream().emit(new ListenEvent.SpeechStarted(0.1));
+        stream().onFinish(() -> stream().emit(fin("Hi.", 0.1, 1.0, false)));
+        s.text(COMMIT);
+        sink.messages.clear();
+        // The engine's endpointing ends the speech the commit took, with nothing left to say.
+        s.text(append(0.6));
+        stream().emit(new ListenEvent.SpeechEnded(1.0));
+        stream().emit(fin("", 1.0, 1.5, true));
+        assertEquals(List.of(), sink.types());
+        // The next turn is whole, its audio from the commit on.
+        stream().emit(new ListenEvent.SpeechStarted(1.55));
+        stream().emit(fin("Bye.", 1.55, 1.6, true));
+        assertEquals(List.of("input_audio_buffer.speech_started", "conversation.item.input_audio_transcription.delta",
+                "input_audio_buffer.speech_stopped", "input_audio_buffer.committed",
+                "conversation.item.input_audio_transcription.completed"), sink.types());
+        assertEquals(0.6, sink.last().get("usage").get("seconds").asDouble(), 1e-9);
+    }
+
+    @Test
+    void aCommitWithVadWhoseFinishEndsSilenceWithNoTextStillCommitsTheAudio() {
+        RealtimeSession s = open();
+        s.text(append(1.0));
+        sink.messages.clear();
+        stream().onFinish(() -> stream().emit(fin("", 0, 1.0, true)));
+        s.text(COMMIT);
+        assertEquals(List.of("input_audio_buffer.committed", "conversation.item.input_audio_transcription.completed"),
+                sink.types());
+        assertEquals("", sink.last().get("transcript").asString());
+    }
+
+    @Test
+    void anEventOtherThanAnAppendIsTakenUpToTheControlMessageLimit() {
+        RealtimeSession s = open();
+        String prompt = "w ".repeat(RealtimeSession.MAX_EVENT_CHARS / 2);
+        s.text("{\"type\":\"session.update\",\"event_id\":\"evt_9\",\"session\":{\"audio\":{\"input\":"
+                + "{\"transcription\":{\"prompt\":\"" + prompt + "\"}}}}}");
+        JsonNode e = error(sink.last());
+        assertEquals("event_too_large", e.get("code").asString());
+        assertEquals("evt_9", e.get("event_id").asString());
+        assertTrue(sink.of("session.updated").isEmpty(), "never echoed back");
+        // An append may be far longer: its audio is base64.
+        s.text(append(2.0));
+        assertEquals(48000, stream().samplesFed());
+        assertEquals(-1, sink.closeCode);
+    }
+
+    @Test
     void aClearDropsTheFinalsAndPartialsItsFinishBringsAndStartsANewItem() {
         RealtimeSession s = open();
         s.text(MANUAL);

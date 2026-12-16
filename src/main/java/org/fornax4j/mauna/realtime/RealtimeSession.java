@@ -61,6 +61,13 @@ public final class RealtimeSession implements Protocol {
     /** What an idle socket's close says: the client sent no audio and no event while it listened. */
     static final String IDLE_REASON = "no audio or event within the timeout";
 
+    /**
+     * The longest event other than {@code input_audio_buffer.append}, in characters: 64 KiB, as every other socket's
+     * text message. Only an append's base64 audio needs the socket's larger limit; a session's settings are shown back
+     * in {@code session.updated}, so a larger one would be sent back whole, and its prompt split into words.
+     */
+    static final int MAX_EVENT_CHARS = 64 << 10;
+
     /** The client closed the socket. */
     private static final StreamDriver.Ending GONE = new StreamDriver.Ending("the client closed", false);
 
@@ -157,6 +164,12 @@ public final class RealtimeSession implements Protocol {
             return;
         }
         String type = event.path("type").asString("");
+        if (message.length() > MAX_EVENT_CHARS && !type.equals("input_audio_buffer.append")) {
+            String eventId = eventId(event);
+            driver.fromClient(() -> error(Refusal.invalid("event_too_large", "an event other than "
+                    + "input_audio_buffer.append may be at most " + MAX_EVENT_CHARS + " characters", null), eventId));
+            return;
+        }
         if (!opened && type.equals("input_audio_buffer.append")) {
             opened = true;
             SessionConfig c = config;
@@ -176,8 +189,7 @@ public final class RealtimeSession implements Protocol {
 
     private void onEvent(String type, JsonNode event) {
         if (driver.state() == StreamDriver.State.ENDED) return;
-        JsonNode id = event.path("event_id");
-        String eventId = id.isString() ? id.asString() : null;
+        String eventId = eventId(event);
         try {
             switch (type) {
                 case "session.update", "transcription_session.update" -> update(event);
@@ -191,6 +203,12 @@ public final class RealtimeSession implements Protocol {
         } catch (Refusal.Refused r) {
             error(r.refusal(), eventId);
         }
+    }
+
+    /** The client's id for its event, or null for none. */
+    private static String eventId(JsonNode event) {
+        JsonNode id = event.path("event_id");
+        return id.isString() ? id.asString() : null;
     }
 
     private void update(JsonNode event) {
@@ -319,7 +337,9 @@ public final class RealtimeSession implements Protocol {
                 String text = f.transcript().text().strip();
                 if (!text.isEmpty()) finals.add(text);
                 extend(join(finals, ""));
-                if (f.endOfSpeech() && config.vad()) {
+                // An end of speech with no speech heard for this item and no text ends speech a commit took already:
+                // no item of its own.
+                if (f.endOfSpeech() && config.vad() && (speaking || !finals.isEmpty())) {
                     endpointedTurns++;
                     complete(Double.isNaN(speechEndedAt) ? f.end() : speechEndedAt, f.end());
                 }
