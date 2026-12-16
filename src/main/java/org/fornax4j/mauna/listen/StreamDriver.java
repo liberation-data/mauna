@@ -10,6 +10,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.ListenEvent;
@@ -56,7 +57,14 @@ public final class StreamDriver {
         void event(ListenEvent event);
     }
 
-    /** How a stream ended, for its summary, so a stream with few finals or none explains itself. */
+    /**
+     * How a stream ended, for its summary, so a stream with few finals or none explains itself. A protocol adds its own,
+     * in its own terms (Deepgram's {@code CloseStream}, say), to these shared ones.
+     *
+     * @param words what the summary says, after the numbers
+     * @param asked whether the client asked for the end and waited for its last finals: if not, the summary also says
+     *              how much audio came after the last final, which no final covers
+     */
     public record Ending(String words, boolean asked) {
         /** Failed to open. */
         public static final Ending OPEN_FAILED = new Ending("failed to open", false);
@@ -108,16 +116,19 @@ public final class StreamDriver {
     private double finalEnd;
 
     /**
+     * @param log        where its failures are logged: the protocol's own logger, so a log's settings name the protocol
+     * @param model      the engine's model it streams with, which its stats and summary name
      * @param sampleRate the rate of the audio it is fed, which the engine is told
+     * @param sink       where the socket is closed as the stream ends; the protocol sends its own messages to it
      * @param statsName  what its stats and summary are filed under ({@code listen.stream})
      * @param nanos      a monotonic clock in nanoseconds ({@code System::nanoTime})
      * @param events     runs the queue: {@code Runnable::run} makes a test step by step
+     * @param meter      served once the stream opens (not if the engine refuses it); its audio counted once, as it ends
      * @param idleClock  where its idle checks are scheduled
-     * @param idleReason the close reason an idle socket is given
-     * @param log        where its failures are logged: the protocol's own logger, so a log's settings name the protocol
+     * @param idleReason the close reason an idle socket is given: each protocol words it as its own service does
      */
-    public StreamDriver(System.Logger log, VoiceEngines engines, String model, int sampleRate, Sink sink, Stats stats, String statsName,
-            LongSupplier nanos, Executor events, Usage.Meter meter, ScheduledExecutorService idleClock,
+    public StreamDriver(System.Logger log, VoiceEngines engines, String model, int sampleRate, Sink sink, Stats stats,
+            String statsName, LongSupplier nanos, Executor events, Usage.Meter meter, ScheduledExecutorService idleClock,
             String idleReason) {
         this.log = Objects.requireNonNull(log, "log");
         this.engines = Objects.requireNonNull(engines, "engines");
@@ -173,7 +184,10 @@ public final class StreamDriver {
         });
     }
 
-    /** Runs {@code task} on the queue, later; the caller doesn't wait. */
+    /**
+     * Runs {@code task} on the queue, later; the caller doesn't wait. For work that must follow what the queue holds now
+     * (an event the engine sent within a feed, say). One that throws ends the stream with {@link #SERVER_ERROR}.
+     */
     public void post(Runnable task) { events.post(task); }
 
     /**
@@ -200,11 +214,18 @@ public final class StreamDriver {
 
     /**
      * Asks the stream for finals for all it has heard, going on after; {@code then} runs on the queue once it has, from
-     * the thread that completes it, before the engine posts its next event.
+     * the thread that completes it, before the engine posts its next event, so a protocol can tell the finals a finish
+     * brought from those after it. Only while the stream is open (listening or closing): before it opens or once it has
+     * ended there is no stream to finish, and nothing happens.
+     *
+     * @param then given the failure, or null once the finish's finals have all come
+     * @return whether it asked: false, and {@code then} never runs, if the stream wasn't open
      */
-    public void finish(BiConsumer<Void, Throwable> then) {
+    public boolean finish(BiConsumer<Void, Throwable> then) {
+        if (state != State.LISTENING && state != State.CLOSING) return false;
         CompletableFuture<Void> f = stream.finish();
         f.whenComplete((ok, failure) -> events.post(() -> then.accept(ok, failure)));
+        return true;
     }
 
     /** No audio after this: the stream is closing ({@link State#CLOSING}), if it listens. Returns whether it did. */
@@ -277,8 +298,11 @@ public final class StreamDriver {
         }
     }
 
-    /** The client went away: stops, on the queue, saying how. */
-    public void clientGone(Ending how) { events.post(() -> end(null, null, how)); }
+    /**
+     * The client went away: ends the stream, on the queue, with no close (its socket is gone already). How it ended is
+     * read on the queue, from the state the stream is in then: a stream closing as the client asked says so.
+     */
+    public void clientGone(Function<State, Ending> how) { events.post(() -> end(null, null, how.apply(state))); }
 
     /**
      * Logs the stream (numbers only, and how it ended), and counts its audio: called once, as it ends. A stream stopped

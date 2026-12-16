@@ -39,7 +39,7 @@ import tools.jackson.databind.node.ObjectNode;
  * last word heard, with no word since. Deepgram's is the same gap in its word timings, and audio time makes it the same
  * whether the client sends in real time or faster.
  */
-public final class ListenSession implements Protocol, StreamDriver.Handler {
+public final class ListenSession implements Protocol {
 
     private static final System.Logger LOG = System.getLogger(ListenSession.class.getName());
 
@@ -147,7 +147,7 @@ public final class ListenSession implements Protocol, StreamDriver.Handler {
     public void open() {
         ListenParams common = params.common();
         driver.open(new ListenOptions(common.sampleRate(), common.languageFor(model), common.keyterms(),
-                params.endpointingMs(), params.interim()), this);
+                params.endpointingMs(), params.interim()), this::event);
     }
 
     /** A binary message: audio. An empty one ends the stream, as {@code CloseStream} does. */
@@ -167,8 +167,7 @@ public final class ListenSession implements Protocol, StreamDriver.Handler {
     /** The client went away: stop transcribing. */
     @Override
     public void closed() {
-        driver.post(() -> driver.end(null, null,
-                driver.state() == StreamDriver.State.CLOSING ? CLIENT_CLOSED_CLOSING : CLIENT_CLOSED));
+        driver.clientGone(state -> state == StreamDriver.State.CLOSING ? CLIENT_CLOSED_CLOSING : CLIENT_CLOSED);
     }
 
     private void onAudio(ByteBuffer data) {
@@ -234,8 +233,7 @@ public final class ListenSession implements Protocol, StreamDriver.Handler {
     }
 
     /** An engine event, on the queue, while the stream is open; {@link StreamDriver} handles a failure. */
-    @Override
-    public void event(ListenEvent event) {
+    private void event(ListenEvent event) {
         switch (event) {
             case ListenEvent.SpeechStarted s -> {
                 awaitingFirstPartial = true;

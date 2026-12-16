@@ -1,0 +1,342 @@
+package org.fornax4j.mauna.listen;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.fornax4j.mauna.engine.EngineException;
+import org.fornax4j.mauna.engine.FakeVoiceEngines;
+import org.fornax4j.mauna.engine.FakeVoiceEngines.FakeStream;
+import org.fornax4j.mauna.engine.ListenEvent;
+import org.fornax4j.mauna.engine.ListenOptions;
+import org.fornax4j.mauna.engine.Transcript;
+import org.fornax4j.mauna.engine.VoiceModel;
+import org.fornax4j.mauna.socket.Sink;
+import org.fornax4j.mauna.stats.Stats;
+import org.fornax4j.mauna.usage.Usage;
+
+/** The stream every live protocol shares, driven as a protocol would, with no protocol's wire format on top. */
+class StreamDriverTest {
+
+    private static final String LOG_NAME = StreamDriverTest.class.getName();
+    private static final ListenOptions OPTIONS = new ListenOptions(16000, "en", List.of(), null, true);
+    private static final StreamDriver.Ending ASKED = new StreamDriver.Ending("ended as asked", true);
+    private static final StreamDriver.Ending GONE = new StreamDriver.Ending("the client went", false);
+
+    /** How the socket was closed. */
+    private static final class Closes implements Sink {
+        int code = -1;
+        String reason;
+        int times;
+
+        @Override public synchronized void text(String json) { throw new AssertionError("the driver sends no messages"); }
+        @Override public synchronized void close(int code, String reason) {
+            this.code = code;
+            this.reason = reason;
+            times++;
+        }
+    }
+
+    /** What a meter was told. */
+    private static final class Counted implements Usage.Meter {
+        final List<Double> heard = new ArrayList<>();
+        int served;
+
+        @Override public synchronized void served() { served++; }
+        @Override public synchronized void heard(double seconds) { heard.add(seconds); }
+        @Override public synchronized void spoke(long characters) { throw new AssertionError("a stream only hears"); }
+    }
+
+    /** Runs the queue at once, unless held: then a test can change the state before what it posted runs. */
+    private static final class Holdable implements Executor {
+        final List<Runnable> held = new ArrayList<>();
+        boolean holding;
+
+        @Override public void execute(Runnable r) {
+            if (holding) held.add(r);
+            else r.run();
+        }
+
+        void release() {
+            holding = false;
+            List<Runnable> now = List.copyOf(held);
+            held.clear();
+            now.forEach(Runnable::run);
+        }
+    }
+
+    private final FakeVoiceEngines engines = new FakeVoiceEngines(List.of(
+            new VoiceModel("whisper", Set.of(VoiceModel.Kind.TRANSCRIPTION), true)));
+    private final Closes sink = new Closes();
+    private final Stats stats = new Stats();
+    private final Counted meter = new Counted();
+    private final AtomicLong clockNanos = new AtomicLong();
+    private final Holdable queue = new Holdable();
+    private final List<ListenEvent> handled = new ArrayList<>();
+    /** Schedules nothing that runs: a test checks idleness by hand, on its own clock. */
+    private final ScheduledThreadPoolExecutor idleClock = new ScheduledThreadPoolExecutor(1) {
+        @Override
+        public ScheduledFuture<?> scheduleWithFixedDelay(Runnable r, long first, long delay, TimeUnit unit) {
+            return super.scheduleWithFixedDelay(() -> { }, 1, 1, TimeUnit.HOURS);
+        }
+    };
+
+    @AfterEach
+    void stopIdleClock() { idleClock.shutdownNow(); }
+
+    private StreamDriver driver() {
+        return new StreamDriver(System.getLogger(LOG_NAME), engines, "whisper", 16000, sink, stats, "test.stream",
+                clockNanos::get, queue, meter, idleClock, "idle, in the protocol's words");
+    }
+
+    private StreamDriver opened() {
+        StreamDriver d = driver();
+        d.open(OPTIONS, handled::add);
+        return d;
+    }
+
+    private FakeStream stream() { return engines.streams().get(0); }
+
+    private static ListenEvent.Final fin(double start, double end) {
+        return new ListenEvent.Final(new Transcript("words", "en", List.of()), start, end, true);
+    }
+
+    @Test
+    void anEngineThatRefusesWithTheClientsFaultClosesWithItsClientMessageUnlogged() {
+        engines.failingToListen(new EngineException(EngineException.Reason.UNSUPPORTED,
+                "no listen in /srv/models/whisper.bin", "no streaming here", null));
+        StreamDriver[] d = new StreamDriver[1];
+        assertEquals(List.of(), thrownLogged(LOG_NAME, () -> d[0] = opened()));
+        assertEquals(StreamDriver.SERVER_ERROR, sink.code);
+        assertEquals("no streaming here", sink.reason);
+        assertEquals(StreamDriver.State.ENDED, d[0].state());
+        assertEquals(0, meter.served, "not served: the engine refused it");
+    }
+
+    @Test
+    void anEngineThatFailsToOpenIsLoggedThroughTheProtocolsLoggerAndClosesWithAFixedReason() {
+        EngineException failure = new EngineException(EngineException.Reason.FAILED,
+                "can't load /srv/models/whisper.bin", null);
+        engines.failingToListen(failure);
+        assertEquals(List.of(failure), thrownLogged(LOG_NAME, this::opened));
+        assertEquals(StreamDriver.SERVER_ERROR, sink.code);
+        assertEquals("the model failed; the server's log says why", sink.reason);
+    }
+
+    @Test
+    void aStreamThatOpensIsServedOnceAndPassesItsEventsOn() {
+        opened();
+        assertEquals(1, meter.served);
+        assertEquals(16000, stream().options.sampleRate());
+        ListenEvent partial = new ListenEvent.Partial("wor", 0, 0.5);
+        stream().emit(partial);
+        assertEquals(List.of(partial), handled);
+    }
+
+    @Test
+    void aFailedEventEndsTheStreamWith1011AndIsntPassedOn() {
+        StreamDriver d = opened();
+        IllegalStateException cause = new IllegalStateException("fell behind");
+        assertEquals(List.of(cause), thrownLogged(LOG_NAME, () -> stream().emit(new ListenEvent.Failed(cause))));
+        assertEquals(StreamDriver.SERVER_ERROR, sink.code);
+        assertEquals("transcription failed; the server's log says why", sink.reason);
+        assertEquals(StreamDriver.State.ENDED, d.state());
+        assertTrue(stream().closed());
+        assertEquals(List.of(), handled);
+    }
+
+    @Test
+    void aHandlerThatThrowsEndsTheStreamWith1011() {
+        StreamDriver d = driver();
+        d.open(OPTIONS, e -> { throw new IllegalStateException("a protocol's bug"); });
+        thrownLogged(LOG_NAME, () -> stream().emit(new ListenEvent.Partial("wor", 0, 0.5)));
+        assertEquals(StreamDriver.SERVER_ERROR, sink.code);
+        assertTrue(stream().closed());
+    }
+
+    @Test
+    void itIsIdleOnlyWhileItListens() {
+        StreamDriver d = driver();
+        clockNanos.addAndGet(StreamDriver.IDLE.toNanos());
+        d.checkIdle();
+        assertEquals(-1, sink.code, "the client waits on the open");
+        d.open(OPTIONS, handled::add);
+        clockNanos.addAndGet(StreamDriver.IDLE.toNanos() - 1);
+        d.checkIdle();
+        assertEquals(-1, sink.code, "not quite ten seconds since the open");
+        d.fromClient(() -> { });
+        clockNanos.addAndGet(StreamDriver.IDLE.toNanos() - 1);
+        d.checkIdle();
+        assertEquals(-1, sink.code, "a client's message starts the time again");
+        clockNanos.addAndGet(1);
+        d.checkIdle();
+        assertEquals(StreamDriver.SERVER_ERROR, sink.code);
+        assertEquals("idle, in the protocol's words", sink.reason);
+        assertTrue(stream().closed());
+    }
+
+    @Test
+    void aClosingStreamIsntIdle() {
+        StreamDriver d = opened();
+        assertTrue(d.closing());
+        assertFalse(d.closing(), "closing once");
+        clockNanos.addAndGet(Duration.ofSeconds(60).toNanos());
+        d.checkIdle();
+        assertEquals(-1, sink.code, "the client is owed the rest of its stream");
+    }
+
+    @Test
+    void audioFedBeforeTheOpenOrAfterTheEndOrOnceClosingIsIgnored() {
+        StreamDriver d = driver();
+        d.feed(new float[160]);
+        assertEquals(0, d.samples());
+        d.open(OPTIONS, handled::add);
+        d.feed(new float[1600]);
+        assertEquals(1600, d.samples());
+        assertEquals(0.1, d.seconds(), 1e-9);
+        d.closing();
+        d.feed(new float[160]);
+        d.end(StreamDriver.NORMAL, "", ASKED);
+        d.feed(new float[160]);
+        assertEquals(1600, d.samples());
+        assertEquals(1600, stream().samplesFed());
+    }
+
+    @Test
+    void aFinishThenRunsOnTheQueueOnlyWhileTheStreamIsOpen() {
+        StreamDriver d = driver();
+        List<String> ran = new ArrayList<>();
+        assertFalse(d.finish((ok, failure) -> ran.add("before")), "no stream yet");
+        d.open(OPTIONS, handled::add);
+        assertTrue(d.finish((ok, failure) -> ran.add("listening")));
+        d.closing();
+        assertTrue(d.finish((ok, failure) -> ran.add("closing")));
+        d.end(StreamDriver.NORMAL, "", ASKED);
+        assertFalse(d.finish((ok, failure) -> ran.add("after")), "the stream has gone");
+        assertEquals(List.of("listening", "closing"), ran);
+        assertEquals(2, stream().finishes());
+    }
+
+    @Test
+    void eventsAfterTheEndAreIgnoredAndItEndsOnce() {
+        StreamDriver d = opened();
+        queue.holding = true;
+        stream().emit(fin(0, 1));   // sent as the stream ends: queued behind the end
+        stream().emit(new ListenEvent.Failed(new IllegalStateException("late")));
+        d.post(() -> d.end(StreamDriver.NORMAL, "", ASKED));
+        queue.holding = false;
+        d.end(StreamDriver.NORMAL, "", ASKED);
+        queue.release();
+        d.end(StreamDriver.SERVER_ERROR, "again", GONE);
+        assertEquals(List.of(), handled);
+        assertEquals(1, sink.times, "a late failure doesn't close it again");
+        assertEquals(StreamDriver.NORMAL, sink.code);
+        assertEquals(1, meter.heard.size(), "metered once");
+    }
+
+    @Test
+    void aClientGoneIsToldHowFromTheStateOnTheQueueAndNotClosed() {
+        StreamDriver d = opened();
+        d.feed(new float[16000]);
+        queue.holding = true;
+        List<StreamDriver.State> seen = new ArrayList<>();
+        d.clientGone(state -> {
+            seen.add(state);
+            return GONE;
+        });
+        d.closing();   // as a CloseStream ahead of it on the queue would
+        queue.release();
+        assertEquals(List.of(StreamDriver.State.CLOSING), seen);
+        assertEquals(-1, sink.code, "its socket is gone already");
+        assertTrue(stream().closed());
+        assertEquals(List.of(1.0), meter.heard);
+    }
+
+    @Test
+    void theSummaryCountsFinalsAndNotesAudioNoFinalCoveredUnlessTheClientAskedForTheEnd() {
+        List<String> notAsked = summariesLogged(() -> {
+            StreamDriver d = opened();
+            d.feed(new float[32000]);
+            d.finalSent(0.8);
+            clockNanos.addAndGet(Duration.ofMillis(2100).toNanos());
+            d.end(null, null, GONE);
+        });
+        assertEquals(List.of("test.stream whisper: 2.0 s of audio over 2100 ms, 1 finals; the client went, with the "
+                + "last 1.2 s of audio not yet in a final"), notAsked);
+        List<String> asked = summariesLogged(() -> {
+            StreamDriver d = opened();
+            d.feed(new float[32000]);
+            d.finalSent(0.8);
+            d.end(StreamDriver.NORMAL, "", ASKED);
+        });
+        assertEquals(List.of("test.stream whisper: 2.0 s of audio over 0 ms, 1 finals; ended as asked"), asked);
+    }
+
+    @Test
+    void theTailOfATurnGoesUnmentioned() {
+        List<String> summaries = summariesLogged(() -> {
+            StreamDriver d = opened();
+            d.feed(new float[16000]);
+            d.finalSent(0.95);
+            d.end(null, null, GONE);
+        });
+        assertEquals(List.of("test.stream whisper: 1.0 s of audio over 0 ms, 1 finals; the client went"), summaries);
+    }
+
+    @Test
+    void lagsAreTimedFromWhenTheirAudioArrivedUnderTheStatsName() {
+        StreamDriver d = opened();
+        d.feed(new float[16000]);
+        clockNanos.addAndGet(Duration.ofMillis(300).toNanos());
+        d.feed(new float[16000]);
+        clockNanos.addAndGet(Duration.ofMillis(200).toNanos());
+        d.lag("final_lag", 0.5);
+        var latency = stats.snapshot().get("latency").get(0);
+        assertEquals("test.stream", latency.get("kind").asString());
+        assertEquals("final_lag", latency.get("metric").asString());
+        assertEquals(500.0, latency.get("ms").get("p50").asDouble(), 1e-6, "its audio came in the first feed");
+    }
+
+    /** The throwables the named log got while {@code body} ran. */
+    private static List<Throwable> thrownLogged(String name, Runnable body) {
+        return logged(name, body).stream().map(LogRecord::getThrown).filter(t -> t != null).toList();
+    }
+
+    /** The stream summaries Stats logged while {@code body} ran. */
+    private static List<String> summariesLogged(Runnable body) {
+        return logged(Stats.class.getName(), body).stream().map(LogRecord::getMessage)
+                .filter(m -> m.startsWith("test.stream ")).toList();
+    }
+
+    private static List<LogRecord> logged(String name, Runnable body) {
+        Logger logger = Logger.getLogger(name);
+        List<LogRecord> records = Collections.synchronizedList(new ArrayList<>());
+        Handler handler = new Handler() {
+            @Override public void publish(LogRecord record) { records.add(record); }
+            @Override public void flush() {}
+            @Override public void close() {}
+        };
+        logger.addHandler(handler);
+        try {
+            body.run();
+        } finally {
+            logger.removeHandler(handler);
+        }
+        return List.copyOf(records);
+    }
+}
