@@ -18,7 +18,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
+      # Keeps Gradle's caches across runs, saved from main and read by pull requests.
       - uses: gradle/actions/setup-gradle@v6
+      # From Central in one step, which backs off and tries again when Central refuses a runner (#12).
+      - name: Dependencies
+        run: scripts/gradle-fetch.sh
       # The format check: fix with ./gradlew spotlessApply.
       - name: Format
         run: ./gradlew --no-daemon spotlessCheck
@@ -27,6 +31,8 @@ jobs:
       # The release workflow's check of what it would upload
       - name: scripts/check-publication.sh
         run: scripts/check-publication-test.sh
+      - name: scripts/gradle-fetch.sh
+        run: scripts/gradle-fetch-test.sh
       # The docs download each release attaches, built from this tree
       - name: scripts/docs-bundle.sh
         run: scripts/docs-bundle-test.sh
@@ -46,5 +52,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+      - name: Dependencies
+        run: scripts/gradle-fetch.sh
       - name: Deepgram's SDKs
         run: ./gradlew --no-daemon compatTest

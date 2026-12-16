@@ -50,6 +50,8 @@ jobs:
             echo "::error::the tag is $REF_NAME, but gradle.properties says $version"; exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Dependencies
+        run: scripts/gradle-fetch.sh
       - name: Build and test
         run: ./gradlew --no-daemon spotlessCheck build
       # The docs as Markdown, which the publish job attaches to the release, and its notes: built here, so a dry run
@@ -97,8 +99,70 @@ jobs:
           [ "$(sha256sum < build/libs/mauna-*-fornax-plugin.jar)" = "$first" ] \
             || { echo "::error::the plugin jar differs when built again"; exit 1; }
 
+  # Everything publish and verify-central build with, fetched before the approval and cached for this run: Central now
+  # and then refuses a runner, and when publish met that, it failed after the approval. Here a retry costs no approval
+  # (#12, as Fornax4j's release does it, fornax4j#737). Runs only this repository's build, and gets no secrets.
+  gradle-deps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      # Keyed by the run and not the attempt, so a re-run of publish alone finds it. A re-run of this job finds it too
+      # when it was saved, and skips the rest: a cache key can be saved only once.
+      - name: Look for this run's cache
+        id: cached
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-release-${{ github.run_id }}
+          lookup-only: true
+      - name: Fetch them
+        if: steps.cached.outputs.cache-hit != 'true'
+        run: scripts/gradle-fetch.sh
+      - uses: actions/cache/save@v6
+        if: steps.cached.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-release-${{ github.run_id }}
+      # actions/cache/save only warns when it can't save: fail here, before the approval, not in publish after it. A
+      # saved cache can take minutes to show, so a miss is looked for once more after a wait before it fails the job.
+      - name: Check the cache is there
+        id: check
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-release-${{ github.run_id }}
+          lookup-only: true
+          fail-on-cache-miss: true
+      - name: Wait for the cache to show
+        if: steps.check.outcome == 'failure'
+        run: sleep 300
+      - name: Check the cache is there, again
+        if: steps.check.outcome == 'failure'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-release-${{ github.run_id }}
+          lookup-only: true
+          fail-on-cache-miss: true
+
   publish:
-    needs: build
+    needs: [build, gradle-deps]
     # a tag's push, or a run by hand on a tag that isn't a dry run
     if: github.ref_type == 'tag' && (github.event_name == 'push' || !inputs.dry_run)
     runs-on: ubuntu-24.04
@@ -116,9 +180,15 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
-      - uses: gradle/actions/setup-gradle@v6
+      # What gradle-deps fetched before the approval, so the build downloads nothing. Not --offline: the upload to the
+      # Central Portal is the Gradle plugin's own HTTP call, and is left to run as it always has.
+      - uses: actions/cache/restore@v6
         with:
-          cache-read-only: true
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-release-${{ github.run_id }}
+          fail-on-cache-miss: true
       - name: Publish to Maven Central
         env:
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
@@ -171,11 +241,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
-      - uses: gradle/actions/setup-gradle@v6
+      # What gradle-deps fetched: the jar builds --offline, asking Central for nothing while it waits for Central.
+      - uses: actions/cache/restore@v6
         with:
-          cache-read-only: true
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-release-${{ github.run_id }}
+          fail-on-cache-miss: true
       - name: Build the plugin jar from the tag
-        run: ./gradlew --no-daemon pluginJar
+        run: ./gradlew --no-daemon --offline pluginJar
       - name: Wait for it on Maven Central and compare
         env:
           VERSION: ${{ needs.build.outputs.version }}
