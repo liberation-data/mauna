@@ -76,8 +76,9 @@ npm install
 npm run dev             # http://localhost:5173
 ```
 
-Open it at phone size (a browser's device mode), or on a phone that can reach this computer, and allow the
-microphone. `VITE_MAUNA_URL`, `VITE_FORNAX_URL`, `VITE_LISTEN_MODEL`, `VITE_CHAT_MODEL`, `VITE_VOICE` and
+Open it at phone size (a browser's device mode) and allow the microphone. The dev server listens on localhost
+only, which is also what lets the page use the microphone; a phone would need HTTPS and the servers' URLs set.
+`VITE_MAUNA_URL`, `VITE_FORNAX_URL`, `VITE_LISTEN_MODEL`, `VITE_CHAT_MODEL`, `VITE_VOICE` and
 `VITE_ENDPOINTING` (the pause that ends a turn, 500 ms by default) change the defaults; see `src/config.ts`. A Mauna
 with keys wants `VITE_MAUNA_KEY`, best a short-lived token from `/v1/auth/grant`.
 
