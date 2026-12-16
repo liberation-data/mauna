@@ -42,8 +42,9 @@ public record Reply(int status, String json) {
     }
 
     /**
-     * What an engine's failure means to the client: its own fault, the server busy, or the server broken. A failure on
-     * the server's side is logged, and the client gets only {@link EngineException#clientMessage()}.
+     * What an engine's failure means to the client: its own fault, a model to load first, the server busy, or the
+     * server broken. A failure on the server's side is logged, and the client gets only
+     * {@link EngineException#clientMessage()}.
      */
     public static Reply failure(EngineException e) {
         if (e.serverSide()) LOG.log(System.Logger.Level.ERROR, "the engine failed", e);
