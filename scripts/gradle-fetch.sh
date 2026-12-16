@@ -14,8 +14,11 @@ cd "$(dirname "$0")/.."
 tries=${GRADLE_FETCH_TRIES:-4}
 wait=${GRADLE_FETCH_FIRST_WAIT:-30}
 gradlew=${GRADLE_FETCH_GRADLEW:-./gradlew}
-# What Gradle logs when a download fails, and nothing else does: only such a failure is tried again.
-network='status code|retry-after|too many requests|could not (get|head|resolve)|connection refused|timed out|connection reset|forbidden'
+# What Gradle logs when a download fails, and nothing else does: only such a failure is tried again. A failure's
+# other lines (a refused or timed-out connection) are shown with them. Words alone (forbidden, timed out) would match a
+# line of source in Spotless's diff of a file to format, which isn't a download's failure.
+download="could not (get|head) '|received status code [0-9]+ from server"
+network="$download|retry-after|too many requests|connection refused|timed out|connection reset|forbidden"
 log=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gradle-fetch.XXXXXX")
 trap 'rm -f "$log"' EXIT
 
@@ -25,15 +28,14 @@ for attempt in $(seq 1 "$tries"); do
         echo "Fetched on try $attempt"
         exit 0
     fi
-    answers=$(grep -Ei "$network" "$log" | sort | uniq -c | head -50 || true)
-    if [ -z "$answers" ]; then
+    if ! grep -Eqi "$download" "$log"; then
         # Not a download that failed (a file Spotless would format, say): another try can't change it.
         tail -40 "$log"
         echo "::error::Gradle failed, and not for a download: see above"
         exit 1
     fi
     echo "::group::Try $attempt: what the servers answered"
-    echo "$answers"
+    grep -Ei "$network" "$log" | sort | uniq -c | head -50
     tail -40 "$log"
     echo "::endgroup::"
     if [ "$attempt" -lt "$tries" ]; then

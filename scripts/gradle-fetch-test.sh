@@ -33,11 +33,29 @@ if out=$(GRADLE_FETCH_GRADLEW="$d/gradlew" GRADLE_FETCH_FIRST_WAIT=0 GRADLE_FETC
 fi
 [ "$(cat "$d/runs")" = 2 ] || fail "it ran Gradle $(cat "$d/runs") times, not 2"
 grep -q "couldn't fetch the build's dependencies in 2 tries" <<<"$out" || fail "it didn't say it gave up: $out"
-# A failure that isn't a download's (a file to format) isn't tried again.
+# A connection that timed out is a download's failure too: tried again.
 cat > "$d/gradlew" <<STUB
 #!/usr/bin/env bash
 n=\$(( \$(cat "$d/runs" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$d/runs"
-echo "> Task :spotlessJavaCheck FAILED"; echo "The following files had format violations"; exit 1
+if [ "\$n" -lt 2 ]; then
+    echo "   > Could not GET 'https://repo.maven.apache.org/maven2/x.pom'."; echo "      > Read timed out"; exit 1
+fi
+echo "BUILD SUCCESSFUL"
+STUB
+rm -f "$d/runs"
+out=$(GRADLE_FETCH_GRADLEW="$d/gradlew" GRADLE_FETCH_FIRST_WAIT=0 "$here/gradle-fetch.sh") || fail "it failed on a timeout: $out"
+[ "$(cat "$d/runs")" = 2 ] || fail "it ran Gradle $(cat "$d/runs") times on a timeout, not 2"
+grep -q 'Read timed out' <<<"$out" || fail "it didn't show the timeout: $out"
+
+# A failure that isn't a download's (a file to format) isn't tried again, though the diff Spotless shows has a line of
+# source with a word a server's answer might have.
+cat > "$d/gradlew" <<STUB
+#!/usr/bin/env bash
+n=\$(( \$(cat "$d/runs" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$d/runs"
+echo "> Task :spotlessJavaCheck FAILED"; echo "> The following files had format violations:"
+echo "          -····return·send(response,·callback,·forbidden());···  // a timed out status code"
+echo "          +····return·send(response,·callback,·forbidden());  // a timed out status code"
+exit 1
 STUB
 rm -f "$d/runs"
 if out=$(GRADLE_FETCH_GRADLEW="$d/gradlew" GRADLE_FETCH_FIRST_WAIT=0 "$here/gradle-fetch.sh"); then fail "it passed a failed build"; fi
