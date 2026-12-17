@@ -1,0 +1,267 @@
+// The desk's voice: Mauna's speak socket, through Deepgram's SDK, played with Web Audio.
+//
+// Each piece is sent as a Speak and a Flush, so the audio that comes before a piece's Flushed is that piece's: the
+// voice knows which piece is playing, which is what a cut-in keeps. Stopping drops what is queued and sends Clear;
+// audio still on its way is dropped until Mauna says Cleared.
+
+import { DeepgramClient } from '@deepgram/sdk'
+import type { Voice, VoiceHandlers } from './session.ts'
+import { now } from './cues.ts'
+
+const SAMPLE_RATE = 24000
+/** A little headroom before the first chunk plays, so the next can be queued behind it without a gap. */
+const LEAD_SECONDS = 0.05
+
+type SpeakSocket = Awaited<ReturnType<DeepgramClient['speak']['v1']['connect']>>
+
+interface Piece {
+    readonly text: string
+    readonly index: number
+    /** When its first audio is due to play, in the audio context's time; null until some arrives. */
+    startsAt: number | null
+}
+
+export interface Playback {
+    /** The context's clock, in seconds. */
+    readonly currentTime: number
+    /** Queues mono linear16 samples to play from `at` (context time); gives when it ends. */
+    play(samples: Int16Array, at: number): number
+    /** Stops everything queued or playing. */
+    stopAll(): void
+}
+
+export class MaunaVoice implements Voice {
+    private readonly client: DeepgramClient
+    private readonly model: string
+    private readonly speed: number | undefined
+    private readonly makePlayback: () => Playback
+    private socket: Promise<SpeakSocket> | null = null
+    private playback: Playback | null = null
+    private handlers: VoiceHandlers | null = null
+    private pieces: Piece[] = []
+    /** Pieces sent and not yet Flushed: audio goes to the first. */
+    private waiting: Piece[] = []
+    private ended = false
+    private clearing = false
+    private nextAt = 0
+    private lastEndsAt = 0
+    private timers: ReturnType<typeof setTimeout>[] = []
+    private chunks: Promise<void> = Promise.resolve()
+    /** A chunk's odd last byte, the first half of a sample the next chunk finishes. */
+    private carry: Uint8Array | null = null
+    private reply = 0
+
+    /** `speed` is the voice's pace, 0.7 to 1.5 times its own, as Mauna's speak takes it; left out, its own. */
+    constructor(options: { url: string; apiKey: string; model: string; speed?: number; playback: () => Playback }) {
+        this.client = new DeepgramClient({ apiKey: options.apiKey, baseUrl: options.url })
+        this.model = options.model
+        this.speed = options.speed
+        this.makePlayback = options.playback
+    }
+
+    begin(handlers: VoiceHandlers): void {
+        this.reply++
+        this.handlers = handlers
+        this.pieces = []
+        this.waiting = []
+        this.ended = false
+        this.nextAt = 0
+        this.lastEndsAt = 0
+        this.carry = null
+        // Opened now, while the reply is being written, so the first piece needn't wait for it.
+        void this.open().catch((error) => this.fail(error))
+    }
+
+    say(text: string): void {
+        const piece: Piece = { text, index: this.pieces.length, startsAt: null }
+        this.pieces.push(piece)
+        this.waiting.push(piece)
+        const reply = this.reply
+        void this.open()
+            .then((socket) => {
+                if (reply !== this.reply) return
+                socket.sendText({ type: 'Speak', text })
+                socket.sendFlush({ type: 'Flush' })
+            })
+            .catch((error) => this.fail(error))
+    }
+
+    end(): void {
+        this.ended = true
+        this.finishIfDone()
+    }
+
+    stop(): string[] {
+        this.reply++
+        const at = this.playback?.currentTime ?? 0
+        const heard = this.pieces.filter((p) => p.startsAt !== null && p.startsAt <= at).map((p) => p.text)
+        this.playback?.stopAll()
+        for (const timer of this.timers) clearTimeout(timer)
+        this.timers = []
+        if (this.waiting.length > 0 && this.socket) {
+            // Mauna is still speaking some of it: have it drop the rest, and drop what arrives until it says so. A
+            // socket that never opened sends nothing, so there is nothing to wait for.
+            this.clearing = true
+            void this.socket
+                .then((socket) => socket.sendClear({ type: 'Clear' }))
+                .catch(() => {
+                    this.clearing = false
+                })
+        }
+        this.waiting = []
+        this.pieces = []
+        this.handlers = null
+        return heard
+    }
+
+    remainingMs(): number | null {
+        if (!this.ended || this.waiting.length > 0 || !this.playback) return null
+        return Math.max(0, (this.lastEndsAt - this.playback.currentTime) * 1000)
+    }
+
+    private open(): Promise<SpeakSocket> {
+        if (this.socket) return this.socket
+        this.socket = (async () => {
+            const socket = await this.client.speak.v1.connect({
+                model: this.model as never,
+                encoding: 'linear16',
+                sample_rate: SAMPLE_RATE as never,
+                ...(this.speed === undefined ? {} : { speed: this.speed }),
+                reconnectAttempts: 0,
+            } as never)
+            socket.on('message', (message: unknown) => this.onMessage(message))
+            socket.on('close', () => {
+                // Opened again for the next piece; a reply in the middle of one fails. A Clear sent to it goes
+                // unanswered, and the next socket brings nothing from before it, so stop dropping audio once what
+                // this one sent is through.
+                this.socket = null
+                this.chunks = this.chunks.then(() => {
+                    this.clearing = false
+                })
+                if (this.waiting.length > 0) this.fail(new Error('the speak socket closed'))
+            })
+            socket.connect()
+            await socket.waitForOpen()
+            return socket
+        })()
+        this.socket.catch(() => {
+            this.socket = null
+        })
+        return this.socket
+    }
+
+    private onMessage(message: unknown): void {
+        if (message instanceof Blob) {
+            const reply = this.reply
+            this.chunks = this.chunks.then(async () => {
+                const bytes = new Uint8Array(await message.arrayBuffer())
+                if (this.clearing || reply !== this.reply) {
+                    // Dropped, and so is any odd byte of it: it isn't half of a sample in what comes next.
+                    this.carry = null
+                    return
+                }
+                this.onAudio(this.samples(bytes), reply)
+            })
+            return
+        }
+        const type = (message as { type?: string })?.type
+        if (type === 'Cleared') {
+            this.chunks = this.chunks.then(() => {
+                this.clearing = false
+            })
+        } else if (type === 'Flushed') {
+            const reply = this.reply
+            this.chunks = this.chunks.then(() => {
+                if (this.clearing || reply !== this.reply) return
+                this.waiting.shift()
+                this.finishIfDone()
+            })
+        } else if (type === 'Warning' || type === 'Error') {
+            console.warn('speak:', message)
+        }
+    }
+
+    /** Bytes as linear16 samples, a byte left over from the last chunk put first and an odd one kept for the next. */
+    private samples(bytes: Uint8Array): Int16Array {
+        let all = bytes
+        if (this.carry) {
+            all = new Uint8Array(this.carry.length + bytes.length)
+            all.set(this.carry)
+            all.set(bytes, this.carry.length)
+        }
+        const even = all.length - (all.length % 2)
+        this.carry = even < all.length ? all.slice(even) : null
+        return new Int16Array(all.slice(0, even).buffer)
+    }
+
+    private onAudio(samples: Int16Array, reply: number): void {
+        if (this.clearing || reply !== this.reply || samples.length === 0) return
+        const piece = this.waiting[0]
+        if (!piece) return
+        const playback = (this.playback ??= this.makePlayback())
+        const at = Math.max(playback.currentTime + LEAD_SECONDS, this.nextAt)
+        const endsAt = playback.play(samples, at)
+        this.nextAt = endsAt
+        this.lastEndsAt = endsAt
+        if (piece.startsAt === null) {
+            piece.startsAt = at
+            const handlers = this.handlers
+            const wallAt = now() + (at - playback.currentTime) * 1000
+            this.timers.push(
+                setTimeout(() => {
+                    if (reply === this.reply) handlers?.onPieceStart(piece.text, piece.index, wallAt)
+                }, Math.max(0, (at - playback.currentTime) * 1000)),
+            )
+        }
+    }
+
+    /** Once the reply has ended and every piece is spoken, call it finished when the last audio has played. */
+    private finishIfDone(): void {
+        if (!this.ended || this.waiting.length > 0 || !this.handlers) return
+        const handlers = this.handlers
+        const reply = this.reply
+        const left = this.playback ? Math.max(0, this.lastEndsAt - this.playback.currentTime) : 0
+        this.timers.push(
+            setTimeout(() => {
+                if (reply === this.reply) handlers.onFinished()
+            }, left * 1000),
+        )
+    }
+
+    private fail(error: unknown): void {
+        const handlers = this.handlers
+        if (handlers) handlers.onError(error instanceof Error ? error : new Error(String(error)))
+    }
+}
+
+/** Web Audio playback at the speak socket's rate. */
+export function webAudioPlayback(context: AudioContext, destination: AudioNode = context.destination): Playback {
+    const sources = new Set<AudioBufferSourceNode>()
+    return {
+        get currentTime() {
+            return context.currentTime
+        },
+        play(samples, at) {
+            const buffer = context.createBuffer(1, samples.length, SAMPLE_RATE)
+            const channel = buffer.getChannelData(0)
+            for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768
+            const source = context.createBufferSource()
+            source.buffer = buffer
+            source.connect(destination)
+            source.onended = () => sources.delete(source)
+            sources.add(source)
+            source.start(at)
+            return at + buffer.duration
+        },
+        stopAll() {
+            for (const source of sources) {
+                try {
+                    source.stop()
+                } catch {
+                    // Not started yet, or already ended.
+                }
+            }
+            sources.clear()
+        },
+    }
+}
