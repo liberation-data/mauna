@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ClockPlayback, heardAsWritten, readWav, wav, words } from '../scripts/e2e.ts'
+import { ClockPlayback, heardAsWritten, latencyChecks, LIMITS, readWav, wav, words } from '../scripts/e2e.ts'
 
 describe('the e2e run', () => {
     it('compares words as speech recognition writes them', () => {
@@ -49,5 +49,17 @@ describe('the e2e run', () => {
         expect(cut[23999]).toBe(1)
         expect(cut[24000]).toBe(2)
         expect(playback.take().length).toBe(0)
+    })
+    it('judges each reply by its kind, the charge from the end of the typing sound', () => {
+        const checks = latencyChecks([2746, 1559, 3332, 4409], 2909)
+        expect(checks.map((c) => [c.kind, c.ms, c.limit])).toEqual([
+            ['tool', 2746, LIMITS.tool],
+            ['plain', 1559, LIMITS.plain],
+            ['tool', 3332, LIMITS.tool],
+            ['charge', 2909, LIMITS.charge],
+        ])
+        expect(checks.every((c) => c.ms <= c.limit)).toBe(true)
+        // a charge with no typing sound heard, or a reply missing, fails rather than passing unmeasured
+        expect(latencyChecks([2746, 1559], null).filter((c) => c.ms > c.limit).map((c) => c.reply)).toEqual([3, 4])
     })
 })
