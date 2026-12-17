@@ -17,7 +17,8 @@ import org.fornax4j.server.FornaxServer;
  * this JVM, as anywhere.
  *
  * <p>The models Mauna listens and speaks with ({@link EmbeddedSetup#preload}) are loaded as the server starts, before
- * Mauna listens: so "listening" in the log means ready, and a model that can't load stops the start, saying why.
+ * Mauna listens, unless {@code MAUNA_PRELOAD} is {@code off}: so "listening" in the log means ready, and a model that
+ * can't load stops the start, saying why.
  */
 final class EmbeddedServer implements Main.Running {
 
