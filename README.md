@@ -83,10 +83,11 @@ catalogue names (`whisper-base.en`, `kokoro`) not on disk yet, as `fornax pull` 
 other model. `HF_HUB_OFFLINE`, `HF_TOKEN` and the rest of the Hugging Face variables apply as they do to `fornax pull`,
 and a download that fails stops `mauna` with one line saying why (exit status 2, or 1 for a network failure or the Hub's
 rate limit, worth trying again). Any other model must be on disk already: `fornax pull` fetches one. Then the server
-loads both models before Mauna starts listening, saying so in the log, so Mauna's "listening" line means ready and the
-first caller doesn't wait for a model to load; a model that can't load stops `mauna`, saying why. `MAUNA_PRELOAD=off`
-leaves each to load on its first use instead, for a machine whose GPU is shared. (A Hugging Face reference not on disk
-yet is downloaded then, as `fornax server -m` does; with preloading off it must be on disk already.) The Fornax4j
+loads the models they name before Mauna starts listening, saying so in the log, so Mauna's "listening" line means ready
+and the first caller doesn't wait for a model to load; a model that can't load stops `mauna`, saying why.
+`MAUNA_PRELOAD=off` leaves each to load on its first use instead, for a machine whose GPU is shared. (A Hugging Face
+reference not on disk yet is downloaded then, as `fornax server -m` does; with preloading off it must be on disk
+already.) The Fornax4j
 server's own API (`/v1`, as `fornax server` serves it) is there too, on `127.0.0.1` on a free port, which the log says,
 so it never takes the port of a `fornax server` of your own. It behaves as a `fornax server` started without options
 does: a request naming a model not on disk is refused rather than downloaded, and a model is downloaded only when a
