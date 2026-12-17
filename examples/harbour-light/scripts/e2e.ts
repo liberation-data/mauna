@@ -50,7 +50,7 @@ const LINES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'e2e')
 const RATE = 24000
 /** When the guest cuts in: the line starts this long after she says the word cut in on (the dry run's). */
 const CUT_IN_AFTER_MS = 400
-/** When the guest answers her question: this long after her reply ends (the dry run's). */
+/** When the guest answers her question: the line starts this long after she says "file?", ending it (the dry run's). */
 const ANSWER_AFTER_MS = 500
 /** From a tap to the guest's line starting, as in the dry run: the app starts listening, then the guest speaks. */
 const LINE_LEAD_MS = 280
@@ -67,7 +67,7 @@ function check(ok: boolean, what: string): void {
 }
 
 /** Words to compare, as speech recognition may write them: lower case, no punctuation, figures without commas. */
-function words(text: string): string {
+export function words(text: string): string {
     return text
         .toLowerCase()
         .replace(/[’‘]/g, "'")
@@ -83,22 +83,27 @@ function wavPath(line: number): string {
     return join(LINES_DIR, `guest-${line + 1}.wav`)
 }
 
-/** A mono linear16 WAV's samples, at RATE. */
-function readWav(path: string): Int16Array {
-    const bytes = readFileSync(path)
-    if (bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.readUInt16LE(22) !== 1 || bytes.readUInt32LE(24) !== RATE || bytes.readUInt16LE(34) !== 16)
-        throw new Error(`${path}: not mono 16-bit linear PCM at ${RATE} Hz`)
+/**
+ * A mono linear16 WAV's samples, at RATE (`what` names it in errors). A data chunk sized past the end, as a streamed
+ * WAV's may be, is read to the end; an odd last byte is dropped.
+ */
+export function readWav(bytes: Buffer, what: string): Int16Array {
+    if (bytes.length < 44 || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.readUInt16LE(22) !== 1 || bytes.readUInt32LE(24) !== RATE || bytes.readUInt16LE(34) !== 16)
+        throw new Error(`${what}: not mono 16-bit linear PCM at ${RATE} Hz`)
     let at = 12
     while (at + 8 <= bytes.length) {
         const id = bytes.toString('ascii', at, at + 4)
         const size = bytes.readUInt32LE(at + 4)
-        if (id === 'data') return new Int16Array(bytes.buffer.slice(bytes.byteOffset + at + 8, bytes.byteOffset + at + 8 + size))
+        if (id === 'data') {
+            const length = Math.min(size, bytes.length - at - 8)
+            return new Int16Array(bytes.buffer.slice(bytes.byteOffset + at + 8, bytes.byteOffset + at + 8 + length - (length % 2)))
+        }
         at += 8 + size + (size % 2)
     }
-    throw new Error(`${path}: no data chunk`)
+    throw new Error(`${what}: no data chunk`)
 }
 
-function wav(samples: Int16Array): Buffer {
+export function wav(samples: Int16Array): Buffer {
     const header = Buffer.alloc(44)
     header.write('RIFF', 0, 'ascii')
     header.writeUInt32LE(36 + samples.byteLength, 4)
@@ -121,6 +126,7 @@ async function transcribe(samples: Int16Array): Promise<{ text: string; words: {
         method: 'POST',
         headers: { 'Content-Type': 'audio/wav', ...AUTH },
         body: new Uint8Array(wav(samples)),
+        signal: AbortSignal.timeout(STEP_MS),
     })
     if (!response.ok) throw new Error(`listen: ${response.status} ${await response.text()}`)
     type Word = { word: string; punctuated_word?: string; start: number; end: number }
@@ -129,18 +135,26 @@ async function transcribe(samples: Int16Array): Promise<{ text: string; words: {
     return { text: alternative?.transcript ?? '', words: (alternative?.words ?? []).map((w) => ({ word: w.punctuated_word ?? w.word, start: w.start, end: w.end })) }
 }
 
+/** Text said by Mauna's speak in a voice (at a pace, if given), as a WAV at RATE. */
+async function speak(text: string, model: string, speed?: number): Promise<Buffer> {
+    const pace = speed === undefined ? '' : `&speed=${speed}`
+    const response = await fetch(`${MAUNA}/v1/speak?model=${encodeURIComponent(model)}&encoding=linear16&container=wav&sample_rate=${RATE}${pace}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...AUTH },
+        body: JSON.stringify({ text }),
+        signal: AbortSignal.timeout(STEP_MS),
+    })
+    if (!response.ok) throw new Error(`speak: ${response.status} ${await response.text()}`)
+    return Buffer.from(await response.arrayBuffer())
+}
+
 /** Says each line in the guest's voice through Mauna's speak, checks it is heard as written, and writes it. */
 async function render(): Promise<void> {
     mkdirSync(LINES_DIR, { recursive: true })
     for (let line = 0; line < SCRIPT.length; line++) {
-        const response = await fetch(`${MAUNA}/v1/speak?model=${encodeURIComponent(GUEST_VOICE)}&encoding=linear16&container=wav&sample_rate=${RATE}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...AUTH },
-            body: JSON.stringify({ text: SCRIPT[line] }),
-        })
-        if (!response.ok) throw new Error(`speak: ${response.status} ${await response.text()}`)
-        writeFileSync(wavPath(line), Buffer.from(await response.arrayBuffer()))
-        const heard = (await transcribe(readWav(wavPath(line)))).text
+        const audio = await speak(SCRIPT[line], GUEST_VOICE)
+        writeFileSync(wavPath(line), audio)
+        const heard = (await transcribe(readWav(audio, wavPath(line)))).text
         check(heardAsWritten(line, heard), `guest line ${line + 1} renders as written: "${heard}"`)
     }
 }
@@ -251,7 +265,7 @@ class WavEar implements Ear {
 // ---- the voice's speakers: a clock, and what was played on it ----
 
 /** Plays nothing: keeps time as speakers would, and keeps each reply's audio as it was scheduled. */
-class ClockPlayback implements Playback {
+export class ClockPlayback implements Playback {
     private readonly zero = performance.now()
     /** The audio scheduled since the last take, with when each part plays. */
     private scheduled: { samples: Int16Array; at: number }[] = []
@@ -314,14 +328,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.
  * the text (`share`), scaled by the audio's length.
  */
 async function wordSaid(piece: string, word: RegExp, part: number, share: number): Promise<number> {
-    const response = await fetch(`${MAUNA}/v1/speak?model=${encodeURIComponent(VOICE)}&encoding=linear16&container=wav&sample_rate=${RATE}&speed=${SPEED}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...AUTH },
-        body: JSON.stringify({ text: piece }),
-    })
-    if (!response.ok) throw new Error(`speak: ${response.status}`)
-    const audio = Buffer.from(await response.arrayBuffer())
-    const samples = new Int16Array(audio.buffer.slice(audio.byteOffset + 44, audio.byteOffset + audio.length - ((audio.length - 44) % 2)))
+    const samples = readWav(await speak(piece, VOICE, SPEED), 'speak')
     const found = (await transcribe(samples)).words.find((w) => word.test(w.word))
     if (found) return (found.start + part * (found.end - found.start)) * 1000
     return share * (samples.length / RATE) * 1000
@@ -340,13 +347,11 @@ async function call(lines: Int16Array[]): Promise<void> {
     })
     /** Each reply she finished, its audio and what she said, for hearing back. */
     const finished: { text: string; audio: Int16Array }[] = []
-    let lastEnded = 0
     const replyEnded = async (after: number) => {
         const ended = await cue(cues, 'speech-ended', after)
         const audio = playback.take()
         const desk = session.current.turns.filter((t) => t.who === 'desk').at(-1)
         if (!ended.interrupted && desk) finished.push({ text: desk.text, audio })
-        lastEnded = ended.t
         return ended
     }
     const tapWhen = async (name: CueName, after: number, at: (c: Cue) => Promise<number>) => {
@@ -365,15 +370,14 @@ async function call(lines: Int16Array[]): Promise<void> {
     t = now()
     await replyEnded(t)
     await sleep(PAUSE_MS)
-    // 3: all the extras. She prices them, and asks to put it on the card on file; the guest answers as she finishes.
+    // 3: all the extras. She prices them, and asks to put it on the card on file; the guest answers as she finishes,
+    // a beat after "file?", which must not cut her off.
     t = now()
     session.tap()
-    await cue(cues, 'on-file', t)
+    await tapWhen('on-file', t, async (c) => (await wordSaid(String(c.piece), /^file/i, 1, Number(c.endsAt))) + ANSWER_AFTER_MS - LINE_LEAD_MS)
     await replyEnded(t)
-    await sleep(ANSWER_AFTER_MS - LINE_LEAD_MS - (now() - lastEnded))
     // 4: "Yes, please." The card is charged, and declined; the guest cuts in as she asks for another card.
     t = now()
-    session.tap()
     await tapWhen('another', t, async (c) => (await wordSaid(String(c.piece), /^another/i, 3 / 7, Number(c.endsAt))) + CUT_IN_AFTER_MS - LINE_LEAD_MS)
     await replyEnded(t)
     // 5: "K, thanks, bye!" ends the call.
@@ -415,14 +419,17 @@ async function call(lines: Int16Array[]): Promise<void> {
     }
 }
 
-if (process.env.RENDER === '1') {
-    await render()
-} else {
-    const lines = SCRIPT.map((_, line) => {
-        if (!existsSync(wavPath(line))) throw new Error(`${wavPath(line)} is missing: RENDER=1 npm run e2e makes the guest's lines`)
-        return readWav(wavPath(line))
-    })
-    await call(lines)
+// Run as a script; imported (by its tests), it only gives its helpers.
+if (import.meta.main) {
+    if (process.env.RENDER === '1') {
+        await render()
+    } else {
+        const lines = SCRIPT.map((_, line) => {
+            if (!existsSync(wavPath(line))) throw new Error(`${wavPath(line)} is missing: RENDER=1 npm run e2e makes the guest's lines`)
+            return readWav(readFileSync(wavPath(line)), wavPath(line))
+        })
+        await call(lines)
+    }
+    console.log(failures.length === 0 ? 'e2e: all checks passed' : `e2e: ${failures.length} failed`)
+    process.exit(failures.length === 0 ? 0 : 1)
 }
-console.log(failures.length === 0 ? 'e2e: all checks passed' : `e2e: ${failures.length} failed`)
-process.exit(failures.length === 0 ? 0 : 1)
