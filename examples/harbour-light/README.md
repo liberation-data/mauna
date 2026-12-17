@@ -1,9 +1,10 @@
 # The Harbour Light
 
 A phone-sized voice demo: you ring the front desk of a small hotel, The Harbour Light, and book a room by talking.
-Everything runs on your machine: Mauna hears you and speaks the reply, a small chat model on Fornax4j answers, and
-a booking card fills in as you go, with a running total. It is also a sample client for Mauna: the microphone and
-the voice go through Deepgram's own JavaScript SDK (`@deepgram/sdk`), pointed at Mauna.
+Everything runs on your machine: Mauna hears you and speaks the reply, the app decides what to say, with a small
+chat model of its own on Fornax4j, and a booking card fills in as you go, with a running total. It is also a sample
+client for Mauna: the microphone and the voice go through Deepgram's own JavaScript SDK (`@deepgram/sdk`), pointed at
+Mauna.
 
 The rooms are plain and believable: the Garden Room at $210 a night and the Harbour View Room at $280. The
 receptionist gives names and prices, nothing more, and always ends her list with the Presidential Suite, at $4,800 a
@@ -43,16 +44,20 @@ screen.
 
 ## The models
 
+Mauna hears and speaks; the app decides. Whisper and Kokoro are Mauna's: it listens and speaks with them. The chat
+model is the app's own choice, asked for through Fornax4j's API, not part of Mauna: an app on Mauna can use any agent
+or LLM to decide what to say.
+
 | Does | Model | Asked for as |
 |---|---|---|
-| Hears you | Whisper large-v3-turbo (q5_0, whisper.cpp) | `whisper-large-v3-turbo` |
-| Answers, and keeps the card | Qwen3 4B Instruct 2507 (Q4_K_M) | `qwen3-4b` |
-| Speaks | Kokoro 82M, voice `af_heart`, at 1.15 times its pace | `kokoro-af_heart` |
+| Hears you (Mauna) | Whisper large-v3-turbo (q5_0, whisper.cpp) | `whisper-large-v3-turbo` |
+| Answers, and keeps the card (the app) | Qwen3 4B Instruct 2507 (Q4_K_M) | `qwen3-4b` |
+| Speaks (Mauna) | Kokoro 82M, voice `af_heart`, at 1.15 times its pace | `kokoro-af_heart` |
 
 Qwen3 4B was the smallest model tried that kept to the demo's script: 10 runs in 10 with `npm run rehearse`. Qwen3
 0.6B and Qwen2.5 1.5B didn't keep to it, and Ministral 3 3B kept to it 4 runs in 5.
 
-The chat model has one tool, `look_up_catalogue`, which gives the rooms and add-ons with their prices. Until the
+Among the chat model's tools, `look_up_catalogue` gives the rooms and add-ons with their prices. Until the
 conversation has looked it up, the app requires the model to call it before replying, so no price is made up.
 
 ## Run it
