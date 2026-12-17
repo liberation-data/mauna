@@ -289,7 +289,7 @@ test {
 
 // Deepgram's own SDKs against Mauna (compat/): needs uv and Node, and downloads the pinned SDKs the first time.
 tasks.register('compatTest', Test) {
-    description = "Runs Deepgram's Python and JavaScript SDKs against Mauna."
+    description = "Runs Deepgram's and OpenAI's Python and JavaScript SDKs against Mauna."
     group = 'verification'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath

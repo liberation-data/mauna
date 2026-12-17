@@ -1,0 +1,11 @@
+{
+  "name": "mauna-compat-openai-js",
+  "private": true,
+  "description": "OpenAI's JavaScript SDK run against Mauna's Realtime API: see check.mjs",
+  "type": "module",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "openai": "7.77.0",
+    "ws": "8.23.3"
+  }
+}

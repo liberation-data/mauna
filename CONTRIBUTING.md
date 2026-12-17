@@ -4,7 +4,7 @@ Issues and pull requests are welcome. Before starting on a larger change, open a
 first.
 
 Build and test with `./gradlew build` (JDK 25). It runs Spotless and the tests, the plugin's tests in a real Fornax4j
-server included. `./gradlew compatTest` also runs Deepgram's SDKs against Mauna (it needs uv and Node).
+server included. `./gradlew compatTest` also runs Deepgram's and OpenAI's SDKs against Mauna (it needs uv and Node).
 
 ## Earlier history
 

@@ -15,6 +15,10 @@
   authenticate with OpenAI's subprotocol form, which takes a short-lived token only, never a key, minted by the new
   `POST /v1/realtime/client_secrets` in OpenAI's shape. Nothing is sent to OpenAI. docs/compatibility.md has the
   details ([#2](https://github.com/liberation-data/mauna/issues/2)).
+- `./gradlew compatTest` runs OpenAI's own Python and JavaScript SDKs (`openai` 3.72.0 and 7.77.0, pinned in
+  `compat/openai-python` and `compat/openai-js`) against the `/v1/realtime` transcription session and
+  `POST /v1/realtime/client_secrets`, on scripted engines, with their base URLs pointing at Mauna; CI runs them beside
+  Deepgram's ([#2](https://github.com/liberation-data/mauna/issues/2)).
 
 ### Behaviour changes
 
