@@ -87,7 +87,8 @@ loads the models they name before Mauna starts listening, saying so in the log, 
 and the first caller doesn't wait for a model to load; a model that can't load stops `mauna`, saying why.
 `MAUNA_PRELOAD=off` leaves each to load on its first use instead, for a machine whose GPU is shared. (A Hugging Face
 reference not on disk yet is downloaded then, as `fornax server -m` does; with preloading off it must be on disk
-already.) The Fornax4j
+already.) Models stay loaded between calls; the Fornax4j server unloads one left unused for 15 minutes, its default
+idle timeout, and loads it again on its next call. The Fornax4j
 server's own API (`/v1`, as `fornax server` serves it) is there too, on `127.0.0.1` on a free port, which the log says,
 so it never takes the port of a `fornax server` of your own. It behaves as a `fornax server` started without options
 does: a request naming a model not on disk is refused rather than downloaded, and a model is downloaded only when a

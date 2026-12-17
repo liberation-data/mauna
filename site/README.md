@@ -26,5 +26,5 @@ Numbers on the page are measured, not targets: say on the page how and where eac
 
 `llms.txt` and `llms-full.txt` are Mauna's docs for assistants, from the latest release: at each release, run
 `scripts/docs-bundle.sh <version> <out dir>` at the release's tag, copy the two here, and change the version in the
-page's docs download links (the zip, the one file and the release) and in the line under them. The Pages workflow
-checks that the three name the same release.
+page's docs download links (the zip, the one file and the release), in the line under them, and in the hero's "Latest
+release" line. The Pages workflow checks that they all name the same release.
