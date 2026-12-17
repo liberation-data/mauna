@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ClockPlayback, heardAsWritten, latencyChecks, LIMITS, readWav, wav, words } from '../scripts/e2e.ts'
+import { chargeLatency, ClockPlayback, heardAsWritten, latencyChecks, LIMITS, readWav, wav, words } from '../scripts/e2e.ts'
 
 describe('the e2e run', () => {
     it('compares words as speech recognition writes them', () => {
@@ -61,5 +61,22 @@ describe('the e2e run', () => {
         expect(checks.every((c) => c.ms <= c.limit)).toBe(true)
         // a charge with no typing sound heard, or a reply missing, fails rather than passing unmeasured
         expect(latencyChecks([2746, 1559], null).filter((c) => c.ms > c.limit).map((c) => c.reply)).toEqual([3, 4])
+    })
+    it("times the charge's reply from the typing sound's least time to her first audio after the charge", () => {
+        // The typing sound stops as she speaks: 'processing-ended' comes with her first audio after the charge.
+        const quiet = [
+            { cue: 'processing-started' as const, t: 10000 },
+            { cue: 'processing-ended' as const, t: 14409 },
+            { cue: 'speech-started' as const, t: 14409 },
+        ]
+        expect(chargeLatency(quiet, 1500)).toBe(2909)
+        // She spoke before the charge: her reply's 'speech-started' came first, and none follows the typing sound.
+        const spokeFirst = [
+            { cue: 'speech-started' as const, t: 9000 },
+            { cue: 'processing-started' as const, t: 10000 },
+            { cue: 'processing-ended' as const, t: 14409 },
+        ]
+        expect(chargeLatency(spokeFirst, 1500)).toBe(2909)
+        expect(chargeLatency([{ cue: 'processing-started' as const, t: 10000 }], 1500)).toBeNull()
     })
 })

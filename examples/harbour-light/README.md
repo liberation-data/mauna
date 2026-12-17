@@ -142,7 +142,7 @@ e2e` makes them again). The guest cuts in and answers as in the dry run. It fail
 cut-in or the answer doesn't land as in the dry run, the card isn't declined at $11,300 with all four extras, the
 goodbye doesn't end the call, or her finished replies aren't heard back word for word; with `TIMING=1`, also if her
 first audio comes later than its limit: 3.0 s after the guest stops for a plain reply, 4.0 s for one that calls a tool,
-and 3.5 s after the typing sound for the charge. The CPU's load is printed with the times. See the top of
+and 3.5 s after the typing sound's least 1.5 s for the charge. The CPU's load is printed with the times. See the top of
 `scripts/e2e.ts`.
 
 ## Optional: cues for a recording
