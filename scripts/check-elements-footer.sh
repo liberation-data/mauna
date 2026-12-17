@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # elements-footer check: a site's copy of the elements strip says what the source says. Vendored from
-# liberation-data/liberation-data.github.io, shared/elements-footer/ at f1e15b45ccbd3dfc891aa221f1a5e067dfed5940; change it there, not here (README.md).
+# liberation-data/liberation-data.github.io, shared/elements-footer/ at 5905757e13d7822a33b4258ccd7b188739a0b292; change it there, not here (README.md).
 #
 #   check-elements-footer.sh [--ci] <file> [<source>]
 #
