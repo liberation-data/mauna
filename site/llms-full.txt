@@ -1,7 +1,7 @@
-# Mauna 0.2.0: the docs
+# Mauna 0.3.0: the docs
 
-Mauna's documentation for version 0.2.0, in one file: each page follows a line naming its path in the
-repository at the release's tag, https://github.com/liberation-data/mauna/tree/v0.2.0.
+Mauna's documentation for version 0.3.0, in one file: each page follows a line naming its path in the
+repository at the release's tag, https://github.com/liberation-data/mauna/tree/v0.3.0.
 
 ---
 
@@ -9,9 +9,7 @@ Page: README.md
 
 # Mauna
 
-![Dusk over the mountains](docs/brand/hero.jpg)
-
-**Realtime voice on your own hardware.**
+![Mauna: realtime voice on your own hardware](docs/brand/readme-splash.jpg)
 
 Mauna serves live speech to text and text to speech on your own hardware, with open models running on your GPU
 through [Fornax4j](https://fornax4j.org): the audio never leaves the machine. It speaks the Deepgram protocol today,
@@ -22,12 +20,13 @@ second copy on the GPU ([docs/fornax4j-plugin.md](docs/fornax4j-plugin.md)). It 
 
 *Mauna* is the Hawaiian word for mountain, from the same Austronesian root as Māori *maunga* and Samoan *mauga*.
 
-> Status: early. Pre-recorded transcription works (`POST /v1/listen` with a WAV or raw linear16 body). The listen
-> socket speaks Deepgram's protocol over Fornax4j's live transcription, for a model whose engine transcribes live;
+> Status: early. Pre-recorded transcription works (`POST /v1/listen` with a WAV or raw linear16 body, or on Linux
+> MP3, FLAC, Opus or Vorbis). The listen socket speaks Deepgram's protocol over Fornax4j's live transcription, for a model whose engine transcribes live;
 > for one that doesn't, it closes with 1011 and says so. The speak socket (`/v1/speak`) speaks each flush as linear16 at the `sample_rate` asked for,
 > 8000 to 48000 Hz (24000 unless asked), resampled from the model's own; its audio streams sentence by sentence, each sent as soon as Fornax4j has spoken it.
-> `POST /v1/speak` answers with the whole text spoken, in a WAV file. Both take Deepgram's voices (`model=aura-2-thalia-en`)
-> or a local one (`model=kokoro-af_heart`); any other `model` is a 400 that names the voices on offer, and
+> `POST /v1/speak` answers with the whole text spoken, in a WAV file. Both take a local voice (`model=kokoro-af_heart`),
+> or no `model` for the configured one; any other `model`, a Deepgram voice name among them, is a 400 that names the
+> voices on offer, and
 > `GET /v1/models` lists them all, with each voice's language, gender, accent and readable name where the model or the voice id says.
 
 ## What it will do
@@ -37,6 +36,9 @@ second copy on the GPU ([docs/fornax4j-plugin.md](docs/fornax4j-plugin.md)). It 
   `SpeechStarted`, `UtteranceEnd`.
 - **Speak:** a WebSocket for streamed speech, sentence by sentence, as linear16. Deepgram's `Speak`, `Flush`, `Clear` and
   `Close` control messages, so a reply can be cut short when someone talks over it.
+- **Realtime:** a WebSocket at `/v1/realtime` compatible with OpenAI's Realtime API as a transcription session:
+  `session.update`, `input_audio_buffer` events in; deltas and each turn's completed transcript out. Browsers use its
+  short-lived tokens (`/v1/realtime/client_secrets`). Speech to speech is not served.
 - **Pre-recorded:** transcription of a whole file over REST.
 - **Keys:** short-lived tokens (`/v1/auth/grant`) a server can give a browser, so no long-lived secret reaches the page.
 - **Sessions:** many at once, each holding its memory through Fornax4j's model pool.
@@ -67,11 +69,12 @@ The streaming engines are Fornax4j library features, useful without Mauna. Mauna
 
 Mauna aims at a documented subset of Deepgram's listen, speak and pre-recorded APIs, written down in
 [docs/compatibility.md](docs/compatibility.md) and tested against Deepgram's own Python and JavaScript SDKs
-(`./gradlew compatTest`).
+(`./gradlew compatTest`). Its `/v1/realtime` socket is compatible with OpenAI's Realtime API as a transcription
+session, as the same page says, and the same task tests it against OpenAI's own Python and JavaScript SDKs.
 Moving a client over: [docs/switching-from-deepgram.md](docs/switching-from-deepgram.md).
-Its answers are checked against Deepgram's own, recorded once by `scripts/record-golden.sh` into
-`src/test/resources/golden/deepgram`: the transcript, every word and its timing, sentences, and the answer's fields.
-Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram is a trademark of its owner.
+Its answers are also checked against recorded fixtures kept outside this repository, when `MAUNA_RECORDED_FIXTURES`
+points at them: the transcript, every word and its timing, sentences, and the answer's fields.
+Mauna is a Liberation Data project. It is not affiliated with Deepgram or OpenAI; their names are trademarks of their owners.
 
 ## Build and run
 
@@ -88,7 +91,12 @@ At start, it downloads only the models `MAUNA_LISTEN_MODEL` and `MAUNA_SPEAK_MOD
 catalogue names (`whisper-base.en`, `kokoro`) not on disk yet, as `fornax pull` would, saying so in the log, and no
 other model. `HF_HUB_OFFLINE`, `HF_TOKEN` and the rest of the Hugging Face variables apply as they do to `fornax pull`,
 and a download that fails stops `mauna` with one line saying why (exit status 2, or 1 for a network failure or the Hub's
-rate limit, worth trying again). Any other model must be on disk already: `fornax pull` fetches one. The Fornax4j
+rate limit, worth trying again). Any other model must be on disk already: `fornax pull` fetches one. Then the server
+loads the models they name before Mauna starts listening, saying so in the log, so Mauna's "listening" line means ready
+and the first caller doesn't wait for a model to load; a model that can't load stops `mauna`, saying why.
+`MAUNA_PRELOAD=off` leaves each to load on its first use instead, for a machine whose GPU is shared. (A Hugging Face
+reference not on disk yet is downloaded then, as `fornax server -m` does; with preloading off it must be on disk
+already.) The Fornax4j
 server's own API (`/v1`, as `fornax server` serves it) is there too, on `127.0.0.1` on a free port, which the log says,
 so it never takes the port of a `fornax server` of your own. It behaves as a `fornax server` started without options
 does: a request naming a model not on disk is refused rather than downloaded, and a model is downloaded only when a
@@ -109,12 +117,14 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 | `MAUNA_HOST` | `127.0.0.1` | The address to bind. Any address but loopback needs `MAUNA_API_KEY`, which then opens the Fornax4j server in `mauna`'s process too: per-user keys alone are not enough there, as the server requires a key of its own for anything past loopback. Over a remote Fornax4j server (`FORNAX_SERVER`), per-user keys alone still do. |
 | `MAUNA_PORT` | `54155` | The port; `0` picks a free one. |
 | `MAUNA_API_KEY` | none | The master key, sent as `Authorization: Token <key>`; the Fornax4j server in `mauna`'s process takes it too, as `Bearer <key>`. It mints short-lived tokens for clients (`POST /v1/auth/grant`, used as `Bearer <token>`), so a browser or device never holds the key. Without it, Mauna, and the Fornax4j server in `mauna`'s process, answer anyone on this machine. |
-| `MAUNA_LISTEN_MODEL` | the first loaded | The local model that transcribes for clients that name one of Deepgram's (`nova-3`). For the listen socket it must be one that transcribes live: a Whisper model (`whisper-base.en`, `whisper-large-v3-turbo`). `mauna` downloads it at start if it is a Fornax4j catalogue name not on disk yet; any other must be on disk already. Unset, a model already on disk is used, and nothing is downloaded. |
-| `MAUNA_SPEAK_MODEL` | the first loaded | The local model that speaks for clients that name one of Deepgram's voices (`aura-2-thalia-en`). Downloaded at start as `MAUNA_LISTEN_MODEL` is. |
+| `MAUNA_LISTEN_MODEL` | the first loaded | The local model that transcribes for clients that name one of Deepgram's (`nova-3`), or one of OpenAI's on `/v1/realtime` (`gpt-4o-transcribe`). For the listen socket it must be one that transcribes live: a Whisper model (`whisper-base.en`, `whisper-large-v3-turbo`). `mauna` downloads it at start if it is a Fornax4j catalogue name not on disk yet, and while `MAUNA_PRELOAD` is on loads it before Mauna listens, downloading a Hugging Face reference not on disk yet too; any other must be on disk already. Unset, a model already on disk is used, and nothing is downloaded. |
+| `MAUNA_SPEAK_MODEL` | the first loaded | The local model that speaks for clients that name no voice. Downloaded at start as `MAUNA_LISTEN_MODEL` is. |
 | `MAUNA_SPEAK_VOICE` | the model's default | The voice it speaks in (`af_heart` for Kokoro). A client naming another local model gets that model's default; one naming `<model>-<voice>` gets that voice. |
+| `MAUNA_SPEAK_PRONOUNCE` | `Mauna=Mau-na` | How to say words a voice would say wrong, as `word=spelling` pairs, comma-separated (`Mauna=Mau-na,Kea=Kay-ah`), or `none`. Each word is matched whole and with its case, and the voice is given the spelling in its place (a text over the 4096 characters Fornax4j's voices take once spelled is said as sent); what a client sent is still what is counted (`dg-char-count`). Kokoro says Mauna's own name so it is heard as "Mana" until it is spelled `Mau-na`. Setting this replaces the default, so list `Mauna=Mau-na` too to keep it. |
+| `MAUNA_PRELOAD` | `on` | `on` loads `MAUNA_LISTEN_MODEL` and `MAUNA_SPEAK_MODEL` at start, before Mauna listens; `off` loads each on its first use, for a machine whose GPU is shared. Only `mauna` reads it: in a Fornax4j server of your own, `fornax server -m` loads models at start, and over a remote one (`FORNAX_SERVER`) that server loads its own. |
 | `MAUNA_ALLOWED_ORIGINS` | none | Web origins whose pages may call, comma-separated (`http://localhost:5173`), or `*`; the Fornax4j server in `mauna`'s process allows the same ones, so `*` lets any web page use Mauna and the embedded Fornax4j API. Mauna refuses any other page, since a page you visit could otherwise reach a server on your own machine. On loopback it also refuses a request addressed to any name but `localhost` or a loopback address. |
 | `MAUNA_DATA_DIR` | `$XDG_DATA_HOME/mauna`, else `~/.local/share/mauna` (Linux), `~/Library/Application Support/Mauna` (macOS), `%LOCALAPPDATA%\Mauna` (Windows) | Where Mauna keeps per-user keys and usage. One Mauna per data folder at a time: a second on the same folder, standalone or in a Fornax4j server, refuses to start, so give each its own, and so does one that can't write the folder. `mauna keys` works on a folder in use. |
-| `MAUNA_MAX_SOCKETS_PER_KEY` | `8` | How many sockets (listen and speak together) a per-user key may hold open at once, the tokens it minted included. One more is refused with HTTP 429 before the upgrade. The server logs a warning naming the key by its id, never its secret: at a key's first refusal, then at most one a minute with the count while refusals go on, so a key's holder can't flood the log. `0` for no limit. |
+| `MAUNA_MAX_SOCKETS_PER_KEY` | `8` | How many sockets (listen, realtime and speak together) a per-user key may hold open at once, the tokens it minted included. One more is refused with HTTP 429 before the upgrade. The server logs a warning naming the key by its id, never its secret: at a key's first refusal, then at most one a minute with the count while refusals go on, so a key's holder can't flood the log. `0` for no limit. |
 | `MAUNA_MAX_SOCKETS_MASTER` | `64` | The same for the master key and its tokens, or for anyone on this machine when Mauna has no key. |
 
 ### In a Fornax4j server
@@ -214,9 +224,10 @@ this one doesn't need them.
   `MAUNA_ALLOWED_ORIGINS` to the app's own (for a local backend, say `http://127.0.0.1:<port>`).
 - **Address.** Mauna listens on loopback unless `MAUNA_HOST` says otherwise, and it needs `MAUNA_API_KEY` to bind
   anywhere else. Give the backend `http://127.0.0.1:54155` (or the configured `MAUNA_PORT`) as the base URL.
-- **Models.** Clients name Deepgram's models (`nova-3`, `aura-2-thalia-en`); those map to `MAUNA_LISTEN_MODEL`,
-  `MAUNA_SPEAK_MODEL` and `MAUNA_SPEAK_VOICE`. A client can also name a local voice directly (`kokoro-af_heart`) and
-  list them with `GET /v1/models`.
+- **Models.** A transcription client may keep naming Deepgram's models (`nova-3`): those map to
+  `MAUNA_LISTEN_MODEL`. A speaking client sets `model` to a local voice (`kokoro-af_heart`), from `GET /v1/models`, or
+  leaves it out for `MAUNA_SPEAK_MODEL` and `MAUNA_SPEAK_VOICE`. Deepgram's voice names (`aura-2-thalia-en`) are
+  refused with a 400 that names the voices on offer.
 - **One Mauna per data folder** (`MAUNA_DATA_DIR`), which holds the keys and usage.
 
 ## What a typical client sends, and how Mauna takes it
@@ -235,7 +246,8 @@ Known differences:
 - **The voice list** has no `metadata.display_name` or `accent` yet (#70), so a picker that builds names from them
   shows the model's name for every voice.
 - **`smart_format`** punctuates and paragraphs; Deepgram's number, date and currency formatting isn't done.
-- **Pre-recorded audio** in WebM, MP3 or Ogg is refused with a 415: send WAV or raw `linear16`.
+- **Pre-recorded audio** in MP3, FLAC, Ogg or WebM is decoded on Linux (kernel 6.7 or later). On macOS or Windows, or over a remote
+  Fornax4j server, it is a 415: send WAV or raw `linear16` there. MP4/M4A and AAC are a 415 everywhere.
 
 ---
 
@@ -243,21 +255,22 @@ Page: docs/compatibility.md
 
 # Compatibility
 
-Mauna answers a subset of Deepgram's API, in Deepgram's own shapes, so a Deepgram client can use it by changing only its base URL and key. This page says which subset.
+Mauna answers a subset of Deepgram's API, in Deepgram's own shapes, so a Deepgram client can use it by changing only its base URL and key. Its `/v1/realtime` socket is compatible with OpenAI's Realtime API as a transcription session ([below](#realtime-transcription-the-v1realtime-websocket)). This page says which subsets.
 
-Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram is a trademark of its owner.
+Mauna is a Liberation Data project. It is not affiliated with Deepgram or OpenAI; their names are trademarks of their owners.
 
 ## How it is checked
 
 - **Deepgram's SDKs.** `./gradlew compatTest` runs Deepgram's Python SDK (`compat/python`) and JavaScript SDK (`compat/js`), at pinned versions, against a Mauna on a scripted engine. Each script uses the SDK as a Deepgram client would and checks every answer's fields, since both SDKs read answers leniently and skip a socket message they can't read. It needs [uv](https://docs.astral.sh/uv/) and Node, and fetches the SDKs the first time.
-- **Deepgram's answers.** `scripts/record-golden.sh` recorded Deepgram's own answers to pre-recorded requests once, into `src/test/resources/golden/deepgram`. `GoldenTest` compares Mauna's transcript, words and their timings, sentences and fields with them.
-- **Deepgram's socket messages.** `scripts/record-golden-streams.py` recorded what Deepgram sends on its listen and speak sockets once, into `golden/deepgram/streams`: a session with speech, a pause, a `Finalize` and a `CloseStream`; one with messages it can't read; and a speak session with a `Flush` and a `Clear`. `ListenGoldenTest` and `SpeakGoldenTest` check that every message Mauna sends has the fields Deepgram's of its kind has, no fewer and no more.
-- **Deepgram's speak checks.** `scripts/record-speak-checks.py` recorded, into the same folder, what Deepgram does with each of several `speed`s on the speak socket and `POST /v1/speak`, and with a `Close` straight after a long `Speak`, with a `Flush` between and without. `SpeakGoldenTest` checks Mauna takes or refuses each speed as Deepgram did, with its status, code and message, and speaks what is left on `Close` as it did.
+- **OpenAI's SDKs.** The same task runs OpenAI's Python SDK (`compat/openai-python`) and JavaScript SDK (`compat/openai-js`), at pinned versions, against the Realtime transcription session and `client_secrets` (see [Realtime](#realtime-transcription-the-v1realtime-websocket)). Their base URLs are the Mauna, so nothing is sent to OpenAI.
+- **Recorded fixtures.** `GoldenTest`, `ListenGoldenTest` and `SpeakGoldenTest` compare Mauna's answers and socket messages with recorded fixtures kept outside this repository: the transcript, words and their timings, sentences and fields of pre-recorded answers; the fields of every message on the listen and speak sockets; and how each of several speak `speed`s and closes is taken. They run when `MAUNA_RECORDED_FIXTURES` points at the fixtures' folder, and skip otherwise.
 
 | SDK | Version tested |
 |---|---|
 | Python, `deepgram-sdk` | 7.22.0 |
 | JavaScript, `@deepgram/sdk` | 5.22.0 |
+| Python, `openai` (with its `realtime` extra) | 3.72.0 |
+| JavaScript, `openai` (with `ws` 8.23.3) | 7.77.0 |
 
 ## Supported
 
@@ -266,7 +279,9 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 - **Tokens:** a short-lived token from `POST /v1/auth/grant`.
 
 **Pre-recorded transcription: `POST /v1/listen`.**
-- **The body** is the audio: a WAV file, or raw `linear16` with `encoding`, `sample_rate` and `channels`. Other formats (MP3, FLAC, Opus or Vorbis in Ogg, WebM, MP4/M4A, AAC, AIFF) are recognised and refused with a 415 that says what is read. So is a WAV holding anything but PCM or float (μ-law, A-law and MP3 are named), and an `encoding` other than `linear16`. Deepgram's SDKs raise their base API error for a 415, not their bad-request one: catch the base class.
+- **The body** is the audio: a WAV file, or raw `linear16` with `encoding`, `sample_rate` and `channels`.
+- **Compressed audio** (MP3, FLAC, and Opus or Vorbis in Ogg or WebM), and a WAV holding μ-law or A-law, is decoded by the Fornax4j server Mauna runs in: the one `mauna` embeds, or the `fornax server` it is a plugin of. The server decodes in a confined worker process, on Linux with Landlock (kernel 6.7 or later). An hour of audio at most; a longer one is a 413.
+- **Elsewhere these are a 415**, as is any format Mauna recognises but doesn't read (MP4/M4A, AAC, AIFF), and an `encoding` other than `linear16`. Elsewhere means on macOS or Windows, on Linux before kernel 6.7, or with `mauna` over a remote server (`FORNAX_SERVER`). The 415 says what is read. Deepgram's SDKs raise their base API error for a 415, not their bad-request one: catch the base class.
 - **Parameters:** `model`, `language`, `detect_language`, `punctuate`, `smart_format`, `paragraphs` and `replace`.
 - **`language`** goes to a model that takes one. A model that detects the language itself gets none, rather than refusing a request that names one out of habit.
 - **No `language`** means English, as it does for Deepgram's models, when the request names a Deepgram model (`model=nova-3`) or none: the local model is asked for `en` rather than left to detect, which can hear English as another language. A local model named by its id keeps its own default, which is to detect. `detect_language=true` and `language=multi` detect. The answer names `detected_language` only when `detect_language=true` asked for it, as Deepgram's does. The listen socket does the same.
@@ -288,12 +303,13 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram; Deepgram
 - **Messages out:** an opening `Metadata`, `linear16` audio, `Flushed`, `Cleared` and `Warning`. A flush's audio comes a sentence at a time, each as soon as it is spoken (a long first sentence cut at a clause, so it starts sooner); after `Cleared`, none of the cleared speech's audio comes.
 - **Parameters:** `model`, `encoding` (`linear16`), `sample_rate` (8000 to 48000: the model's speech is resampled to it), `speed` and `container` (`none`).
 - **`speed`** is 0.7 to 1.5, ends included, Deepgram's range for aura-2, on the socket and `POST /v1/speak` alike. Any other number is refused at the handshake with Deepgram's own 400: `Bad Request`, `'speed' must be within documented range.`; one that isn't a number, with its `INVALID_QUERY_PARAMETER`, `Failed to deserialize query parameters: invalid float literal`. Deepgram neither clamps nor ignores it, so a client passing a speed through gets the same refusal from both. An empty `speed=` is taken as not asked, as any empty parameter is; Deepgram's answer to one wasn't recorded.
-- **Model choice:** a Deepgram voice name such as `aura-2-thalia-en` is spoken by the configured local model and voice. A local voice is asked for as `model=<model>-<voice>`, such as `kokoro-af_heart`; a local model's id alone gets its default voice. Any other `model` is refused with a 400 that names the voices on offer. The opening `Metadata`'s `model_name` and `model_uuid` name the local model that speaks (`kokoro`), not the voice, as `POST /v1/speak`'s `dg-model-name` and `dg-model-uuid` do.
+- **Model choice:** set `model` to a local voice, as `model=<model>-<voice>`, such as `kokoro-af_heart`; a local model's id alone gets its default voice, and no `model` gets the configured model and voice. Any other `model` is refused with a 400 that names the voices on offer, Deepgram's voice names (`aura-2-thalia-en`) among them: Mauna serves its local voices by their own ids. The opening `Metadata`'s `model_name` and `model_uuid` name the local model that speaks (`kokoro`), not the voice, as `POST /v1/speak`'s `dg-model-name` and `dg-model-uuid` do.
 - **An idle socket** stays open 20 minutes with no message, as Deepgram's did when measured, so a client can open it before its reply is written. Its protocol has no `KeepAlive`.
 
 **Speech: `POST /v1/speak`.**
 - **The body** is `{"text": "..."}`: up to 2000 characters. That limit, and the speak socket's on the text it holds, are what bound a reply's length: a few minutes of speech at most. There is no separate cap on the audio's duration.
 - **The answer** is the text spoken, as `linear16` in a WAV file (`audio/wav`), or raw with `container=none` (`audio/l16`), with Deepgram's `dg-model-name`, `dg-model-uuid`, `dg-char-count` and `dg-request-id` headers.
+- **Pronunciation:** on the socket and `POST /v1/speak` alike, the words set in `MAUNA_SPEAK_PRONOUNCE` (`Mauna` by default) are given to the voice in their spelling; `dg-char-count` and the usage counts are of the text as sent.
 - **Parameters:** `model`, `encoding` (`linear16`), `container` (`wav` or `none`), `sample_rate` (8000 to 48000) and `speed` (0.7 to 1.5, as on the socket). The model is chosen as the speak socket chooses it.
 
 **Models: `GET /v1/models`.** For any valid key or token, as the list of projects is.
@@ -326,11 +342,70 @@ Parameters Deepgram takes that Mauna doesn't act on are accepted and ignored, as
 - **More than 500 characters of `keyterm`s.** Deepgram takes more. Mauna gives the model the first terms that fit 500 characters, and leaves the rest out.
 - **The `message` of a listen socket's `Error`.** Deepgram echoes the whole message it couldn't read. Mauna echoes the first 32 characters, so an error can't be made to carry much of a client's text back.
 
+## Realtime transcription: the `/v1/realtime` WebSocket
+
+`/v1/realtime` is compatible with OpenAI's Realtime API as a transcription session: speech in, its transcript out, turn by turn, with the same events. It is served by Mauna's own models, as `/v1/listen` is; nothing is sent to OpenAI. A client written for OpenAI's API changes its base URL and its key.
+
+It is built from OpenAI's published API reference, and `./gradlew compatTest` runs OpenAI's own SDKs against it: the Python SDK, `openai` 3.72.0, and the JavaScript SDK, `openai` 7.77.0, each through its realtime WebSocket client (`client.realtime.connect` in Python, `OpenAIRealtimeWS` in JavaScript), opened with `intent=transcription` and the key as Bearer. Each script reads `session.created`; sends `session.update` (24 kHz PCM, `turn_detection: null`) and reads `session.updated`; appends a second of audio, commits, and reads `input_audio_buffer.committed`, the transcription `delta`s and `completed` with the transcript and its `usage`; sends an event Mauna doesn't know, and `response.create`, and reads an `error` for each with the socket still open; and mints a client secret with the SDK's `client_secrets.create`, reads its `value`, `expires_at` and `session`, and opens a session with it. The Python script validates every event strictly against the SDK's own model for it (the SDK itself builds events without validating them); the JavaScript SDK's event types are checked only when an app is compiled, so its script checks each field those types require. The JavaScript SDK makes a realtime URL `wss:` unless its base URL is `ws:` itself, so its script gives the realtime client a `ws:` base URL for Mauna on plain HTTP; behind TLS, an `https:` base URL is all a client needs.
+
+**Authentication.**
+- **`Authorization: Bearer <key or token>`**, as on every route: a key, or a short-lived token.
+- **In a browser**, which can't set headers on a WebSocket, OpenAI's subprotocols: `realtime, openai-insecure-api-key.<token>`. Only a short-lived token is taken there, never a key: the page holds it where anyone using the page can read it, as the name warns. A key there is refused with 401. The handshake accepts `realtime` back, as a browser needs.
+- **Short-lived tokens:** `POST /v1/realtime/client_secrets` mints one as `POST /v1/auth/grant` does, under the same rules (a key mints; a token can't mint another), answered in OpenAI's shape: `value` (the token), `expires_at` (Unix seconds) and `session`, the session its optional body's `session` describes, as `session.created` would show it. Its life is `expires_after.seconds`, 1 to 3600, 30 by default, as `ttl_seconds` is for a grant. A body Mauna can't serve (another session type, a format or rate OpenAI doesn't take, a model that isn't here) is refused with a 400.
+- **Keys, socket limits and usage** are those of `/v1/listen`: a key needs the `listen` scope, its sockets count against the same limit, and its audio is counted as hours transcribed, under the endpoint `realtime`.
+
+**The session.** Every `/v1/realtime` socket is a transcription session, whatever its `intent`; its `model` query parameter, OpenAI's conversation model, is ignored. A `session.update` whose `session.type` is anything but `transcription` gets an `error` (`unsupported_session_type`), and the socket stays open.
+
+**Client events.**
+
+| Event | Here |
+|---|---|
+| `session.update` | Answered with `session.updated`, showing the whole session. Fields it doesn't send keep their values. The GA fields under `session.audio.input` are read, and the beta's at the session's top level too (`input_audio_format`, `input_audio_transcription`, `turn_detection`, `input_audio_noise_reduction`); where both are sent, the GA one wins. `transcription_session.update`, the beta's name for it, is taken the same way. |
+| `input_audio_buffer.append` | `audio` is base64, in the session's format: PCM (16-bit little-endian, mono, 24 kHz), up to about 32 s of it in one event, or G.711 μ-law or A-law (one byte a sample, mono, 8 kHz), up to about 196 s (2 MiB of base64 either way; see Known differences). The first one starts transcribing. |
+| `input_audio_buffer.commit` | Ends the turn now: its transcript is everything heard since the last turn ended. With nothing to commit, an `error` (`input_audio_buffer_commit_empty`). |
+| `input_audio_buffer.clear` | Drops the turn under way: what the stream had made of it is discarded, and `input_audio_buffer.cleared` follows. |
+| Anything else | An `error` (`invalid_request_error`) with the event's `event_id`, and the socket stays open: conversation and response events among them. A binary message gets an `error` too: the protocol is JSON text. |
+
+**Session settings.**
+- **`audio.input.format`:** `{"type": "audio/pcm", "rate": 24000}`, the default, or G.711 at 8 kHz, as telephony sends it: `{"type": "audio/pcmu"}` (μ-law) or `{"type": "audio/pcma"}` (A-law), `g711_ulaw` and `g711_alaw` in the beta's `input_audio_format`. Each format has one rate, as OpenAI's do: a `rate` other than 24000 for PCM, or 8000 for G.711, gets an `error` (`invalid_value`, param `session.audio.input.format.rate`). The session shows G.711 formats with no `rate`, as OpenAI does.
+- **`audio.input.transcription.model`:** OpenAI's names (`gpt-4o-transcribe`, `gpt-4o-mini-transcribe`, `whisper-1`, and any `gpt-4o…-transcribe…`) mean the configured model (`MAUNA_LISTEN_MODEL`), as `nova-3` does on `/v1/listen`. A local model's id is used as given. Any other name gets an `error` that lists the local models. The session shows the name as sent.
+- **`language`** goes to the model without its region (`en-US` is `en`). With none, the model detects the language.
+- **`prompt`** is the model's vocabulary, as `keyterm` is on `/v1/listen`: its words, in order, each once, as many as fit 500 characters.
+- **`turn_detection`:** `server_vad` (the default) ends a turn after `silence_duration_ms` of silence, 500 by default. `semantic_vad` is taken as `server_vad` with 500 ms. `null` is manual turns: a turn ends only at `input_audio_buffer.commit`.
+- **Accepted and ignored:** `noise_reduction`, `semantic_vad`'s `eagerness`, and `server_vad`'s `threshold` and `prefix_padding_ms`. They are shown back as sent.
+- **Once audio has started,** the format, transcription and turn detection can't change: an update that changes them gets an `error` (`session_update_after_audio`) and changes nothing. Noise reduction may still change.
+
+**Server events.** Each has an `event_id` of its own.
+
+| Event | When |
+|---|---|
+| `session.created` | As the socket opens: the session's `id`, `type: "transcription"`, `object: "realtime.transcription_session"`, `audio.input` and `include: null`. |
+| `session.updated` | After each update taken. |
+| `input_audio_buffer.speech_started` | The model heard speech start (with turn detection on): `audio_start_ms`, `item_id`. |
+| `conversation.item.input_audio_transcription.delta` | Text as it is heard: `item_id`, `content_index: 0`, `delta`. |
+| `input_audio_buffer.speech_stopped` | The turn ended on silence: `audio_end_ms`, where the speech stopped, and `item_id`. |
+| `input_audio_buffer.committed` | The turn ended: `previous_item_id`, `item_id`. |
+| `conversation.item.input_audio_transcription.completed` | The turn's whole transcript: `item_id`, `content_index: 0`, `transcript`, `usage` (`{"type": "duration", "seconds": …}`). |
+| `input_audio_buffer.cleared` | After a clear. |
+| `conversation.item.input_audio_transcription.failed`, then `error` | The model failed: the item under way fails, and the socket closes with 1011. A model that can't transcribe live sends `error` and closes the same way at the first audio. |
+| `error` | `error: {type, code, message, param, event_id}`, the last the client's event it answers. |
+
+Times in `audio_start_ms` and `audio_end_ms` are milliseconds of audio sent, whatever the pace it is sent at, and whatever the format's rate; so is `usage`'s `seconds`. Each turn is an item, with an id of its own.
+
+**Deltas only add.** Mauna's models revise their guesses as they hear more, and may rewrite earlier words. OpenAI's deltas only ever add text, so a delta is sent only for text that extends what the item has sent already; a guess that rewrites it sends nothing until a later one extends it again. `completed` always has the whole transcript, which is the one to keep.
+
+**Known differences.**
+- **`client_secrets` doesn't keep the session.** OpenAI's secret carries the session it was minted with. Mauna's token is the same as a grant's: the socket starts from the defaults, and the client sends its `session.update` there.
+- **Idle sockets.** A socket that has started transcribing and sends no event for 10 minutes is closed with 1011 (`no audio or event within the timeout`); one that hasn't started, after 10 minutes and 5 seconds with no traffic. That leaves a push-to-talk client (`turn_detection: null`) minutes between turns, while a socket left behind still gives back its stream.
+- **Event size.** OpenAI allows 15 MiB of audio in one `input_audio_buffer.append`. Mauna takes up to about 32 s of PCM in one, or 196 s of G.711 (2 MiB of base64, 1.5 MiB of audio), which live clients, sending a fraction of a second per event, stay far under; a larger message closes the socket with 1009 (message too big), and none of its audio is transcribed. The limit keeps the memory each socket holds while it reads an append small. Any other event is at most 64 KiB, as a control message on Mauna's other sockets, or it gets an `error` (`event_too_large`).
+- **`usage`** is the turn's audio in seconds. OpenAI's token counts aren't given.
+- **No logprobs**, and `include` is always null.
+
 ## Not supported yet
 
 | What | Issue |
 |---|---|
-| Compressed audio for pre-recorded transcription (MP3, Opus, FLAC) | #54 |
+| Realtime speech to speech: conversations and responses | #2 |
 
 ## Not planned
 
@@ -365,12 +440,12 @@ server says where it binds, and holds it to the server's own request checks.
 Each release is on Maven Central as the `fornax-plugin` classifier of `org.fornax4j:mauna`:
 
 ```
-https://repo1.maven.org/maven2/org/fornax4j/mauna/0.2.0/mauna-0.2.0-fornax-plugin.jar
+https://repo1.maven.org/maven2/org/fornax4j/mauna/0.3.0/mauna-0.3.0-fornax-plugin.jar
 ```
 
 Its entry point is `org.fornax4j.mauna.MaunaPlugin`, named in its
-`META-INF/services/org.fornax4j.api.plugin.ServerPlugin`. It runs in a Fornax4j 0.4.0 server or later; for a 0.3
-server, use Mauna 0.1.0 ([CHANGELOG.md](../CHANGELOG.md)). To build one from source:
+`META-INF/services/org.fornax4j.api.plugin.ServerPlugin`. It runs in a Fornax4j 0.4.4 server or later, which decodes compressed uploads for it; for a
+0.4.0 to 0.4.3 server, use Mauna 0.2.0, and for a 0.3 server, Mauna 0.1.0 ([CHANGELOG.md](../CHANGELOG.md)). To build one from source:
 
 ```
 ./gradlew pluginJar     # build/libs/mauna-<version>-fornax-plugin.jar; ./gradlew build makes it too
@@ -390,12 +465,12 @@ libraries and their licences), `META-INF/LICENSE` and the libraries' own licence
 List the plugin in the server's plugins file, with the jar's SHA-256, and start the server with that file:
 
 ```sh
-sha256sum mauna-0.2.0-fornax-plugin.jar      # 3f5a...  mauna-0.2.0-fornax-plugin.jar
+sha256sum mauna-0.3.0-fornax-plugin.jar      # 3f5a...  mauna-0.3.0-fornax-plugin.jar
 fornax server -m whisper-base.en -m kokoro --plugins /etc/fornax/plugins.properties
 ```
 
 ```properties
-plugin.mauna.jar = mauna-0.2.0-fornax-plugin.jar
+plugin.mauna.jar = mauna-0.3.0-fornax-plugin.jar
 plugin.mauna.sha256 = 3f5a...
 # where Mauna listens (default 127.0.0.1:0: loopback, any free port)
 plugin.mauna.listen = 127.0.0.1:54155
@@ -406,7 +481,7 @@ plugin.mauna.MAUNA_SPEAK_VOICE = af_heart
 ```
 
 The server's `GET /health` lists Mauna once it runs, with where it listens:
-`"plugins": [{"name": "mauna", "version": "0.2.0", "url": "http://127.0.0.1:54155/"}]`. Point a Deepgram client at
+`"plugins": [{"name": "mauna", "version": "0.3.0", "url": "http://127.0.0.1:54155/"}]`. Point a Deepgram client at
 that URL. Mauna's own log lines go to the server's log, as `plugin mauna: ...`.
 
 ## Settings
@@ -418,16 +493,18 @@ own (see the [README](../README.md#build-and-run)), read the same way, with the 
 |---|---|
 | `MAUNA_API_KEY` | A master key of Mauna's own, besides the server's keys (below). |
 | `MAUNA_LISTEN_MODEL` | The server's model that transcribes for clients that name one of Deepgram's (`nova-3`). |
-| `MAUNA_SPEAK_MODEL` | The server's model that speaks for clients that name one of Deepgram's voices. |
+| `MAUNA_SPEAK_MODEL` | The server's model that speaks for clients that name no voice. |
 | `MAUNA_SPEAK_VOICE` | The voice it speaks in. |
+| `MAUNA_SPEAK_PRONOUNCE` | How to say words a voice would say wrong (`Mauna=Mau-na`, the default), or `none`. |
 | `MAUNA_DATA_DIR` | Where Mauna keeps per-user keys and usage. By default the same folder as on its own, found from the server's environment, so the keys made with `mauna keys` work in both. |
 | `MAUNA_MAX_SOCKETS_PER_KEY`, `MAUNA_MAX_SOCKETS_MASTER` | The socket limits. |
 
-Two of Mauna's variables aren't settings here, as the server decides them, and a plugins file that sets either is
+Some of Mauna's variables aren't settings here, as the server decides them, and a plugins file that sets one is
 refused, as is a name Mauna doesn't know, rather than ignored:
 
 - **`MAUNA_HOST` and `MAUNA_PORT`:** where Mauna listens is `plugin.mauna.listen`, as for any plugin.
 - **`MAUNA_ALLOWED_ORIGINS`:** the web origins the server allows (`--cors`) are the ones Mauna allows.
+- **`MAUNA_PRELOAD`:** the models the server loads at start are the ones it is started with (`-m`).
 
 The process's own `MAUNA_*` environment variables are not read: the plugins file is the one place Mauna's settings
 are.
@@ -608,7 +685,7 @@ Clients rely on `speech_final` as the fast path, arriving about `endpointing` af
 | `Close` | Speaks what is left, as Deepgram does: waiting flushes (each answered with `Flushed`), then unflushed text (no `Flushed`); then closes |
 | `encoding=linear16`, `sample_rate` | Chunks as 16-bit PCM at `sampleRate` |
 | `speed` | `speakAsync`'s `speed` |
-| `model=<id>` | Mapped to a local speech model and voice by Mauna's configuration |
+| `model=<id>` | A local speech model's id, or one of its voices as `<model>-<voice>`; absent, Mauna's configured model and voice |
 
 Clients wait for `Flushed` before sending the next piece of text, so Mauna must always send it.
 
@@ -617,6 +694,62 @@ Clients wait for `Flushed` before sending the next piece of text, so Mauna must 
 Page: CHANGELOG.md
 
 # Changelog
+
+## 0.3.0
+
+Mauna is built against Fornax4j 0.4.4, and its plugin runs in a Fornax4j 0.4.4 server or later (for 0.4.0 to 0.4.3,
+use Mauna 0.2.0). New: a `/v1/realtime` transcription session compatible with OpenAI's Realtime API, compressed
+uploads to `POST /v1/listen`, and models loaded as `mauna` starts.
+
+### New
+
+- A `/v1/realtime` WebSocket, compatible with OpenAI's Realtime API as a transcription session, over the same local
+  models as `/v1/listen`: `session.update` (the GA fields, and the beta's), `input_audio_buffer.append`, `commit` and
+  `clear` in; `session.created` and `updated`, `speech_started` and `speech_stopped`, `committed`, transcription
+  `delta`s and `completed`, `cleared`, `failed` and `error` out. Turns end on silence (`server_vad`, `semantic_vad`
+  taken as it) or at the client's commit (`turn_detection: null`). OpenAI's transcription model names mean
+  `MAUNA_LISTEN_MODEL`; a local model's id is used as given. Audio is 24 kHz PCM, or G.711 μ-law or A-law at 8 kHz
+  (`audio/pcmu`, `audio/pcma`), as telephony sends it. Keys, socket limits and usage (endpoint `realtime`) are those of
+  `/v1/listen`; an idle socket is closed after 10 minutes, so a push-to-talk client may pause between turns. Browsers
+  authenticate with OpenAI's subprotocol form, which takes a short-lived token only, never a key, minted by the new
+  `POST /v1/realtime/client_secrets` in OpenAI's shape. Nothing is sent to OpenAI. docs/compatibility.md has the
+  details ([#2](https://github.com/liberation-data/mauna/issues/2)).
+- `./gradlew compatTest` runs OpenAI's own Python and JavaScript SDKs (`openai` 3.72.0 and 7.77.0, pinned in
+  `compat/openai-python` and `compat/openai-js`) against the `/v1/realtime` transcription session and
+  `POST /v1/realtime/client_secrets`, on scripted engines, with their base URLs pointing at Mauna; CI runs them beside
+  Deepgram's ([#2](https://github.com/liberation-data/mauna/issues/2)).
+- `mauna` loads the models `MAUNA_LISTEN_MODEL` and `MAUNA_SPEAK_MODEL` name as it starts, before Mauna listens, so the
+  first caller no longer waits for a model to load, and "listening" in the log means ready. `MAUNA_PRELOAD=off` loads
+  each on its first use instead ([#41](https://github.com/liberation-data/mauna/issues/41)).
+
+### Behaviour changes
+
+- **Breaking, for clients that name a Deepgram voice:** the speak socket and `POST /v1/speak` take Mauna's local voices
+  by their own ids (`model=kokoro-af_heart`, or a model's id for its default voice) and no longer map Deepgram's voice
+  names to the configured voice. `model=aura-2-thalia-en` is now a 400 that names the voices on offer, as any unknown
+  voice is. A request with no `model` still speaks in the configured voice (`MAUNA_SPEAK_MODEL`,
+  `MAUNA_SPEAK_VOICE`), so a Deepgram SDK call that names no voice keeps working. Transcription is unchanged: `nova-3`
+  and Deepgram's other model names still map to `MAUNA_LISTEN_MODEL`
+  ([#24](https://github.com/liberation-data/mauna/issues/24)).
+
+### Other changes
+
+- Mauna says its own name right. Kokoro guessed "Mauna" from its letters, and the guess was heard as "Mana"; Mauna now
+  gives voices a spelling for words they say wrong, `Mauna=Mau-na` by default, set with `MAUNA_SPEAK_PRONOUNCE`
+  (`word=spelling` pairs, or `none`). Only what the voice is given changes: a request's text, and its character count,
+  are as the client sent them ([#27](https://github.com/liberation-data/mauna/issues/27)).
+- CI and the release workflow fetch the build's dependencies from Maven Central in one step that tries a refused
+  download again on the same host, 30, 60 and 120 s apart, and says what Central answered. The release fetches them
+  before the approval, so `publish` and `verify-central` download nothing after it (RELEASING.md)
+  ([#12](https://github.com/liberation-data/mauna/issues/12)).
+- `POST /v1/listen` transcribes MP3, FLAC, and Opus or Vorbis in Ogg or WebM, and WAV holding μ-law or A-law,
+  decoded by the Fornax4j server Mauna runs in, on Linux (kernel 6.7 or later). Elsewhere, and over a remote server, they stay a 415. Mauna
+  is now built against Fornax4j 0.4.4, and its plugin runs in a 0.4.4 server or later
+  ([#1](https://github.com/liberation-data/mauna/issues/1)).
+- A live stream's summary in the log now says how the stream ended: by `CloseStream`, by the client closing (before or
+  after `CloseStream`), as idle, or by a failure. A stream stopped before it finished also says how much of its audio
+  came after its last final, so a stream with no finals explains itself
+  ([#22](https://github.com/liberation-data/mauna/issues/22)).
 
 ## 0.2.0
 
