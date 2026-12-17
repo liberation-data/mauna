@@ -12,6 +12,12 @@ Keep the two the same: the Pages workflow checks it.
 the same framing as the still, which is their poster. With reduced motion asked for, the page removes the video and
 shows the still. Both are anchored 30% from the top, so wide windows keep the moving clouds and the peak.
 
+`mauna-explainer.mp4` is the explainer video in the page's Watch section (`#watch`): 98.9 s, 1920 by 1080, H.264
+and AAC, with its index at the front of the file (`-movflags +faststart`) so it starts playing before it has all
+loaded. `mauna-explainer.jpg` is its poster, a 1280-pixel frame from its opening title. `mauna-explainer.vtt` is its
+English captions, about a sentence to a cue, the narration's exact words and the demo's call with each speaker named,
+timed from the video's own audio: when the video changes, time them again from the new cut.
+
 The text over the hero keeps WCAG AA contrast (4.5:1 for small text, 3:1 for large) against the photo and the video's
 brightest frames, from 390 to 5120 pixels wide: a soft dark plate sits behind the text. Measure again after changing the
 hero, its framing or the plate.
