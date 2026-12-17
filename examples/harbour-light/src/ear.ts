@@ -4,6 +4,7 @@
 
 import { DeepgramClient } from '@deepgram/sdk'
 import { now } from './cues.ts'
+import { PendingAudio } from './pending-audio.ts'
 import type { Ear, EarHandlers, Listening } from './session.ts'
 import { TurnText } from './turn-text.ts'
 
@@ -36,6 +37,9 @@ class Linear16 extends AudioWorkletProcessor {
 registerProcessor('linear16', Linear16)
 `
 
+/** The most of the guest's audio kept while the listen socket opens; past it, the oldest is dropped. */
+const MAX_PENDING_SECONDS = 3
+
 type ListenSocket = Awaited<ReturnType<DeepgramClient['listen']['v1']['connect']>>
 
 export interface EarOptions {
@@ -61,74 +65,121 @@ export class MaunaEar implements Ear {
     async listen(handlers: EarHandlers): Promise<Listening> {
         const { context, source } = await this.microphone()
         await context.resume()
-        const socket: ListenSocket = await this.client.listen.v1.connect({
-            model: this.options.model,
-            language: 'en',
-            encoding: 'linear16',
-            sample_rate: context.sampleRate,
-            channels: 1,
-            punctuate: 'true',
-            smart_format: 'true',
-            interim_results: 'true',
-            endpointing: this.options.endpointing,
-            utterance_end_ms: 1000,
-            vad_events: 'true',
-            reconnectAttempts: 0,
-        } as never)
+        // The microphone is heard from now, while the socket opens: what's said meanwhile is kept, and sent once it's
+        // open, so the guest's first words aren't lost.
         const worklet = new AudioWorkletNode(context, 'linear16')
         // A node is only run while something pulls on it: a silent path to the speakers does.
         const silence = context.createGain()
         silence.gain.value = 0
         worklet.connect(silence).connect(context.destination)
-        const text = new TurnText()
-        /** Wall-clock time of the audio's start, from the first chunk: audio time t is at zero + t s. */
+        const pending = new PendingAudio(MAX_PENDING_SECONDS * context.sampleRate * 2)
+        /** Wall-clock time of the audio's start, from the first chunk sent: audio time t is at zero + t s. */
         let zero: number | null = null
+        let socket: ListenSocket | null = null
         let done = false
-        const end = (error?: Error) => {
-            if (done) return
-            done = true
+        let hearing = true
+        /** Disconnects the turn's nodes, once. */
+        const stopHearing = () => {
+            if (!hearing) return
+            hearing = false
             worklet.port.onmessage = null
             source.disconnect(worklet)
             worklet.disconnect()
+            silence.disconnect()
+        }
+        worklet.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
+            if (done) return
+            const heardAt = now() - (event.data.byteLength / 2 / context.sampleRate) * 1000
+            if (!socket) {
+                zero = pending.push(event.data, heardAt)
+                return
+            }
+            zero ??= heardAt
+            socket.sendMedia(event.data)
+        }
+        source.connect(worklet)
+        let open: ListenSocket
+        try {
+            open = await this.client.listen.v1.connect({
+                model: this.options.model,
+                language: 'en',
+                encoding: 'linear16',
+                sample_rate: context.sampleRate,
+                channels: 1,
+                punctuate: 'true',
+                smart_format: 'true',
+                interim_results: 'true',
+                endpointing: this.options.endpointing,
+                utterance_end_ms: 1000,
+                vad_events: 'true',
+                reconnectAttempts: 0,
+            } as never)
+        } catch (error) {
+            stopHearing()
+            throw error
+        }
+        const text = new TurnText()
+        const end = (error?: Error) => {
+            if (done) return
+            done = true
+            stopHearing()
             try {
-                if (!error) socket.sendCloseStream({ type: 'CloseStream' })
+                if (!error) open.sendCloseStream({ type: 'CloseStream' })
             } catch {
                 // Already closed.
             }
-            setTimeout(() => socket.close(), 2000)
+            setTimeout(() => open.close(), 2000)
             if (error) handlers.onError(error)
             else handlers.onHeard(text.final(), (zero ?? now()) + text.endsAt() * 1000)
         }
-        socket.on('message', (message: unknown) => {
+        open.on('message', (message: unknown) => {
             if (done) return
             const verdict = text.add(message)
             if (verdict === 'partial') handlers.onPartial(text.sofar())
             if (verdict === 'ended') end()
         })
-        socket.on('close', () => end(done ? undefined : new Error('the listen socket closed')))
-        socket.on('error', (error: Error) => end(error))
-        socket.connect()
-        await socket.waitForOpen()
-        worklet.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-            if (done) return
-            zero ??= now() - (event.data.byteLength / 2 / context.sampleRate) * 1000
-            socket.sendMedia(event.data)
+        open.on('close', () => end(done ? undefined : new Error('the listen socket closed')))
+        open.on('error', (error: Error) => end(error))
+        open.connect()
+        /** Stops the turn on a failure while opening, before it was handed back. */
+        const abort = (error: unknown): never => {
+            if (!done) {
+                done = true
+                stopHearing()
+                try {
+                    open.close()
+                } catch {
+                    // Never opened, or closed already.
+                }
+            }
+            throw error
         }
-        source.connect(worklet)
+        try {
+            await open.waitForOpen()
+        } catch (error) {
+            abort(error)
+        }
+        if (!done) {
+            // What was heard while it opened goes first, in order; then the microphone goes straight to it.
+            try {
+                for (const chunk of pending.drain()) open.sendMedia(chunk)
+            } catch (error) {
+                abort(error)
+            }
+            socket = open
+        }
         return {
             finish: () => {
                 if (done) return
                 if (text.final() || text.sofar()) {
                     text.finishing()
-                    socket.sendFinalize({ type: 'Finalize' })
+                    open.sendFinalize({ type: 'Finalize' })
                 } else end()
             },
             cancel: () => {
                 done = true
-                worklet.port.onmessage = null
-                source.disconnect(worklet)
-                worklet.disconnect()
-                socket.close()
+                stopHearing()
+                open.close()
             },
         }
     }
