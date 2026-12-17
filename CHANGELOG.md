@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+Mauna is built against Fornax4j 0.4.4, and its plugin runs in a Fornax4j 0.4.4 server or later (for 0.4.0 to 0.4.3,
+use Mauna 0.2.0). New: a `/v1/realtime` transcription session compatible with OpenAI's Realtime API, compressed
+uploads to `POST /v1/listen`, and models loaded as `mauna` starts.
 
 ### New
 
