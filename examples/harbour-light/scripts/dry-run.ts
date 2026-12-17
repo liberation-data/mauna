@@ -130,6 +130,12 @@ function stage() {
     const w = window as unknown as Record<string, unknown>
     const mix = new AudioContext({ sampleRate: 48000 })
     const recorded = mix.createMediaStreamDestination()
+    // A silent source keeps the recorded stream running from the start. Without one, the recorder gets no audio until
+    // the first sound is connected, and its clip starts then: the sound lands ahead of the picture by that much.
+    const hold = mix.createConstantSource()
+    hold.offset.value = 0
+    hold.connect(recorded)
+    hold.start()
     const taps = new WeakMap<BaseAudioContext, MediaStreamAudioDestinationNode>()
     const tap = (context: BaseAudioContext) => {
         let node = taps.get(context)
