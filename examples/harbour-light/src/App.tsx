@@ -13,6 +13,7 @@ import { cueSink } from './cues.ts'
 import { MaunaEar } from './ear.ts'
 import { Session } from './session.ts'
 import type { Phase, SessionState } from './session.ts'
+import { KeyboardSound } from './keyboard.ts'
 import { MaunaVoice, webAudioPlayback } from './voice.ts'
 
 const WINDOW = 'front-desk'
@@ -32,6 +33,7 @@ function makeSession(): Session {
         }),
         chat: fornaxChat(config.fornaxUrl, config.chatModel),
         cue: cueSink(config.cues),
+        keyboard: new KeyboardSound({ url: config.typingSound }),
     })
 }
 
@@ -190,7 +192,7 @@ function Conversation({ state }: { readonly state: SessionState }) {
         <Thread
             label="Conversation"
             messages={messages}
-            typing={state.phase === 'thinking' && !state.writing && !state.checking}
+            typing={state.phase === 'thinking' && !state.writing && !state.checking && !state.processing}
             empty={<p className="hl-hint">Tap Talk and ask for a room.</p>}
         />
     )
@@ -228,7 +230,7 @@ function TalkBar({ session, state }: { readonly session: Session; readonly state
             )}
             <div className="hl-talk-row">
                 <p id="hl-talk-status" className="hl-talk-status" aria-live="polite">
-                    {talk.status}
+                    {state.processing ? 'Putting it through. (The typing is a sound effect.)' : talk.status}
                 </p>
                 <Button
                     intent="default"

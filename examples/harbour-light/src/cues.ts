@@ -12,6 +12,8 @@ export type CueName =
     | 'price'
     | 'another'
     | 'booking'
+    | 'processing-started'
+    | 'processing-ended'
     | 'declined'
     | 'call-ended'
 

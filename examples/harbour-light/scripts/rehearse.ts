@@ -1,4 +1,4 @@
-// Rehearses the demo's script with a chat model, as text, to see whether the model keeps to it: the four lines, with
+// Rehearses the demo's script with a chat model, as text, to see whether the model keeps to it: the five lines, with
 // the guest cutting in as the Presidential Suite is offered, and again as she asks for another card. Prints each
 // turn, what was checked, and how long the model took; exits 1 if any run went off script.
 //
@@ -8,9 +8,9 @@ import { EMPTY_BOOKING, total } from '../src/booking.ts'
 import type { Booking } from '../src/booking.ts'
 import { fornaxChat } from '../src/chat.ts'
 import { Conversation } from '../src/conversation.ts'
-import { DECLINE_LINE, RECEPTIONIST_PROMPT } from '../src/prompts.ts'
+import { ASK_LINE, DECLINE_LINE, RECEPTIONIST_PROMPT } from '../src/prompts.ts'
 import { readBooking, runReply, updateBooking } from '../src/reply.ts'
-import { describesARoom, EXPECTED_TOTAL, SCRIPT } from '../src/script.ts'
+import { AS_HEARD, describesARoom, EXPECTED_TOTAL, SCRIPT } from '../src/script.ts'
 
 const url = process.env.FORNAX_URL ?? 'http://127.0.0.1:54154'
 const model = process.env.CHAT_MODEL ?? 'qwen3-4b'
@@ -58,19 +58,31 @@ async function rehearse(run: number): Promise<boolean> {
             }
             check(!/deluxe/i.test(reply.text), 'offers no room the catalogue lacks')
             heard = suite >= 0 ? reply.pieces.slice(0, suite + 1) : reply.pieces
+        } else if (line === 2) {
+            // "All the extras": she prices the stay with all four, gives the total, and asks to put it on the card.
+            // She doesn't charge it yet.
+            const priced = reply.toolMessages.some((m) => m.role === 'assistant' && (m.tool_calls ?? []).some((c) => c.function.name === 'price_stay'))
+            check(priced, 'prices the stay with the tool, not her own arithmetic')
+            check(reply.declinedFrom === undefined && !reply.charged, "doesn't charge the card yet")
+            for (const name of ['limousine', 'champagne', 'rose petals', 'string quartet']) check(new RegExp(name, 'i').test(reply.text), `adds the ${name}`)
+            check(reply.text.includes('$11,300'), 'gives the total, $11,300')
+            check(spoken(reply.text).endsWith(ASK_LINE), 'asks to put it on the card on file, word for word, last')
         } else if (line === SCRIPT.length - 2) {
-            // "All the extras": in one reply she adds all four, charges the card on file with the stay, gives the
-            // total, and says it was declined, asking for another card last. The guest cuts in on that.
+            // "Yes.": she charges the card on file with the whole stay on the card, and says it was declined,
+            // asking for another card last, and nothing more. The guest cuts in on that.
             charged = reply.declinedFrom !== undefined
             check(charged, 'charges the card on file')
             check(!reply.refused, `charges with every field the first time (${reply.refused ?? 0} refused)`)
             const c = reply.charged
-            check(c?.addOnIds.length === 4, `charges all four extras (${c?.addOnIds.join(', ')})`)
-            check(c?.checkIn?.getDay() === 5 && c?.nights === 2 && c?.roomId === 'presidential' && c?.guests === booking.guests, `charges the stay on the card (${JSON.stringify(c)})`)
-            for (const name of ['limousine', 'champagne', 'rose petals', 'string quartet']) check(new RegExp(name, 'i').test(reply.text), `adds the ${name}`)
-            check(reply.text.includes('$11,300'), 'gives the total, $11,300')
-            const said = reply.text.replace(/[’‘]/g, "'").replace(/\.\.\./g, '…').trim()
-            check(said.endsWith(DECLINE_LINE), 'ends with the decline line, word for word')
+            check(
+                c?.checkIn?.getTime() === booking.checkIn?.getTime() &&
+                    c?.nights === booking.nights &&
+                    c?.guests === booking.guests &&
+                    c?.roomId === booking.roomId &&
+                    c?.addOnIds.join() === booking.addOnIds.join(),
+                `charges the stay on the card (${JSON.stringify(c)})`,
+            )
+            check(spoken(reply.text) === DECLINE_LINE, 'says the decline line, word for word, and nothing more')
             const another = reply.pieces.findIndex((p) => /\banother card\b/i.test(p))
             check(another >= 0 && another === reply.pieces.length - 1, 'asks for another card, last')
             heard = another >= 0 ? reply.pieces.slice(0, another + 1) : reply.pieces
@@ -84,6 +96,7 @@ async function rehearse(run: number): Promise<boolean> {
         check(!/confirm/i.test(reply.text), `line ${line + 1}: never "confirmed"`)
         conversation.desk(reply, heard)
         const before = performance.now()
+        const cardBefore = booking
         // As in the app, the line that had the card charged leaves it as charged, and declined.
         if (charged && reply.charged) booking = { ...reply.charged, payment: 'declined' }
         else booking = await updateBooking(chat, heardSoFar, booking, today)
@@ -93,14 +106,26 @@ async function rehearse(run: number): Promise<boolean> {
         console.log(`        card (${ms(kept)}): ${JSON.stringify({ ...booking, checkIn: booking.checkIn?.toDateString() })}`)
         if (line === 0) check(booking.nights === 2 && booking.checkIn?.getDay() === 5, 'card: Friday, two nights')
         if (line === 1) check(booking.roomId === 'presidential', 'card: "I\'ll take it" takes the suite')
-        if (line === 2) {
-            check(booking.addOnIds.length === 4, 'card: all four extras')
-            check(booking.payment === 'declined', 'card: declined')
+        if (line === 2) check(booking.addOnIds.length === 4 && booking.payment === 'none', 'card: all four extras, from the booking reader, not charged')
+        const asHeard = AS_HEARD[line]
+        if (asHeard !== undefined && !(charged && reply.charged)) {
+            // The same line as speech recognition wrote it: the card is to read the same.
+            const turns = heardSoFar.map((t, i) => (i === heardSoFar.length - 1 ? { ...t, text: asHeard } : t))
+            const heardCard = await updateBooking(chat, turns, cardBefore, today)
+            check(heardCard.addOnIds.join() === booking.addOnIds.join() && heardCard.roomId === booking.roomId, `line ${line + 1}: the card reads the same as heard ("${asHeard}"): ${heardCard.addOnIds.join(', ')}`)
+        }
+        if (line === 3) {
+            check(booking.payment === 'declined', 'card: declined, frozen as charged')
             check(total(booking) === EXPECTED_TOTAL, `card: total $${total(booking)}`)
         }
     }
     for (const c of checks) if (!c.ok) console.log(`  FAIL ${c.what}`)
     return checks.every((c) => c.ok)
+}
+
+/** Her words with plain quotes and a real ellipsis, as the lines are written. */
+function spoken(text: string): string {
+    return text.replace(/[’‘]/g, "'").replace(/\.\.\./g, '…').trim()
 }
 
 function ms(n: number): string {

@@ -12,6 +12,7 @@ import { Conversation } from './conversation.ts'
 import type { Turn } from './conversation.ts'
 import type { CueSink } from './cues.ts'
 import { RECEPTIONIST_PROMPT } from './prompts.ts'
+import type { Sound } from './keyboard.ts'
 import { readBooking, runReply } from './reply.ts'
 import type { PieceSink, Reply } from './reply.ts'
 
@@ -67,6 +68,8 @@ export interface SessionState {
     readonly latencies: readonly number[]
     /** Whether the guest's line is being read to see if it ends the call: she isn't writing a reply yet. */
     readonly checking: boolean
+    /** Whether the card on file is being charged: the keyboard clacks, and she is quiet, until she says how it went. */
+    readonly processing: boolean
 }
 
 export interface SessionDeps {
@@ -75,9 +78,16 @@ export interface SessionDeps {
     readonly chat: ChatClient
     readonly cue?: CueSink
     readonly today?: () => Date
+    /** The keyboard, played while the card on file is charged. */
+    readonly keyboard?: Sound
+    /** The least time the keyboard plays before she speaks again, in ms. */
+    readonly processingMs?: number
 }
 
-const INITIAL: SessionState = { phase: 'idle', turns: [], partial: '', writing: '', booking: EMPTY_BOOKING, error: null, latencies: [], checking: false }
+/** The least time the keyboard plays for a charge, so it reads as her putting it through. */
+export const PROCESSING_MS = 1500
+
+const INITIAL: SessionState = { phase: 'idle', turns: [], partial: '', writing: '', booking: EMPTY_BOOKING, error: null, latencies: [], checking: false, processing: false }
 
 export class Session {
     private readonly deps: SessionDeps
@@ -140,6 +150,7 @@ export class Session {
         this.bookingQueue = Promise.resolve()
         this.charged = null
         this.readUpTo = 0
+        this.stopProcessing()
         this.set(INITIAL)
     }
 
@@ -196,12 +207,26 @@ export class Session {
         this.set({ phase: 'thinking', partial: '', writing: '', turns: heardSoFar })
         // Once the card on file is declined, the guest may hang up: a goodbye then ends the call, with no reply.
         if (this.state.booking.payment === 'declined' && (await this.hangsUp(conversation, heardSoFar, turn))) return
+        // She answers from the card as the earlier lines have it: a charge takes what the guest asked for.
+        if (!this.charged) {
+            await this.bookingQueue
+            if (turn !== this.turn || conversation !== this.conversation) return
+        }
         const reply: Reply = { toolMessages: [], pieces: [], text: '' }
         const abort = new AbortController()
+        // After a charge, what she says waits for the keyboard to have played its least time.
+        let held: string[] | null = null
+        let heldEnd = false
+        const sink = {
+            say: (piece: string) => (held ? held.push(piece) : this.deps.voice.say(piece)),
+            end: () => (held ? (heldEnd = true) : this.deps.voice.end()),
+        }
         this.reply = { reply, abort, turn, heard: heardSoFar.length }
         this.deps.voice.begin({
             onPieceStart: (piece, index, at) => {
                 if (this.reply?.reply !== reply) return
+                // The keyboard stops as she speaks again after the charge (or speaks at all).
+                if (index === 0 || (reply.declinedFrom !== undefined && index >= reply.declinedFrom)) this.stopProcessing()
                 if (index === 0) {
                     const latency = at - speechEndedAt
                     this.set({ phase: 'speaking', latencies: [...this.state.latencies, latency] })
@@ -228,7 +253,7 @@ export class Session {
             },
         })
         try {
-            await runReply(this.deps.chat, this.conversation.messages(), this.deps.voice, {
+            await runReply(this.deps.chat, this.conversation.messages(), sink, {
                 signal: abort.signal,
                 reply,
                 lookUpFirst,
@@ -241,8 +266,19 @@ export class Session {
                 onCharge: (booking) => {
                     if (this.reply?.reply !== reply || this.charged) return
                     this.charged = { before: this.state.booking }
-                    this.set({ booking })
+                    this.set({ booking, processing: true })
                     this.cue('booking', { roomId: booking.roomId, addOnIds: booking.addOnIds })
+                    // She puts it through: the keyboard clacks until she speaks again, and at least its least time.
+                    this.deps.keyboard?.start()
+                    this.cue('processing-started')
+                    held = []
+                    setTimeout(() => {
+                        const pieces = held ?? []
+                        held = null
+                        if (this.reply?.reply !== reply) return
+                        for (const piece of pieces) this.deps.voice.say(piece)
+                        if (heldEnd) this.deps.voice.end()
+                    }, this.deps.processingMs ?? PROCESSING_MS)
                 },
             })
         } catch (error) {
@@ -267,6 +303,7 @@ export class Session {
         const current = this.reply
         if (!current) return
         this.reply = null
+        this.stopProcessing()
         // Declined only if she was heard: a reply cut off before a word leaves no trace, its charge included. The
         // card goes back to what it was, and the booking reader takes it from there, reading the line after all.
         const kept = this.conversation.desk(current.reply, heard)
@@ -282,6 +319,14 @@ export class Session {
         }
         this.cue('speech-ended', { interrupted: heard !== null })
         this.set({ phase: 'idle', writing: '', turns: [...this.conversation.turns()] })
+    }
+
+    /** The keyboard stops: she speaks, or the reply is over. */
+    private stopProcessing(): void {
+        if (!this.state.processing) return
+        this.deps.keyboard?.stop()
+        this.set({ processing: false })
+        this.cue('processing-ended')
     }
 
     /** The card on file was charged, and she says so: the card shows it declined, with the stay as it was charged. */

@@ -8,8 +8,8 @@ the voice go through Deepgram's own JavaScript SDK (`@deepgram/sdk`), pointed at
 The rooms are plain and believable: the Garden Room at $210 a night and the Harbour View Room at $280. The
 receptionist gives names and prices, nothing more, and always ends her list with the Presidential Suite, at $4,800 a
 night, as a joke she expects you to turn down. Take it, and ask for all the extras: she adds the limousine pickup,
-the champagne, the rose petals and the string quartet, gives the total, and puts it through on the card on file. It
-is declined.
+the champagne, the rose petals and the string quartet, gives the total, and asks whether to put it on the card on
+file. Say yes: she types it through, and it is declined.
 
 **[Watch the demo](https://liberation-data.com/mauna/)**
 
@@ -23,12 +23,16 @@ screen.
 - **Tap to talk, tap to cut in.** Tap Talk and speak; a pause ends your turn (Mauna's endpointing), or tap Finish.
   While she speaks, tap Cut in: she stops at once, and the app keeps what you heard. "I'll take it!", said over her
   offer of the suite, takes the suite.
-- **The card on file.** Asked for the extras, the model charges the whole stay to the card on file: the dates,
-  guests and room from the booking card, which she is shown, and the add-ons. The tool refuses a charge missing any of
-  them, and otherwise gives the total, worked out by the app, and always declines; it is made up, with no card or
-  processor behind it. The booking card becomes exactly the charged stay, and nothing changes it after that. It
-  shows Declined as she says so. Said after that, a goodbye ends
-  the call: the app reads the line, and if it says goodbye, shows Call ended and sends no reply.
+- **Totals from the app, not the model.** Asked for the extras, she prices the stay with a tool, `price_stay`, which
+  works the total out from the catalogue, and asks to put it on the card on file. The booking card fills in with the
+  extras from your words.
+- **The card on file.** Told yes, the model charges the whole stay to the card on file: the dates, guests and room
+  from the booking card, which she is shown, and the add-ons. The tool refuses a charge missing any of them, and
+  always declines; it is made up, with no card or processor behind it. The booking card becomes exactly the charged
+  stay, and nothing changes it after that. While the charge goes through, a keyboard clacks for at least 1.5 s,
+  until she speaks: a sound effect (a recorded keyboard, looped), named on screen as one. The card shows Declined as
+  she says so. Said after that, a goodbye ends the call: the app reads the line, and if it says goodbye, shows Call
+  ended and sends no reply.
 - **Streaming all the way.** Each sentence of the reply is sent to be spoken as soon as it is written, so she starts
   talking while the model is still writing the rest.
 - **Structured state, not prose.** The card is driven by JSON the model writes after each of your turns, held to a
@@ -93,7 +97,10 @@ Open it at phone size (a browser's device mode) and allow the microphone. The de
 only, which is also what lets the page use the microphone; a phone would need HTTPS and the servers' URLs set.
 `VITE_MAUNA_URL`, `VITE_FORNAX_URL`, `VITE_LISTEN_MODEL`, `VITE_CHAT_MODEL`, `VITE_VOICE`, `VITE_SPEED` (the
 voice's pace: Mauna's speak `speed`, 0.7 to 1.5, 1.15 by default) and `VITE_ENDPOINTING` (the pause that ends a
-turn, 500 ms by default) change the defaults; see `src/config.ts`. A Mauna
+turn, 500 ms by default) change the defaults; see `src/config.ts`. The typing sound is our own
+recording of a keyboard (`public/sounds/typing.ogg`, a 3 s loop, denoised and levelled to about −30 LUFS);
+`VITE_TYPING_SOUND`, a URL the page can fetch, plays one of your own instead. If neither loads, the app makes its
+own key clicks with Web Audio. A Mauna
 with keys wants `VITE_MAUNA_KEY`, best a short-lived token from `/v1/auth/grant`.
 
 ## How fast it is
@@ -130,10 +137,11 @@ Each line has a `cue` and `t`, the time in ms since the epoch: `listening-starte
 text heard and when the speech ended), `speech-started` (with its latency), `piece-started` (each sentence as it
 starts playing), `price` (when the sentence quoting the Presidential Suite's price starts playing, with `endsAt`,
 where in it the price ends, as a share of its text), `another` (when the sentence asking for another card starts
-playing, with `endsAt`, where its "ano" ends), `speech-ended` (`interrupted` if cut off), `booking`, `declined` (when
-the card shows Declined, with the total) and `call-ended`.
+playing, with `endsAt`, where its "ano" ends), `speech-ended` (`interrupted` if cut off), `booking`,
+`processing-started` and `processing-ended` (the typing sound), `declined` (when the card shows Declined, with the
+total) and `call-ended`.
 
-`npm run dry-run` uses them: it plays four recorded lines into the app as its microphone in a headless Chromium at
+`npm run dry-run` uses them: it plays five recorded lines into the app as its microphone in a headless Chromium at
 phone size (drawn at twice its size, so the clip is 780 x 1688), cuts in just as she says the suite's price and
 again as she asks for another card, and writes an MP4 of the screen with both voices. A beat after the call ends,
 it shows an end card. See the top of `scripts/dry-run.ts` for its settings.

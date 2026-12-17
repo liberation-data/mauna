@@ -4,7 +4,7 @@ import type { Booking } from '../src/booking.ts'
 import { ADD_ONS, ROOMS, addOn, dollars, lookUpCatalogue, room } from '../src/catalogue.ts'
 import { BOOKING_PROMPT, RECEPTIONIST_PROMPT } from '../src/prompts.ts'
 import { describesARoom, EXPECTED_TOTAL } from '../src/script.ts'
-import { answerTo, cardNote, charge } from '../src/payment.ts'
+import { answerTo, cardNote, charge, priceStay } from '../src/payment.ts'
 
 // Thursday 17 December 2026.
 const TODAY = new Date(2026, 11, 17, 9, 30)
@@ -194,5 +194,18 @@ describe('the card on file', () => {
 
     it('shows her the card with the fields the charge takes', () => {
         expect(cardNote(EMPTY_BOOKING)).toBe('The booking card so far: {"check_in":null,"nights":null,"guests":2,"room":null,"add_ons":[]}')
+    })
+})
+
+describe('the price of a stay', () => {
+    it('is worked out from the catalogue, and charges nothing', () => {
+        const stay = { room: 'presidential', nights: 2, add_ons: ['limousine', 'champagne', 'rose-petals', 'string-quartet'] }
+        expect(JSON.parse(priceStay(JSON.stringify(stay), TODAY))).toEqual({ total: '$11,300' })
+        expect(JSON.parse(priceStay(JSON.stringify({ ...stay, add_ons: [] }), TODAY))).toEqual({ total: '$9,600' })
+    })
+
+    it('gives no total for a stay it can\'t price', () => {
+        expect(JSON.parse(priceStay(JSON.stringify({ room: 'presidential', add_ons: [] }), TODAY))).toEqual({ error: 'No total: it needs nights, 1 to 30.' })
+        expect(priceStay('not json', TODAY)).not.toContain('$')
     })
 })

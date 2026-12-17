@@ -5,7 +5,7 @@ import { applyUpdate, BOOKING_SCHEMA } from './booking.ts'
 import type { Booking, BookingUpdate, LineKind } from './booking.ts'
 import { CATALOGUE_TOOL, lookUpCatalogue } from './catalogue.ts'
 import type { ChatClient, ChatMessage, ToolCall } from './chat.ts'
-import { answerTo, cardNote, charge, CHARGE_TOOL } from './payment.ts'
+import { answerTo, cardNote, charge, CHARGE_TOOL, PRICE_TOOL, priceStay } from './payment.ts'
 import { describeBooking, BOOKING_PROMPT } from './prompts.ts'
 import { transcript } from './conversation.ts'
 import type { Turn } from './conversation.ts'
@@ -76,7 +76,7 @@ export async function runReply(
         let calls: readonly ToolCall[] = []
         // Until the catalogue is in the history, the first round must look it up, so no price is made up.
         const choice = round === 0 && options.lookUpFirst ? ('required' as const) : ('auto' as const)
-        const tools = round < MAX_TOOL_ROUNDS ? { tools: [CATALOGUE_TOOL, CHARGE_TOOL], tool_choice: choice } : {}
+        const tools = round < MAX_TOOL_ROUNDS ? { tools: [CATALOGUE_TOOL, PRICE_TOOL, CHARGE_TOOL], tool_choice: choice } : {}
         const request = { messages: [...messages.slice(0, -1), ...note, ...messages.slice(-1), ...reply.toolMessages], ...tools, max_tokens: 400, temperature: 0.3 }
         for await (const event of chat.stream(request, options.signal)) {
             if (event.kind === 'tool_calls') {
@@ -113,14 +113,15 @@ export async function runReply(
                 reply.toolMessages.push({ role: 'tool', tool_call_id: call.id, content: answerTo(result) })
                 continue
             }
-            reply.toolMessages.push({ role: 'tool', tool_call_id: call.id, content: answer(call) })
+            reply.toolMessages.push({ role: 'tool', tool_call_id: call.id, content: answer(call, options.today ?? new Date()) })
         }
     }
 }
 
-/** The answer to a tool call other than a charge: the catalogue, or that there is no such tool. */
-export function answer(call: ToolCall): string {
+/** The answer to a tool call other than a charge: the catalogue, a stay's price, or that there is no such tool. */
+export function answer(call: ToolCall, today: Date): string {
     if (call.function.name === CATALOGUE_TOOL.function.name) return lookUpCatalogue()
+    if (call.function.name === PRICE_TOOL.function.name) return priceStay(call.function.arguments, today)
     return JSON.stringify({ error: `no tool called ${call.function.name}` })
 }
 

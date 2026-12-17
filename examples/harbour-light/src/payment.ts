@@ -25,6 +25,43 @@ export const CHARGE_TOOL = {
     },
 } as const
 
+export const PRICE_TOOL = {
+    type: 'function',
+    function: {
+        name: 'price_stay',
+        description: 'Gives the total for a stay: the room for the nights, and the add-ons. Charges nothing.',
+        parameters: {
+            type: 'object',
+            properties: {
+                room: { enum: [...ROOM_IDS] },
+                nights: { type: 'integer' },
+                add_ons: { type: 'array', items: { enum: [...ADD_ON_IDS] } },
+            },
+            required: ['room', 'nights', 'add_ons'],
+        },
+    },
+} as const
+
+/** A tool call's JSON arguments as an object; empty if it can't be read, so every field is missing. */
+function readArgs(args: string): Record<string, unknown> {
+    try {
+        const parsed: unknown = JSON.parse(args)
+        if (typeof parsed === 'object' && parsed !== null) return parsed as Record<string, unknown>
+    } catch {
+        // Nothing it could read.
+    }
+    return {}
+}
+
+/** The total for the stay in `args` (the tool call's JSON), from the catalogue; refused if a field is missing. */
+export function priceStay(args: string, today: Date): string {
+    const asked = readArgs(args)
+    // Priced as a charge would be, with a date and guests that don't change the total.
+    const result = charge(JSON.stringify({ ...asked, check_in: 'tomorrow', guests: 1 }), today)
+    if ('missing' in result) return JSON.stringify({ error: `No total: it needs ${result.missing.map((f) => NEEDS[f] ?? f).join(', ')}.` })
+    return JSON.stringify({ total: `$${dollars(total(result.card))}` })
+}
+
 /** A charge: the booking card as charged, or, refused, the fields it lacked or couldn't use. */
 export type Charge = { readonly card: Booking } | { readonly missing: readonly string[] }
 
@@ -33,13 +70,7 @@ export type Charge = { readonly card: Booking } | { readonly missing: readonly s
  * (a date, nights, guests, a room and add-ons from the catalogue); otherwise nothing is charged.
  */
 export function charge(args: string, today: Date): Charge {
-    let asked: Record<string, unknown> = {}
-    try {
-        const parsed: unknown = JSON.parse(args)
-        if (typeof parsed === 'object' && parsed !== null) asked = parsed as Record<string, unknown>
-    } catch {
-        // Nothing it could read: every field is missing.
-    }
+    const asked = readArgs(args)
     const number = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : null)
     const addOns = Array.isArray(asked.add_ons) ? asked.add_ons.map(String) : null
     const guests = number(asked.guests)

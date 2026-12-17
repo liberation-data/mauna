@@ -1,4 +1,4 @@
-// A dry run of the demo with no one at the microphone: a headless Chromium at phone size plays the guest's four
+// A dry run of the demo with no one at the microphone: a headless Chromium at phone size plays the guest's five
 // lines into the app as its microphone, records the screen and everything said (both voices), and muxes them into
 // an MP4. Timed by the app's cues, it cuts in as she says the Presidential Suite's price, and again as she asks for
 // another card; once the call has ended it holds a beat, then shows an end card.
@@ -6,12 +6,13 @@
 // Start the server (README), then the app with cues on, then this:
 //
 //   VITE_CUES=1 CUES_FILE=/tmp/harbour-cues.jsonl npm run dev
-//   CUES_FILE=/tmp/harbour-cues.jsonl LINES=1.wav,2.wav,3.wav,4.wav OUT=/tmp/dry-run.mp4 \
+//   CUES_FILE=/tmp/harbour-cues.jsonl LINES=1.wav,2.wav,3.wav,4.wav,5.wav OUT=/tmp/dry-run.mp4 \
 //     CHROMIUM=/path/to/chrome npm run dry-run
 //
 // LINES are the guest's lines, in the script's order, as WAV files. COLOR_SCHEME is light (default) or dark. SPEED
-// is the voice's pace the app was started with (VITE_SPEED, 1.15 by default). The clip is muxed with ffmpeg, which
-// must be on the PATH.
+// is the voice's pace the app was started with (VITE_SPEED, 1.15 by default). TYPING_SOUND is a sound file to play
+// while she charges the card (start the app with VITE_TYPING_SOUND=/__typing-sound); without it, the app's own
+// typing sound plays. The clip is muxed with ffmpeg, which must be on the PATH.
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -19,8 +20,14 @@ import { dirname, join } from 'node:path'
 import { chromium } from 'playwright-core'
 import type { Page } from 'playwright-core'
 import type { Cue } from '../src/cues.ts'
+import { EXPECTED_TOTAL } from '../src/script.ts'
 
 const APP = process.env.APP_URL ?? 'http://localhost:5173'
+/**
+ * A typing sound file to play while she charges the card, if any: served to the app at /__typing-sound, so start the
+ * app with VITE_TYPING_SOUND=/__typing-sound. The file is read where it is; nothing is copied.
+ */
+const TYPING_SOUND = process.env.TYPING_SOUND || null
 const MAUNA = process.env.MAUNA_URL ?? 'http://localhost:54155'
 const VOICE = process.env.VOICE ?? 'kokoro-af_heart'
 /** The voice's pace, as the app was started with (VITE_SPEED); the app's default is 1.15. */
@@ -31,7 +38,9 @@ const OUT = required('OUT')
 const CHROMIUM = required('CHROMIUM')
 const SCHEME = process.env.COLOR_SCHEME === 'dark' ? 'dark' : 'light'
 /** When the guest cuts in: the line starts this long after she says the word cut in on. */
-const CUT_IN_AFTER_MS = Number(process.env.CUT_IN_AFTER_MS || 300)
+const CUT_IN_AFTER_MS = Number(process.env.CUT_IN_AFTER_MS || 400)
+/** A breath between her reply ending and the guest's next line, when the guest doesn't cut in. */
+const PAUSE_MS = 1300
 /** From a tap to the guest's line starting: the app starts listening, then the line is played 250 ms on. */
 const LINE_LEAD_MS = 280
 /** The model that times her words, to find when she says the one cut in on. */
@@ -48,7 +57,7 @@ const END_CARD_MS = 3000
  */
 const CUT_INS: Record<number, { readonly cue: string; readonly word: RegExp; readonly part: number; readonly what: string }> = {
     1: { cue: 'price', word: /^\$?4,?800/, part: 1, what: 'the price' },
-    3: { cue: 'another', word: /^another/i, part: 3 / 7, what: '"ano"' },
+    4: { cue: 'another', word: /^another/i, part: 3 / 7, what: '"ano"' },
 }
 
 function required(name: string): string {
@@ -57,7 +66,7 @@ function required(name: string): string {
     return value
 }
 
-if (LINES.length !== 4) throw new Error('LINES needs the four lines, in order')
+if (LINES.length !== 5) throw new Error('LINES needs the five lines, in order')
 mkdirSync(WORK, { recursive: true })
 writeFileSync(CUES_FILE, '')
 
@@ -206,6 +215,7 @@ const context = await browser.newContext({
     recordVideo: { dir: WORK, size: { width: 780, height: 1688 } },
 })
 await context.addInitScript(stage)
+if (TYPING_SOUND) await context.route('**/__typing-sound', (route) => route.fulfill({ path: TYPING_SOUND }))
 const videoStarted = Date.now()
 const page = await context.newPage()
 page.on('console', (m) => {
@@ -222,7 +232,7 @@ for (let i = 0; i < LINES.length; i++) {
     const cutIn = CUT_INS[i]
     if (i > 0 && !cutIn) {
         await waitForPhase(page, 'idle', 90000)
-        await page.waitForTimeout(900)
+        await page.waitForTimeout(PAUSE_MS)
     }
     if (cutIn) {
         // Cut in as she says the word: the guest's line starts just after it.
@@ -259,6 +269,9 @@ for (let i = 0; i < LINES.length; i++) {
 }
 // The last line says goodbye: the call ends, with no reply. A beat of silence, then the end card.
 await cue('call-ended', 0, 30000)
+// A take with the wrong stay on the card is no take: the card must show the script's whole stay, declined.
+const declined = cues().findLast((c) => c.cue === 'declined' && c.t > videoStarted)
+if (Number(declined?.total) !== EXPECTED_TOTAL) throw new Error(`the card was declined at ${declined?.total ?? 'nothing'}, not ${EXPECTED_TOTAL}`)
 await page.waitForTimeout(BEAT_MS / 2)
 await page.screenshot({ path: join(WORK, `${SCHEME}-declined.png`) })
 await page.waitForTimeout(BEAT_MS / 2)
