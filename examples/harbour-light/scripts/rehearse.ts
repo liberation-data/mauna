@@ -4,8 +4,8 @@
 //
 //   FORNAX_URL=http://127.0.0.1:54154 CHAT_MODEL=qwen3-4b RUNS=5 node scripts/rehearse.ts
 
-import { applyUpdate, EMPTY_BOOKING, total } from '../src/booking.ts'
-import type { Booking, BookingUpdate } from '../src/booking.ts'
+import { EMPTY_BOOKING, total } from '../src/booking.ts'
+import type { Booking } from '../src/booking.ts'
 import { fornaxChat } from '../src/chat.ts'
 import { Conversation } from '../src/conversation.ts'
 import { DECLINE_LINE, RECEPTIONIST_PROMPT } from '../src/prompts.ts'
@@ -42,9 +42,8 @@ async function rehearse(run: number): Promise<boolean> {
         const started = performance.now()
         let firstPiece = 0
         const sink = { say: () => (firstPiece ||= performance.now() - started), end: () => {} }
-        // As in the app, a charge puts the stay on the card, and she is told the card's total.
-        const charge = (stay: BookingUpdate) => applyUpdate(booking, stay, today)
-        const reply = await runReply(chat, conversation.messages(), sink, { lookUpFirst: !conversation.hasLookedUp(), charge })
+        // As in the app, she is shown the card, to charge the stay with.
+        const reply = await runReply(chat, conversation.messages(), sink, { lookUpFirst: !conversation.hasLookedUp(), card: () => booking, today })
         const written = performance.now() - started
         // The guest cuts in on the first reply once the suite is being offered: what was heard is every piece up
         // to and including the one naming it.
@@ -64,7 +63,10 @@ async function rehearse(run: number): Promise<boolean> {
             // total, and says it was declined, asking for another card last. The guest cuts in on that.
             charged = reply.declinedFrom !== undefined
             check(charged, 'charges the card on file')
-            check(reply.charged?.addOnIds.length === 4, `charges all four extras (${reply.charged?.addOnIds.join(', ')})`)
+            check(!reply.refused, `charges with every field the first time (${reply.refused ?? 0} refused)`)
+            const c = reply.charged
+            check(c?.addOnIds.length === 4, `charges all four extras (${c?.addOnIds.join(', ')})`)
+            check(c?.checkIn?.getDay() === 5 && c?.nights === 2 && c?.roomId === 'presidential' && c?.guests === booking.guests, `charges the stay on the card (${JSON.stringify(c)})`)
             for (const name of ['limousine', 'champagne', 'rose petals', 'string quartet']) check(new RegExp(name, 'i').test(reply.text), `adds the ${name}`)
             check(reply.text.includes('$11,300'), 'gives the total, $11,300')
             const said = reply.text.replace(/[’‘]/g, "'").replace(/\.\.\./g, '…').trim()

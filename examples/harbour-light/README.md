@@ -23,14 +23,17 @@ screen.
 - **Tap to talk, tap to cut in.** Tap Talk and speak; a pause ends your turn (Mauna's endpointing), or tap Finish.
   While she speaks, tap Cut in: she stops at once, and the app keeps what you heard. "I'll take it!", said over her
   offer of the suite, takes the suite.
-- **The card on file.** Asked for the extras, the model charges the stay to the card on file, a tool that gives the
-  total, worked out by the app, and always declines; it is made up, with no card or processor behind it. The card
-  fills in with what was charged, and shows Declined as she says so. Said after that, a goodbye ends
+- **The card on file.** Asked for the extras, the model charges the whole stay to the card on file: the dates,
+  guests and room from the booking card, which she is shown, and the add-ons. The tool refuses a charge missing any of
+  them, and otherwise gives the total, worked out by the app, and always declines; it is made up, with no card or
+  processor behind it. The booking card becomes exactly the charged stay, and nothing changes it after that. It
+  shows Declined as she says so. Said after that, a goodbye ends
   the call: the app reads the line, and if it says goodbye, shows Call ended and sends no reply.
 - **Streaming all the way.** Each sentence of the reply is sent to be spoken as soon as it is written, so she starts
   talking while the model is still writing the rest.
 - **Structured state, not prose.** The card is driven by JSON the model writes after each of your turns, held to a
-  JSON schema, checked against the catalogue, with the dates and totals worked out by the app.
+  JSON schema, checked against the catalogue, with the dates and totals worked out by the app, until the charge,
+  which sets it to the charged stay.
 - **Every model named on screen**, at the foot of the window.
 
 ## The models

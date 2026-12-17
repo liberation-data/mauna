@@ -1,11 +1,11 @@
 // One reply from the desk: streamed from the chat model, looking up the catalogue or charging the card on file when
 // it asks, each piece handed to the voice as soon as it is complete. And, once the reply is written, the booking card's JSON for the turn.
 
-import { applyUpdate, BOOKING_SCHEMA, EMPTY_BOOKING } from './booking.ts'
+import { applyUpdate, BOOKING_SCHEMA } from './booking.ts'
 import type { Booking, BookingUpdate, LineKind } from './booking.ts'
 import { CATALOGUE_TOOL, lookUpCatalogue } from './catalogue.ts'
 import type { ChatClient, ChatMessage, ToolCall } from './chat.ts'
-import { CHARGE_TOOL, declined, stayCharged } from './payment.ts'
+import { answerTo, cardNote, charge, CHARGE_TOOL } from './payment.ts'
 import { describeBooking, BOOKING_PROMPT } from './prompts.ts'
 import { transcript } from './conversation.ts'
 import type { Turn } from './conversation.ts'
@@ -20,8 +20,10 @@ export interface Reply {
     text: string
     /** If the card on file was charged (and so declined): the index of the first piece written after it. */
     declinedFrom?: number
-    /** If the card on file was charged: the booking card as it was charged. */
+    /** If the card on file was charged: the booking card as it was charged, exactly the stay. */
     charged?: Booking
+    /** How many charges were refused for a missing or unknown field. */
+    refused?: number
 }
 
 /** Where a reply's pieces go: the voice queues each, and `end` says no more are coming. */
@@ -46,10 +48,14 @@ export async function runReply(
         signal?: AbortSignal
         onText?: (text: string) => void
         /**
-         * Charges the card on file with the stay the model asked for: puts it on the booking card, and gives back the
-         * card as charged, whose total she is told. By default, an empty card with the stay on it.
+         * The booking card as it is now: she is shown it each round, to charge the stay with. A card already declined
+         * declines again, as it was charged, whatever she charges; so does a second charge in the same reply.
          */
-        charge?: (stay: BookingUpdate) => Booking
+        card?: () => Booking
+        /** The day dates are resolved from. By default, today. */
+        today?: Date
+        /** The card on file was charged: the booking card as charged. */
+        onCharge?: (card: Booking) => void
         reply?: Reply
         lookUpFirst?: boolean
     } = {},
@@ -62,13 +68,16 @@ export async function runReply(
         sink.say(words)
     }
     for (let round = 0; ; round++) {
+        // The card goes just before the guest's latest line, which stays last.
+        const card = options.card?.()
+        const note: ChatMessage[] = card ? [{ role: 'system', content: cardNote(card) }] : []
         const segmenter = new Segmenter()
         let written = ''
         let calls: readonly ToolCall[] = []
         // Until the catalogue is in the history, the first round must look it up, so no price is made up.
         const choice = round === 0 && options.lookUpFirst ? ('required' as const) : ('auto' as const)
         const tools = round < MAX_TOOL_ROUNDS ? { tools: [CATALOGUE_TOOL, CHARGE_TOOL], tool_choice: choice } : {}
-        const request = { messages: [...messages, ...reply.toolMessages], ...tools, max_tokens: 400, temperature: 0.3 }
+        const request = { messages: [...messages.slice(0, -1), ...note, ...messages.slice(-1), ...reply.toolMessages], ...tools, max_tokens: 400, temperature: 0.3 }
         for await (const event of chat.stream(request, options.signal)) {
             if (event.kind === 'tool_calls') {
                 calls = event.calls
@@ -91,10 +100,17 @@ export async function runReply(
         reply.toolMessages.push({ role: 'assistant', content: written || null, tool_calls: calls })
         for (const call of calls) {
             if (call.function.name === CHARGE_TOOL.function.name) {
-                const stay = stayCharged(call.function.arguments)
-                reply.charged = options.charge ? options.charge(stay) : applyUpdate(EMPTY_BOOKING, stay, new Date())
-                reply.declinedFrom ??= reply.pieces.length
-                reply.toolMessages.push({ role: 'tool', tool_call_id: call.id, content: declined(reply.charged) })
+                const now = options.card?.()
+                const charged = now?.payment === 'declined' ? now : reply.charged
+                const result = charged ? { card: charged } : charge(call.function.arguments, options.today ?? new Date())
+                if ('card' in result) {
+                    reply.charged = result.card
+                    reply.declinedFrom ??= reply.pieces.length
+                    options.onCharge?.(result.card)
+                } else {
+                    reply.refused = (reply.refused ?? 0) + 1
+                }
+                reply.toolMessages.push({ role: 'tool', tool_call_id: call.id, content: answerTo(result) })
                 continue
             }
             reply.toolMessages.push({ role: 'tool', tool_call_id: call.id, content: answer(call) })

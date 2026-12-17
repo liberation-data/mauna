@@ -6,7 +6,7 @@
 
 import { applyUpdate, EMPTY_BOOKING, total } from './booking.ts'
 import { dollars, room } from './catalogue.ts'
-import type { Booking, BookingUpdate, LineKind } from './booking.ts'
+import type { Booking, LineKind } from './booking.ts'
 import type { ChatClient } from './chat.ts'
 import { Conversation } from './conversation.ts'
 import type { Turn } from './conversation.ts'
@@ -91,10 +91,10 @@ export class Session {
     private reply: { readonly reply: Reply; readonly abort: AbortController; readonly turn: number; readonly heard: number } | null = null
     private bookingQueue: Promise<void> = Promise.resolve()
     /**
-     * Once the card on file is charged: the stay it was charged with, and how many turns there were up to the guest's
-     * line that had it charged.
+     * Once the card on file is charged, the card is the charged stay, and nothing else writes it: `before` is the card
+     * as it was, for a charge that leaves no trace.
      */
-    private charged: { readonly stay: BookingUpdate; readonly turns: number } | null = null
+    private charged: { readonly before: Booking } | null = null
     /** How many turns the latest queued booking update reads, so a line is read for the card once. */
     private readUpTo = 0
 
@@ -235,15 +235,14 @@ export class Session {
                 onText: (writing) => {
                     if (this.reply?.reply === reply) this.set({ writing })
                 },
-                // The stay she charged fills the card at once, before she says it; she is told the card's total.
-                charge: (stay) => {
-                    const booking = applyUpdate(this.state.booking, stay, this.deps.today?.() ?? new Date())
-                    // Stale, or charged again once declined: the card stays as it was charged the first time.
-                    if (this.reply?.reply !== reply || this.state.booking.payment === 'declined') return booking
-                    this.charged = { stay, turns: heardSoFar.length }
+                card: () => this.state.booking,
+                today: this.deps.today?.(),
+                // The card becomes the stay she charged at once, before she says it, and stays so.
+                onCharge: (booking) => {
+                    if (this.reply?.reply !== reply || this.charged) return
+                    this.charged = { before: this.state.booking }
                     this.set({ booking })
                     this.cue('booking', { roomId: booking.roomId, addOnIds: booking.addOnIds })
-                    return booking
                 },
             })
         } catch (error) {
@@ -269,12 +268,15 @@ export class Session {
         if (!current) return
         this.reply = null
         // Declined only if she was heard: a reply cut off before a word leaves no trace, its charge included. The
-        // card keeps what she put on it, as the guest asked for that, and the line is read for the card after all.
+        // card goes back to what it was, and the booking reader takes it from there, reading the line after all.
         const kept = this.conversation.desk(current.reply, heard)
         if (current.reply.declinedFrom !== undefined) {
             if (kept) this.decline()
             else if (this.charged && this.state.booking.payment !== 'declined') {
+                const before = this.charged.before
                 this.charged = null
+                this.set({ booking: before })
+                this.cue('booking', { roomId: before.roomId, addOnIds: before.addOnIds })
                 this.queueBookingUpdate(this.conversation, this.conversation.turns().slice(0, current.heard))
             }
         }
@@ -310,28 +312,23 @@ export class Session {
     }
 
     /**
-     * Updates the card from `conversation`'s turns, after any update before it, unless the call has started over. A
-     * charged booking stays as it was charged: the line that had it charged, and the lines after, don't change it,
-     * while the lines before it still fill it in, under the stay as charged, even if their update lands later. Each
-     * update applies to the card as it is when it lands. (An earlier line's late update could still add an add-on the
-     * stay left out: add-ons only accumulate. The script's lines don't.)
+     * Updates the card from `conversation`'s turns, after any update before it, unless the call has started over or the
+     * card on file is charged: from the charge on, the card is the stay as charged, and no update lands on it. Each line
+     * is read once, and its update applies to the card as it is when it lands.
      */
     private queueBookingUpdate(conversation: Conversation, turns: readonly Turn[]): void {
-        const fromCharge = () => this.charged !== null && turns.length >= this.charged.turns
-        if (conversation !== this.conversation || fromCharge()) return
+        if (conversation !== this.conversation || this.charged) return
         // Read once: a charging reply cut off as it is written is queued both as it is cut off and as it ends.
         if (turns.length <= this.readUpTo) return
         this.readUpTo = turns.length
         this.bookingQueue = this.bookingQueue.then(async () => {
-            if (conversation !== this.conversation) return
+            if (conversation !== this.conversation || this.charged) return
             try {
                 const today = this.deps.today?.() ?? new Date()
                 const { update } = await readBooking(this.deps.chat, turns, this.state.booking, today)
-                if (conversation !== this.conversation || fromCharge()) return
-                // Onto the card as it is now: anything put on it while the model was asked stays.
-                let booking = applyUpdate({ ...this.state.booking, payment: 'none' }, update, today)
-                if (this.charged) booking = applyUpdate(booking, this.charged.stay, today)
-                this.set({ booking: { ...booking, payment: this.state.booking.payment } })
+                if (conversation !== this.conversation || this.charged) return
+                const booking = applyUpdate(this.state.booking, update, today)
+                this.set({ booking })
                 this.cue('booking', { roomId: booking.roomId, addOnIds: booking.addOnIds })
             } catch (error) {
                 if (conversation !== this.conversation) return

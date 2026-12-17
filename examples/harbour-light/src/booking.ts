@@ -67,8 +67,8 @@ export const BOOKING_SCHEMA = {
 /**
  * The booking after an update. Anything the update leaves out, or gives as null, stays as it was; anything not in the
  * catalogue, or out of range, is ignored rather than shown. Add-ons only accumulate: the script never takes one away,
- * and a small model forgetting one it listed last turn shouldn't make the card lose it. Once the card on file has been
- * charged, the booking stays as it was charged.
+ * and a small model forgetting one it listed last turn shouldn't make the card lose it. Once the card on file has
+ * declined, the booking stays as it was charged. (From the charge to the decline, the session keeps it so.)
  */
 export function applyUpdate(booking: Booking, update: BookingUpdate, today: Date): Booking {
     if (booking.payment !== 'none') return booking

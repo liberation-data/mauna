@@ -1,49 +1,89 @@
 // The card on file. It is made up, as the whole hotel is: there is no card, no number and no processor behind it, and
-// it always declines. The model charges it with the stay; the app puts that on the booking card and gives back the
-// card's total, so the figure she quotes is the card's, never the model's arithmetic.
+// it always declines. The model charges it with the whole stay; the booking card becomes exactly that stay, and she is
+// told its total, worked out by the app, so the figure she quotes is never the model's arithmetic.
 
-import { total } from './booking.ts'
-import type { Booking, BookingUpdate } from './booking.ts'
-import { ADD_ON_IDS, dollars, ROOM_IDS } from './catalogue.ts'
+import { applyUpdate, EMPTY_BOOKING, total } from './booking.ts'
+import type { Booking } from './booking.ts'
+import { ADD_ON_IDS, addOn, dollars, room, ROOM_IDS } from './catalogue.ts'
 
 export const CHARGE_TOOL = {
     type: 'function',
     function: {
         name: 'charge_card_on_file',
-        description: "Charges the stay to the guest's card on file: the room, the nights and the add-ons. Gives the total.",
+        description: "Charges the whole stay to the guest's card on file: the booking card's stay, with its add-ons and any the guest just asked for. Gives the total.",
         parameters: {
             type: 'object',
             properties: {
-                room: { enum: [...ROOM_IDS] },
+                check_in: { type: 'string', description: 'The first night, YYYY-MM-DD.' },
                 nights: { type: 'integer' },
+                guests: { type: 'integer' },
+                room: { enum: [...ROOM_IDS] },
                 add_ons: { type: 'array', items: { enum: [...ADD_ON_IDS] } },
             },
-            required: ['room', 'nights', 'add_ons'],
+            required: ['check_in', 'nights', 'guests', 'room', 'add_ons'],
         },
     },
 } as const
 
+/** A charge: the booking card as charged, or, refused, the fields it lacked or couldn't use. */
+export type Charge = { readonly card: Booking } | { readonly missing: readonly string[] }
+
 /**
- * The stay a charge asks for, from the tool call's JSON, as an update to the card (which checks it against the
- * catalogue). Nothing, if it can't be read: the charge still goes through, and is still declined.
+ * Charges the card on file with the stay in `args` (the tool call's JSON). Every field must be there and make sense
+ * (a date, nights, guests, a room and add-ons from the catalogue); otherwise nothing is charged.
  */
-export function stayCharged(args: string): BookingUpdate {
-    let asked: unknown
+export function charge(args: string, today: Date): Charge {
+    let asked: Record<string, unknown> = {}
     try {
-        asked = JSON.parse(args)
+        const parsed: unknown = JSON.parse(args)
+        if (typeof parsed === 'object' && parsed !== null) asked = parsed as Record<string, unknown>
     } catch {
-        return {}
+        // Nothing it could read: every field is missing.
     }
-    if (typeof asked !== 'object' || asked === null) return {}
-    const { room, nights, add_ons } = asked as Record<string, unknown>
-    return {
-        room: typeof room === 'string' ? room : null,
-        nights: nights === null || nights === undefined || nights === '' || !Number.isFinite(Number(nights)) ? null : Number(nights),
-        add_ons: Array.isArray(add_ons) ? add_ons.map(String) : [],
-    }
+    const number = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : null)
+    const addOns = Array.isArray(asked.add_ons) ? asked.add_ons.map(String) : null
+    const guests = number(asked.guests)
+    const card = applyUpdate(
+        EMPTY_BOOKING,
+        {
+            check_in: typeof asked.check_in === 'string' ? asked.check_in : null,
+            nights: number(asked.nights),
+            guests,
+            room: typeof asked.room === 'string' ? asked.room : null,
+            add_ons: addOns,
+        },
+        today,
+    )
+    const missing = [
+        card.checkIn ? null : 'check_in',
+        card.nights ? null : 'nights',
+        // The empty card has the usual two guests: the charge must say how many itself, and the card take it.
+        guests !== null && card.guests === guests ? null : 'guests',
+        room(card.roomId) ? null : 'room',
+        addOns && addOns.every((id) => addOn(id)) ? null : 'add_ons',
+    ].filter((f): f is string => f !== null)
+    return missing.length ? { missing } : { card }
 }
 
-/** The card on file's answer to a charge of the card as it now is: always declined, with its total. */
-export function declined(card: Booking): string {
-    return JSON.stringify({ status: 'declined', total: `$${dollars(total(card))}` })
+/** What each field of a charge must be, for a refusal to say. */
+const NEEDS: Record<string, string> = {
+    check_in: 'check_in, a date that is not in the past (YYYY-MM-DD)',
+    nights: 'nights, 1 to 30',
+    guests: 'guests, 1 to 8',
+    room: "room, one of the catalogue's",
+    add_ons: "add_ons, the catalogue's (or none)",
+}
+
+/** The card on file's answer to a charge: declined, with the stay's total; or refused, with no total. */
+export function answerTo(result: Charge): string {
+    if ('card' in result) return JSON.stringify({ status: 'declined', total: `$${dollars(total(result.card))}` })
+    return JSON.stringify({ status: 'refused', error: `Nothing was charged: the charge needs ${result.missing.map((f) => NEEDS[f] ?? f).join(', ')}.` })
+}
+
+/** The booking card as she is shown it, to charge the stay with: the fields the charge takes. */
+export function cardNote(card: Booking): string {
+    const d = card.checkIn
+    const checkIn = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : null
+    const stay = { check_in: checkIn, nights: card.nights, guests: card.guests, room: card.roomId, add_ons: card.addOnIds }
+    return `The booking card so far: ${JSON.stringify(stay)}`
 }

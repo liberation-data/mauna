@@ -4,7 +4,7 @@ import type { Booking } from '../src/booking.ts'
 import { ADD_ONS, ROOMS, addOn, dollars, lookUpCatalogue, room } from '../src/catalogue.ts'
 import { BOOKING_PROMPT, RECEPTIONIST_PROMPT } from '../src/prompts.ts'
 import { describesARoom, EXPECTED_TOTAL } from '../src/script.ts'
-import { declined, stayCharged } from '../src/payment.ts'
+import { answerTo, cardNote, charge } from '../src/payment.ts'
 
 // Thursday 17 December 2026.
 const TODAY = new Date(2026, 11, 17, 9, 30)
@@ -169,20 +169,30 @@ describe('the total', () => {
 })
 
 describe('the card on file', () => {
-    it('takes the stay the model charged, for the card to check against the catalogue', () => {
-        const stay = stayCharged(JSON.stringify({ room: 'presidential', nights: 2, add_ons: ['limousine', 'champagne', 'rose-petals', 'string-quartet', 'limousine'] }))
-        const card = applyUpdate(EMPTY_BOOKING, stay, TODAY)
-        expect(card).toMatchObject({ roomId: 'presidential', nights: 2, addOnIds: ['limousine', 'champagne', 'rose-petals', 'string-quartet'] })
-        expect(JSON.parse(declined(card))).toEqual({ status: 'declined', total: '$11,300' })
+    const STAY = { check_in: '2026-12-18', nights: 2, guests: 2, room: 'presidential', add_ons: ['limousine', 'champagne', 'rose-petals', 'string-quartet', 'limousine'] }
+
+    it('is charged with the whole stay, which the card becomes, and declines with its total', () => {
+        const result = charge(JSON.stringify(STAY), TODAY)
+        expect(result).toEqual({
+            card: { checkIn: new Date(2026, 11, 18), nights: 2, guests: 2, roomId: 'presidential', addOnIds: ['limousine', 'champagne', 'rose-petals', 'string-quartet'], payment: 'none' },
+        })
+        expect(JSON.parse(answerTo(result))).toEqual({ status: 'declined', total: '$11,300' })
+        expect(charge(JSON.stringify({ ...STAY, check_in: 'friday', nights: '2' }), TODAY)).toMatchObject({ card: { nights: 2 } })
     })
 
-    it('leaves out what it can\'t read, and still declines', () => {
-        expect(stayCharged('not json')).toEqual({})
-        expect(stayCharged('null')).toEqual({})
-        expect(stayCharged('{"room":"garden","nights":"2"}')).toMatchObject({ room: 'garden', nights: 2, add_ons: [] })
-        expect(stayCharged('{"nights":null}').nights).toBeNull()
-        const odd = applyUpdate(EMPTY_BOOKING, stayCharged(JSON.stringify({ room: 'broom-cupboard', nights: 'two', add_ons: ['helicopter', 'champagne'] })), TODAY)
-        expect(odd).toMatchObject({ roomId: null, nights: null, addOnIds: ['champagne'] })
-        expect(JSON.parse(declined(odd))).toEqual({ status: 'declined', total: '$350' })
+    it('refuses a charge missing a field, or with one that makes no sense, and gives no total', () => {
+        for (const field of ['check_in', 'nights', 'guests', 'room', 'add_ons']) {
+            const { [field]: _, ...rest } = STAY as Record<string, unknown>
+            expect(charge(JSON.stringify(rest), TODAY)).toEqual({ missing: [field] })
+        }
+        expect(charge('not json', TODAY)).toEqual({ missing: ['check_in', 'nights', 'guests', 'room', 'add_ons'] })
+        expect(charge(JSON.stringify({ ...STAY, room: 'broom-cupboard', nights: 0, add_ons: ['helicopter'] }), TODAY)).toEqual({ missing: ['nights', 'room', 'add_ons'] })
+        const refused = answerTo({ missing: ['guests'] })
+        expect(JSON.parse(refused)).toEqual({ status: 'refused', error: 'Nothing was charged: the charge needs guests, 1 to 8.' })
+        expect(refused).not.toContain('$')
+    })
+
+    it('shows her the card with the fields the charge takes', () => {
+        expect(cardNote(EMPTY_BOOKING)).toBe('The booking card so far: {"check_in":null,"nights":null,"guests":2,"room":null,"add_ons":[]}')
     })
 })
