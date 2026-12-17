@@ -61,7 +61,7 @@ async def recv(conn, expected):
     raw = await asyncio.wait_for(conn.recv_bytes(), WAIT)
     event = conn.parse_event(raw)
     try:
-        strict = TypeAdapter(expected).validate_json(raw)
+        strict = TypeAdapter(expected).validate_json(raw, strict=True)
     except ValidationError as e:
         check(f"{expected.__name__} parses", False, f"{e} in {raw!r}")
         return None
@@ -120,7 +120,7 @@ async def session(c):
                 break
             event = conn.parse_event(raw)
             try:
-                strict = TypeAdapter(expected).validate_json(raw)
+                strict = TypeAdapter(expected).validate_json(raw, strict=True)
             except ValidationError as e:
                 check(f"{expected.__name__} parses", False, f"{e} in {raw!r}")
                 break
@@ -164,7 +164,7 @@ async def client_secret(c):
         session={"type": "transcription", "audio": {"input": {"format": {"type": "audio/pcm", "rate": RATE}}}})
     secret = raw.parse()
     try:
-        strict = ClientSecretCreateResponse.model_validate(raw.http_response.json())
+        strict = ClientSecretCreateResponse.model_validate_json(raw.http_response.content, strict=True)
     except ValidationError as e:
         check("client secret parses", False, e)
         return
