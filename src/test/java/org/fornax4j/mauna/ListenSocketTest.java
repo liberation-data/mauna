@@ -252,6 +252,16 @@ class ListenSocketTest {
         String fitted = ProtocolSocket.fit("é".repeat(200));
         assertTrue(fitted.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 123, fitted);
         assertTrue(fitted.endsWith("…"));
+        // a last clause that doesn't fit is dropped whole: a size is never cut short into another
+        String hint = "model whisper-large-v3-turbo-q5 isn't loaded: load it first (POST /v1/models/whisper-large-v3-turbo-q5/load)";
+        assertEquals(hint, ProtocolSocket.fit(hint + "; it needs 12.5 GB"));
+        assertEquals("a; b", ProtocolSocket.fit("a; b"));
+        // only as many clauses as it takes, from the last
+        assertEquals("a; b", ProtocolSocket.fit("a; b; " + "c".repeat(130)));
+        // a first clause still too long once the rest is dropped is cut short, the rest not kept
+        String cut = ProtocolSocket.fit("x".repeat(130) + "; it needs 12 GB");
+        assertTrue(cut.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 123, cut);
+        assertTrue(cut.endsWith("…") && !cut.contains("GB"), cut);
     }
 
     /**

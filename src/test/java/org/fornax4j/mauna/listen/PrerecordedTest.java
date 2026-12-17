@@ -142,7 +142,7 @@ class PrerecordedTest {
 
     @Test
     void engineFailuresBecomeStatuses() {
-        for (var c : List.of(List.of(EngineException.Reason.NO_ROOM, 503), List.of(EngineException.Reason.NOT_LOADED, 503),
+        for (var c : List.of(List.of(EngineException.Reason.NO_ROOM, 503), List.of(EngineException.Reason.NOT_LOADED, 409),
                 List.of(EngineException.Reason.FAILED, 500), List.of(EngineException.Reason.BAD_REQUEST, 400),
                 List.of(EngineException.Reason.UNKNOWN_MODEL, 400))) {
             FakeVoiceEngines e = engines().transcribing(s -> {

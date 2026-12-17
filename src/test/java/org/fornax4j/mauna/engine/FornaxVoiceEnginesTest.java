@@ -251,6 +251,55 @@ class FornaxVoiceEnginesTest {
         }
     }
 
+    /**
+     * A model not loaded, where the server loads models only when told to: the client is told the model it asked for,
+     * the memory it needs as Fornax4j says it, and how to load it; never Fornax4j's words, which may name a path
+     * (mauna#29). Streamed speech is told alike.
+     */
+    @Test
+    void aModelNotLoadedIsToldByTheNameAskedWithTheMemoryItNeedsAndHowToLoadIt() {
+        var thrown = new NotLoadedException("/srv/models/voxcpm2.gguf is not loaded", "/srv/models/voxcpm2.gguf",
+                3_543_348_019L);
+        FornaxVoiceEngines e = new FornaxVoiceEngines(List::of, id -> new StubTranscriber(() -> { throw thrown; }),
+                id -> new StubSpeaker(() -> { throw thrown; }));
+        EngineException got = assertThrows(EngineException.class, () -> e.speak("voxcpm2", "hi", null, 0, 0));
+        assertEquals(EngineException.Reason.NOT_LOADED, got.reason());
+        assertEquals("model voxcpm2 isn't loaded: load it first (POST /v1/models/voxcpm2/load); it needs 3.3 GB",
+                got.clientMessage());
+        // whole within a socket's close reason, for a name of this length
+        assertTrue(got.clientMessage().getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 123);
+        assertFalse(got.serverSide());
+        var streamed = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> e.speakStream("voxcpm2", "hi", null, 0, 0, a -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(got.clientMessage(), ((EngineException) streamed.getCause()).clientMessage());
+        // without a size, none is said
+        var sizeless = new FornaxVoiceEngines(List::of, id -> new StubTranscriber(() -> {
+            throw new NotLoadedException("x", null, 0); }), id -> null);
+        String told = assertThrows(EngineException.class,
+                () -> sizeless.transcribe("whisper", new float[] {0f}, 16000, null)).clientMessage();
+        assertTrue(told.startsWith("model whisper isn't loaded:") && !told.contains("needs"), told);
+    }
+
+    /**
+     * The size is told whatever the name's length, last and as a clause of its own (a socket's close reason that can't
+     * hold it drops it whole: ListenSocketTest.closeReasonsFitAFrame); a small model's is never "0 GB".
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"whisper", "whisper-large-v3-turbo-q5", "whïspér-lärge-v3-türbo"})
+    void aModelNotLoadedIsToldItsSizeAsAClauseOfItsOwn(String model) {
+        assertEquals("model " + model + " isn't loaded: load it first (POST /v1/models/" + model + "/load); it needs 12 GB",
+                notLoadedTold(model, 12L << 30));
+        assertTrue(notLoadedTold(model, 31_000_000L).endsWith("; it needs under 0.1 GB"));
+    }
+
+    private static String notLoadedTold(String model, long sizeBytes) {
+        var e = new FornaxVoiceEngines(List::of, id -> new StubTranscriber(() -> {
+            throw new NotLoadedException("/srv/models/x.gguf is not loaded", "/srv/models/x.gguf", sizeBytes); }),
+                id -> null);
+        return assertThrows(EngineException.class, () -> e.transcribe(model, new float[] {0f}, 16000, null))
+                .clientMessage();
+    }
+
     /** Fornax4j's refusals the client can fix, each in words that name a file on the server. */
     static Stream<Arguments> refusalsNamingAPath() {
         String path = "/srv/models/x.gguf";
@@ -262,7 +311,9 @@ class FornaxVoiceEnginesTest {
                 Arguments.of(new UnsupportedCapabilityException(path, Capability.TRANSCRIPTION,
                         Set.of(Capability.CHAT)), EngineException.Reason.UNKNOWN_MODEL, "model %s can't %s here"),
                 Arguments.of(new IllegalArgumentException("bad header in " + path),
-                        EngineException.Reason.BAD_REQUEST, "model %s refused the request; check its"));
+                        EngineException.Reason.BAD_REQUEST, "model %s refused the request; check its"),
+                Arguments.of(new NotLoadedException(path + " is not loaded", path, 1L << 30),
+                        EngineException.Reason.NOT_LOADED, "model %s isn't loaded: load it first"));
     }
 
     @ParameterizedTest

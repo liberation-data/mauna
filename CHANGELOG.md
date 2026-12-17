@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Other changes
+
+- `GET /v1/models` says whether each model is loaded (`metadata.loaded`). On a Fornax4j server that loads models only
+  when told to, a request to a model not loaded is now a 409 (`MODEL_NOT_LOADED`) naming the model, the memory it
+  needs and how to load it, not a 503 that said only to read the server's log
+  ([#29](https://github.com/liberation-data/mauna/issues/29)).
+
 ## 0.3.0
 
 Mauna is built against Fornax4j 0.4.4, and its plugin runs in a Fornax4j 0.4.4 server or later (for 0.4.0 to 0.4.3,

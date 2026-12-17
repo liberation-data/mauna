@@ -19,7 +19,7 @@ class ReplyTest {
     private static final String OWN_WORDS = "can't load /srv/models/whisper.bin";
 
     @ParameterizedTest
-    @CsvSource({"NO_ROOM, 503", "NOT_LOADED, 503", "FAILED, 500"})
+    @CsvSource({"NO_ROOM, 503", "FAILED, 500"})
     void aFailureOnTheServersSideIsLoggedAndTheClientGetsAFixedReason(EngineException.Reason reason, int status) {
         EngineException e = new EngineException(reason, OWN_WORDS, null);
         List<LogRecord> logged = new ArrayList<>();
@@ -29,6 +29,20 @@ class ReplyTest {
         assertFalse(r.json().contains("/srv"), r.json());
         assertEquals(1, logged.size());
         assertSame(e, logged.get(0).getThrown());
+    }
+
+    /** A model not loaded: a 409, as a Fornax4j server answers it, in Mauna's words, and no error logged (mauna#29). */
+    @org.junit.jupiter.api.Test
+    void aModelNotLoadedIsA409InMaunasWords() {
+        EngineException e = new EngineException(EngineException.Reason.NOT_LOADED, OWN_WORDS, "model voxcpm2 isn't loaded", null);
+        List<LogRecord> logged = new ArrayList<>();
+        Reply r = logging(logged, () -> Reply.failure(e));
+        assertEquals(409, r.status());
+        var json = Reply.JSON.readTree(r.json());
+        assertEquals("MODEL_NOT_LOADED", json.get("err_code").asString());
+        assertEquals("model voxcpm2 isn't loaded", json.get("err_msg").asString());
+        assertFalse(r.json().contains("/srv"), r.json());
+        assertEquals(0, logged.size());
     }
 
     @ParameterizedTest

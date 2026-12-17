@@ -64,17 +64,19 @@ class ModelsRouteTest {
             JsonNode got = json(send(m, "GET", "/v1/models?include_outdated=true", null));
             assertEquals(Reply.JSON.readTree("""
                     {"stt": [
-                      {"name": "whisper", "canonical_name": "whisper", "architecture": "whisper"},
-                      {"name": "lfm-audio", "canonical_name": "lfm-audio", "architecture": "lfm-audio"}],
+                      {"name": "whisper", "canonical_name": "whisper", "architecture": "whisper", "metadata": {"loaded": true}},
+                      {"name": "lfm-audio", "canonical_name": "lfm-audio", "architecture": "lfm-audio",
+                       "metadata": {"loaded": true}}],
                      "tts": [
                       {"name": "af_heart", "canonical_name": "kokoro-af_heart", "architecture": "kokoro",
                        "languages": ["en-US"],
-                       "metadata": {"accent": "American", "display_name": "Heart", "tags": ["feminine"]}},
+                       "metadata": {"accent": "American", "display_name": "Heart", "tags": ["feminine"], "loaded": false}},
                       {"name": "bm_george", "canonical_name": "kokoro-bm_george", "architecture": "kokoro",
                        "languages": ["en-GB"],
-                       "metadata": {"accent": "British", "display_name": "George", "tags": ["masculine"]}},
-                      {"name": "amy", "canonical_name": "kokoro-amy", "architecture": "kokoro"},
-                      {"name": "lfm-audio", "canonical_name": "lfm-audio", "architecture": "lfm-audio"}]}
+                       "metadata": {"accent": "British", "display_name": "George", "tags": ["masculine"], "loaded": false}},
+                      {"name": "amy", "canonical_name": "kokoro-amy", "architecture": "kokoro", "metadata": {"loaded": false}},
+                      {"name": "lfm-audio", "canonical_name": "lfm-audio", "architecture": "lfm-audio",
+                       "metadata": {"loaded": true}}]}
                     """), got);
         }
     }
@@ -85,7 +87,7 @@ class ModelsRouteTest {
             // As sent, not as parsed: JSON equality doesn't see key order.
             String body = send(m, "GET", "/v1/models", null).body();
             assertTrue(body.contains(
-                    "\"metadata\":{\"accent\":\"American\",\"display_name\":\"Heart\",\"tags\":[\"feminine\"]}"), body);
+                    "\"metadata\":{\"accent\":\"American\",\"display_name\":\"Heart\",\"tags\":[\"feminine\"],\"loaded\":false}"), body);
         }
     }
 

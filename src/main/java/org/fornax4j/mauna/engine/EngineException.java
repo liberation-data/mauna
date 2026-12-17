@@ -17,7 +17,10 @@ public final class EngineException extends RuntimeException {
         BAD_REQUEST,
         /** No memory to load the model now. The same call may go through later. */
         NO_ROOM,
-        /** The engine loads models only when told to, and this one isn't loaded. */
+        /**
+         * The engine loads models only when told to, and this one isn't loaded. The client's to settle (another model,
+         * or one loaded first), so it is told in Mauna's words: the model, the memory it needs, how to load it.
+         */
         NOT_LOADED,
         /** The model or the server behind it failed. Not the request's fault. */
         FAILED,
@@ -48,21 +51,24 @@ public final class EngineException extends RuntimeException {
     public Reason reason() { return reason; }
 
     /**
-     * Whether the failure is on the server's side: a model or server that failed, no room, a model not loaded. Its
-     * message is written for the operator and may name files on this machine, so it goes to the log, not the client.
+     * Whether the failure is on the server's side: a model or server that failed, or no room. Its message is written
+     * for the operator and may name files on this machine, so it goes to the log, not the client.
      */
     public boolean serverSide() {
         return switch (reason) {
-            case NO_ROOM, NOT_LOADED, FAILED -> true;
-            case UNKNOWN_MODEL, BAD_REQUEST, UNSUPPORTED -> false;
+            case NO_ROOM, FAILED -> true;
+            case UNKNOWN_MODEL, BAD_REQUEST, UNSUPPORTED, NOT_LOADED -> false;
         };
     }
 
-    /** What the client is told: Mauna's words, for a failure that's the client's to fix; else a fixed reason. */
+    /**
+     * What the client is told: Mauna's words, for a failure that's the client's to fix or settle; else a fixed reason.
+     * A model not loaded that Mauna has no words for is told only that.
+     */
     public String clientMessage() {
         return switch (reason) {
             case NO_ROOM -> "no room for the model now; try again later";
-            case NOT_LOADED -> "the model isn't loaded; the server's log says why";
+            case NOT_LOADED -> clientText != null ? clientText : "the model isn't loaded; load it first";
             case FAILED -> "the model failed; the server's log says why";
             case UNKNOWN_MODEL, BAD_REQUEST, UNSUPPORTED -> clientText;
         };

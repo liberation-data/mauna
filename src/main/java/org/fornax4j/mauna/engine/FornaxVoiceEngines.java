@@ -161,13 +161,13 @@ public final class FornaxVoiceEngines implements VoiceEngines {
      * which {@code GET /v1/models} lists. Not Fornax4j's words: they are written for a developer, and may name a file
      * on the server (a model refused as it loaded, or a model named by its path).
      */
-    private record Asked(String unknown, String refused, String bad) {
+    private record Asked(String model, String unknown, String refused, String bad) {
 
         /**
          * Listing the models asks nothing of the client's, so a refusal there is none the client can fix: it is
          * {@code FAILED}, Fornax4j's words logged with it as the server's failure.
          */
-        static final Asked LISTING = new Asked(null, null, null);
+        static final Asked LISTING = new Asked(null, null, null, null);
 
         static Asked transcribing(String model) {
             return of(model, "transcribe", "its audio, sample rate and language");
@@ -176,9 +176,31 @@ public final class FornaxVoiceEngines implements VoiceEngines {
         static Asked speaking(String model) { return of(model, "speak", "its text, voice, speed and sample rate"); }
 
         private static Asked of(String model, String verb, String check) {
-            return new Asked("no model " + model + " here (GET /v1/models lists them)",
+            return new Asked(model, "no model " + model + " here (GET /v1/models lists them)",
                     "model " + model + " can't " + verb + " here (GET /v1/models lists the models that can)",
                     "model " + model + " refused the request; check " + check);
+        }
+
+        /**
+         * Bytes as Fornax4j says them, in GiB as its {@code --budget-gb} counts them: one decimal, none when whole. A
+         * size that would round to nothing is "under 0.1 GB", not "0 GB".
+         */
+        static String gb(long bytes) {
+            String s = String.format(java.util.Locale.ROOT, "%.1f", bytes / (double) (1L << 30));
+            if (s.equals("0.0")) return "under 0.1 GB";
+            return (s.endsWith(".0") ? s.substring(0, s.length() - 2) : s) + " GB";
+        }
+
+        /**
+         * What the client is told of a model not loaded: the model by the name it asked for (never Fornax4j's, which
+         * may be a path), the memory loading it takes where Fornax4j says, and how to load it; null for a listing.
+         */
+        String notLoaded(long sizeBytes) {
+            if (model == null) return null;
+            // the size last, as a clause of its own: a socket's close reason that can't hold it drops it whole
+            // (ProtocolSocket.fit), so a size is never cut short into another
+            return "model " + model + " isn't loaded: load it first (POST /v1/models/" + model + "/load)"
+                    + (sizeBytes > 0 ? "; it needs " + gb(sizeBytes) : "");
         }
     }
 
@@ -204,7 +226,7 @@ public final class FornaxVoiceEngines implements VoiceEngines {
         return switch (e) {
             case UnknownModelException u -> refusal(EngineException.Reason.UNKNOWN_MODEL, asked.unknown(), u);
             case NoRoomException n -> new EngineException(EngineException.Reason.NO_ROOM, n.getMessage(), n);
-            case NotLoadedException n -> new EngineException(EngineException.Reason.NOT_LOADED, n.getMessage(), n);
+            case NotLoadedException n -> notLoaded(asked, n);
             case ModelFailedException _, ServerFailedException _, ServerRefusedException _, ServerUnreachableException _,
                  UnexpectedReplyException _ -> new EngineException(EngineException.Reason.FAILED, e.getMessage(), e);
             // A model of another kind (a speech model named to transcribe): the name is wrong, not the audio.
@@ -213,6 +235,18 @@ public final class FornaxVoiceEngines implements VoiceEngines {
             case IllegalArgumentException r -> refusal(EngineException.Reason.BAD_REQUEST, asked.bad(), r);
             default -> e;
         };
+    }
+
+    /**
+     * A model not loaded, where models load only when told to: the client is told which, the memory it needs and how to
+     * load it, in Mauna's words ({@link Asked#notLoaded}); Fornax4j's, which may name a file, go to the log. Listing
+     * models asks for none, so there it is the server's failure.
+     */
+    private static EngineException notLoaded(Asked asked, NotLoadedException n) {
+        String told = asked.notLoaded(n.sizeBytes());
+        if (told == null) return new EngineException(EngineException.Reason.FAILED, n.getMessage(), n);
+        LOG.log(System.Logger.Level.INFO, "Fornax4j refused a request: {0}", n.getMessage());
+        return new EngineException(EngineException.Reason.NOT_LOADED, n.getMessage(), told, n);
     }
 
     /**
