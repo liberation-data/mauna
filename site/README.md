@@ -34,5 +34,6 @@ The footer's elements strip, Liberation Data's projects as the four elements of 
 copy of its one source, the Liberation Data site's `shared/elements-footer/`: the HTML between the page's
 `<!-- elements-footer` and `<!-- /elements-footer -->` comments, and its styles from the `/* elements-footer:` comment
 to `/* /elements-footer.css */`. Change it there, not here; its README says how to copy it again. The page sets only
-its colours, after the copied styles. The Pages workflow runs `scripts/check-elements-footer.sh`, which fails while the
-copy differs from the source on its `master` in the line, the links, the names or the marks.
+its colours, after the copied styles. The Pages workflow runs `scripts/check-elements-footer.sh`, which fails a pull
+request while the copy differs from the source on its `master` in the line, the links, the names or the marks; on a
+push it only warns, so the deploy goes ahead.

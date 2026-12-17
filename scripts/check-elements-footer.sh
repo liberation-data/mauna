@@ -1,18 +1,40 @@
 #!/usr/bin/env bash
 # elements-footer check: a site's copy of the elements strip says what the source says. Vendored from
-# liberation-data/liberation-data.github.io, shared/elements-footer/ at c482be6b3836db2b35f8003736fe473b77f91dc0; change it there, not here (README.md).
+# liberation-data/liberation-data.github.io, shared/elements-footer/ at f1e15b45ccbd3dfc891aa221f1a5e067dfed5940; change it there, not here (README.md).
 #
-#   check-elements-footer.sh <file> [<source>]
+#   check-elements-footer.sh [--ci] <file> [<source>]
 #
 # Compares the strip in <file>, from its <!-- elements-footer --> comment to <!-- /elements-footer -->, with the
 # source's elements-footer.html (a URL or a path; by default the one on liberation-data.github.io's master): the
 # sentence, its links with the words each is on, and each element's name, link and mark, in order. Colours and the
 # lit element may differ, so they aren't compared. check.mjs does the same in JavaScript; the two must agree.
+#
+# Exits 0 when the copy matches, 1 when it differs, 2 when it can't check. With --ci, as a site's workflow runs it, only
+# a copy that differs on a pull request fails (GITHUB_EVENT_NAME, set by GitHub Actions): anywhere else, and whenever it
+# can't check, it prints a GitHub warning and exits 0, so a change to the source or an outage never stops a deploy.
 set -euo pipefail
+
+# --ci, wherever it is among the arguments, runs the check itself as a child without it, then decides from its exit code.
+ci=0 args=()
+for arg; do
+    if [[ $arg == --ci ]]; then ci=1; else args+=("$arg"); fi
+done
+if ((ci)); then
+    status=0
+    "$BASH" "${BASH_SOURCE[0]}" ${args[@]+"${args[@]}"} || status=$?
+    if ((status == 0)) || { ((status == 1)) && [[ ${GITHUB_EVENT_NAME-} == pull_request ]]; }; then
+        exit "$status"
+    elif ((status == 1)); then
+        echo '::warning::Elements footer differs from the shared source at liberation-data.github.io master; re-copy it'
+    else
+        echo "::warning::Elements footer couldn't be checked against the shared source at liberation-data.github.io master"
+    fi
+    exit 0
+fi
 
 SOURCE=https://raw.githubusercontent.com/liberation-data/liberation-data.github.io/master/shared/elements-footer/elements-footer.html
 if (($# < 1)); then
-    echo 'usage: check-elements-footer.sh <file> [<source>]' >&2
+    echo 'usage: check-elements-footer.sh [--ci] <file> [<source>]' >&2
     exit 2
 fi
 file=$1
