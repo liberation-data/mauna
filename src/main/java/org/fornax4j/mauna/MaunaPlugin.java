@@ -7,8 +7,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -16,6 +18,7 @@ import java.util.logging.Logger;
 import java.util.logging.SimpleFormatter;
 import org.fornax4j.api.Fornax;
 import org.fornax4j.api.plugin.Admission;
+import org.fornax4j.api.plugin.AudioDecoder;
 import org.fornax4j.api.plugin.PluginAuth;
 import org.fornax4j.api.plugin.PluginContext;
 import org.fornax4j.api.plugin.PluginGuard;
@@ -62,12 +65,31 @@ public final class MaunaPlugin implements ServerPlugin {
             MaunaConfig config = config(ctx.config(), ctx.listenAddress(), System.getenv());
             Fornax fornax = ctx.fornax();
             Standalone.warnIfNoModels(fornax);
-            mauna = Mauna.start(config, FornaxVoiceEngines.of(fornax), keys(ctx.auth()), origins(ctx.guard()));
+            mauna = Mauna.start(config, FornaxVoiceEngines.of(fornax), keys(ctx.auth()), origins(ctx.guard()),
+                    decoder(ctx));
         } catch (IOException | RuntimeException | Error e) {
             startFailure = e;
             serverLog.remove();
             throw e;
         }
+    }
+
+    /**
+     * The server's audio decoder, for compressed uploads ({@link org.fornax4j.mauna.audio.HostAudio}), asked each time
+     * it is needed: a server that can't yet say whether it can decode gives none, and asks again next time. Asked once
+     * here too, so a server that can't decode says why in its log as Mauna starts, not at the first upload.
+     *
+     * @throws IllegalStateException in a Fornax4j server before 0.4.4, which has no decoder for plugins: Mauna 0.2.0
+     *                               runs there
+     */
+    static Supplier<Optional<AudioDecoder>> decoder(PluginContext ctx) {
+        try {
+            ctx.audioDecoder();
+        } catch (NoSuchMethodError | NoClassDefFoundError e) {
+            throw new IllegalStateException("this Mauna runs in a Fornax4j 0.4.4 server or later, and this server is "
+                    + "older: update it, or run Mauna 0.2.0 in it", e);
+        }
+        return ctx::audioDecoder;
     }
 
     /**

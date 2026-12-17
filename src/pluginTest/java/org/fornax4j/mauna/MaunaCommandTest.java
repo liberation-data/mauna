@@ -22,6 +22,8 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.fornax4j.api.Capability;
 import org.fornax4j.api.Speaker;
@@ -92,6 +94,40 @@ class MaunaCommandTest {
         String transcript = new String(heard.body());
         assertEquals(200, heard.statusCode(), transcript);
         assertTrue(transcript.contains("\"transcript\":\"" + StandInServer.HEARD + "\""), transcript);
+    }
+
+    /** Posts the fixture {@code name} to Mauna's {@code /v1/listen}, as it comes. */
+    private static HttpResponse<byte[]> listenTo(String maunaUrl, String name) throws Exception {
+        byte[] body;
+        try (var in = MaunaCommandTest.class.getResourceAsStream(name)) {
+            body = in.readAllBytes();
+        }
+        return PluginInServerTest.post(maunaUrl + "/v1/listen", null, "application/octet-stream", body);
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void compressedUploadsAreDecodedByTheServerMaunaRunsIn() throws Exception {
+        // 440 Hz tones Fornax4j's fornax-av tests decode too: a second of each, but half one of FLAC and μ-law
+        int port = freePort();
+        running = start(env("MAUNA_PORT", Integer.toString(port)));
+        String maunaUrl = "http://127.0.0.1:" + port;
+        Map<String, Double> seconds = Map.of("tone.ogg", 1.0, "tone.mp3", 1.0, "tone.webm", 1.0, "tone.flac", 0.5,
+                "tone-mulaw.wav", 0.5);
+        for (var e : seconds.entrySet()) {
+            HttpResponse<byte[]> r = listenTo(maunaUrl, e.getKey());
+            String body = new String(r.body());
+            assertEquals(200, r.statusCode(), e.getKey() + ": " + body);
+            assertTrue(body.contains("\"transcript\":\"" + StandInServer.HEARD.toLowerCase(java.util.Locale.ROOT)
+                    .replaceAll("[.,]", "") + "\""), body);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"duration\":([0-9.]+)").matcher(body);
+            assertTrue(m.find(), body);
+            assertEquals(e.getValue(), Double.parseDouble(m.group(1)), 0.06, e.getKey());
+        }
+        // AAC in MP4 the server's build doesn't read: a 415, as before
+        HttpResponse<byte[]> m4a = listenTo(maunaUrl, "tone.m4a");
+        assertEquals(415, m4a.statusCode(), new String(m4a.body()));
+        assertTrue(new String(m4a.body()).contains("MP4 audio isn't read"), new String(m4a.body()));
     }
 
     @Test

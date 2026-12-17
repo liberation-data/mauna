@@ -41,7 +41,7 @@ tasks.withType(JavaCompile).configureEach {
 
 // What the mauna command runs with besides its own jar: the Fornax4j server it embeds, with Mauna as its plugin
 // (EmbeddedServer), Fornax4j's hub, which downloads Mauna's models (ConfiguredModels), Fornax4j's engines for speech to text (Whisper; Qwen3-ASR through llama.cpp) and text to speech
-// (Kokoro), and the natives jar for this OS and GPU. Kept out of the test and plugin classpaths: a Fornax4j server
+// (Kokoro), and the natives jars for this OS and GPU, Fornax4j's and ffmpeg's. Kept out of the test and plugin classpaths: a Fornax4j server
 // brings its own, and tests and CI need no GPU. -Pmauna.natives=NAME picks another natives jar, to build a
 // distribution for another platform.
 configurations {
@@ -54,6 +54,10 @@ configurations {
 def slf4jJdk = 'org.slf4j:slf4j-jdk14:2.0.20'
 def nativesFor = System.getProperty('os.name').startsWith('Mac') ? 'macos-aarch64-metal' : 'linux-x86_64-vulkan'
 def natives = findProperty('mauna.natives') ?: nativesFor
+// ffmpeg's libraries for a natives jar's platform (its OS and CPU, without the GPU), which the embedded server decodes
+// compressed uploads with (HostAudio). Versioned apart from Fornax4j: the BOM names their version.
+def ffmpegFor = { String n -> n.split('-').take(2).join('-') }
+def ffmpeg = ffmpegFor(natives)
 
 dependencies {
     standalone platform("org.fornax4j:fornax-bom:${fornaxVersion}")
@@ -64,6 +68,7 @@ dependencies {
     standalone 'org.fornax4j:fornax-llama'
     standalone 'org.fornax4j:fornax-tts'
     standalone "org.fornax4j:fornax-natives-${natives}"
+    standalone "org.fornax4j:fornax-ffmpeg-${ffmpeg}"
     standalone slf4jJdk
     pluginExtras slf4jJdk
 
@@ -264,6 +269,10 @@ sourceSets {
 configurations { pluginTestImplementation.extendsFrom implementation }
 dependencies {
     pluginTestImplementation "org.fornax4j:fornax-server:${fornaxVersion}"
+    // ffmpeg's libraries for this machine, which the server decodes compressed uploads with, at the version the BOM
+    // names: their own, not Fornax4j's
+    pluginTestRuntimeOnly platform("org.fornax4j:fornax-bom:${fornaxVersion}")
+    pluginTestRuntimeOnly "org.fornax4j:fornax-ffmpeg-${ffmpegFor(nativesFor)}"
     pluginTestImplementation platform('org.junit:junit-bom:6.1.3')
     pluginTestImplementation 'org.junit.jupiter:junit-jupiter'
     pluginTestRuntimeOnly 'org.junit.platform:junit-platform-launcher'

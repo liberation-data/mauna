@@ -43,6 +43,10 @@
   download again on the same host, 30, 60 and 120 s apart, and says what Central answered. The release fetches them
   before the approval, so `publish` and `verify-central` download nothing after it (RELEASING.md)
   ([#12](https://github.com/liberation-data/mauna/issues/12)).
+- `POST /v1/listen` transcribes MP3, FLAC, and Opus or Vorbis in Ogg or WebM, and WAV holding μ-law or A-law,
+  decoded by the Fornax4j server Mauna runs in, on Linux (kernel 6.7 or later). Elsewhere, and over a remote server, they stay a 415. Mauna
+  is now built against Fornax4j 0.4.4, and its plugin runs in a 0.4.4 server or later
+  ([#1](https://github.com/liberation-data/mauna/issues/1)).
 - A live stream's summary in the log now says how the stream ended: by `CloseStream`, by the client closing (before or
   after `CloseStream`), as idle, or by a failure. A stream stopped before it finished also says how much of its audio
   came after its last final, so a stream with no finals explains itself

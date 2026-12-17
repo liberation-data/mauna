@@ -224,6 +224,47 @@ class MaunaPluginTest {
         assertTrue(mauna.getUseParentHandlers());
     }
 
+    /** A context whose {@code audioDecoder()} answers with {@code decoder}, or throws what it throws. */
+    private static org.fornax4j.api.plugin.PluginContext decoding(
+            java.util.function.Supplier<java.util.Optional<org.fornax4j.api.plugin.AudioDecoder>> decoder) {
+        return new org.fornax4j.api.plugin.PluginContext() {
+            @Override public org.fornax4j.api.Fornax fornax() { throw new AssertionError("not reached"); }
+            @Override public Map<String, String> config() { return Map.of(); }
+            @Override public System.Logger log() { return System.getLogger("plugin mauna"); }
+            @Override public PluginAuth auth() { return MaunaPluginTest.auth(true); }
+            @Override public InetSocketAddress listenAddress() { return LOOPBACK; }
+            @Override public PluginGuard guard() { throw new AssertionError("not reached"); }
+            @Override public java.util.Optional<org.fornax4j.api.plugin.AudioDecoder> audioDecoder() {
+                return decoder.get();
+            }
+        };
+    }
+
+    @Test
+    void theServersDecoderIsAskedAtStartSoItsLogSaysWhyNotThenEachTimeAfter() {
+        java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+        var decoder = org.fornax4j.mauna.audio.FakeAudioDecoder.silence();
+        var found = MaunaPlugin.decoder(decoding(() -> {
+            asked.incrementAndGet();
+            return java.util.Optional.of(decoder);
+        }));
+        assertEquals(1, asked.get());
+        assertEquals(java.util.Optional.of(decoder), found.get());
+        assertEquals(java.util.Optional.of(decoder), found.get());
+        assertEquals(3, asked.get());
+    }
+
+    @Test
+    void aServerBefore044HasNoDecoderToAskAndIsRefusedSayingWhatRuns() {
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> MaunaPlugin.decoder(decoding(() -> { throw new NoSuchMethodError("audioDecoder"); })));
+        assertTrue(e.getMessage().contains("Fornax4j 0.4.4 server or later") && e.getMessage().contains("Mauna 0.2.0"),
+                e.getMessage());
+        assertThrows(IllegalStateException.class, () -> MaunaPlugin.decoder(decoding(() -> {
+            throw new NoClassDefFoundError("org/fornax4j/api/plugin/AudioDecoder");
+        })));
+    }
+
     @Test
     void levelsMapAsTheyMean() {
         assertEquals(System.Logger.Level.ERROR, MaunaPlugin.ServerLog.level(Level.SEVERE));

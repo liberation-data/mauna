@@ -61,4 +61,5 @@ Known differences:
 - **The voice list** has no `metadata.display_name` or `accent` yet (#70), so a picker that builds names from them
   shows the model's name for every voice.
 - **`smart_format`** punctuates and paragraphs; Deepgram's number, date and currency formatting isn't done.
-- **Pre-recorded audio** in WebM, MP3 or Ogg is refused with a 415: send WAV or raw `linear16`.
+- **Pre-recorded audio** in MP3, FLAC, Ogg or WebM is decoded on Linux (kernel 6.7 or later). On macOS or Windows, or over a remote
+  Fornax4j server, it is a 415: send WAV or raw `linear16` there. MP4/M4A and AAC are a 415 everywhere.

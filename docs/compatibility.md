@@ -24,7 +24,9 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram or OpenAI
 - **Tokens:** a short-lived token from `POST /v1/auth/grant`.
 
 **Pre-recorded transcription: `POST /v1/listen`.**
-- **The body** is the audio: a WAV file, or raw `linear16` with `encoding`, `sample_rate` and `channels`. Other formats (MP3, FLAC, Opus or Vorbis in Ogg, WebM, MP4/M4A, AAC, AIFF) are recognised and refused with a 415 that says what is read. So is a WAV holding anything but PCM or float (μ-law, A-law and MP3 are named), and an `encoding` other than `linear16`. Deepgram's SDKs raise their base API error for a 415, not their bad-request one: catch the base class.
+- **The body** is the audio: a WAV file, or raw `linear16` with `encoding`, `sample_rate` and `channels`.
+- **Compressed audio** (MP3, FLAC, and Opus or Vorbis in Ogg or WebM), and a WAV holding μ-law or A-law, is decoded by the Fornax4j server Mauna runs in: the one `mauna` embeds, or the `fornax server` it is a plugin of. The server decodes in a confined worker process, on Linux with Landlock (kernel 6.7 or later). An hour of audio at most; a longer one is a 413.
+- **Elsewhere these are a 415**, as is any format Mauna recognises but doesn't read (MP4/M4A, AAC, AIFF), and an `encoding` other than `linear16`. Elsewhere means on macOS or Windows, on Linux before kernel 6.7, or with `mauna` over a remote server (`FORNAX_SERVER`). The 415 says what is read. Deepgram's SDKs raise their base API error for a 415, not their bad-request one: catch the base class.
 - **Parameters:** `model`, `language`, `detect_language`, `punctuate`, `smart_format`, `paragraphs` and `replace`.
 - **`language`** goes to a model that takes one. A model that detects the language itself gets none, rather than refusing a request that names one out of habit.
 - **No `language`** means English, as it does for Deepgram's models, when the request names a Deepgram model (`model=nova-3`) or none: the local model is asked for `en` rather than left to detect, which can hear English as another language. A local model named by its id keeps its own default, which is to detect. `detect_language=true` and `language=multi` detect. The answer names `detected_language` only when `detect_language=true` asked for it, as Deepgram's does. The listen socket does the same.
@@ -148,7 +150,6 @@ Times in `audio_start_ms` and `audio_end_ms` are milliseconds of audio sent, wha
 
 | What | Issue |
 |---|---|
-| Compressed audio for pre-recorded transcription (MP3, Opus, FLAC) | #54 |
 | Realtime speech to speech: conversations and responses | #2 |
 
 ## Not planned
