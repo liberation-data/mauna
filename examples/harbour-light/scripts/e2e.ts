@@ -5,6 +5,8 @@
 // file, timed as the dry run times them. Exits 1, saying why, if anything is off:
 //
 // - a guest line heard other than as the script (or AS_HEARD) has it;
+// - a cut-in not cutting her off after the suite's price or as she asks for another card, or the answer to "on file?"
+//   cutting her off; other than four replies from her, or an error shown;
 // - the booking: not two nights from a Friday in the Presidential Suite with all four extras, declined at $11,300;
 // - the call not ended by the goodbye;
 // - with TIMING=1 (only on a GPU no other job is using): her first audio more than 3.0 s after the guest's speech
@@ -160,7 +162,7 @@ async function render(): Promise<void> {
 }
 
 /** Whether a guest line was heard as the script has it, or as AS_HEARD allows. */
-function heardAsWritten(line: number, heard: string): boolean {
+export function heardAsWritten(line: number, heard: string): boolean {
     return [SCRIPT[line], AS_HEARD[line]].some((s) => s !== undefined && words(s) === words(heard))
 }
 

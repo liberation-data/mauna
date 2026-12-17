@@ -138,10 +138,10 @@ npm run e2e             # the whole call, spoken, with no browser: MAUNA_URL, FO
 `npm run e2e` runs the call end to end against a running Mauna and Fornax4j server, with no browser: the app's own
 session and voice, with Mauna's speak played on a clock rather than speakers, and the guest's five lines played into
 Mauna's listen socket in real time from `e2e/guest-1.wav` to `guest-5.wav` (Kokoro's `am_michael`; `RENDER=1 npm run
-e2e` makes them again). The guest cuts in and answers as in the dry run. It fails if a line isn't heard as written, the
-card isn't declined at $11,300 with all four extras, the goodbye doesn't end the call, or her finished replies aren't
-heard back word for word; with `TIMING=1`, also if her first audio comes more than 3.0 s after the guest stops (3.5 s
-for the charge). See the top of `scripts/e2e.ts`.
+e2e` makes them again). The guest cuts in and answers as in the dry run. It fails if a line isn't heard as written, a
+cut-in or the answer doesn't land as in the dry run, the card isn't declined at $11,300 with all four extras, the
+goodbye doesn't end the call, or her finished replies aren't heard back word for word; with `TIMING=1`, also if her
+first audio comes more than 3.0 s after the guest stops (3.5 s for the charge). See the top of `scripts/e2e.ts`.
 
 ## Optional: cues for a recording
 

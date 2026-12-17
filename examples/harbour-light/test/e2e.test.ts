@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { ClockPlayback, readWav, wav, words } from '../scripts/e2e.ts'
+import { ClockPlayback, heardAsWritten, readWav, wav, words } from '../scripts/e2e.ts'
 
 describe('the e2e run', () => {
     it('compares words as speech recognition writes them', () => {
         expect(words("Hi! I’d like a nice room for Friday, please.")).toBe("hi i'd like a nice room for friday please")
         expect(words('That comes to $11,300.')).toBe(words('That comes to $11300'))
         expect(words('Two nights')).not.toBe(words('Three nights'))
+    })
+
+    it('takes a guest line as the script or AS_HEARD has it, by the same line', () => {
+        expect(heardAsWritten(0, "Hi! I'd like a nice room for Friday, please. Two nights.")).toBe(true)
+        expect(heardAsWritten(3, 'Yes, uh, please.')).toBe(true)
+        expect(heardAsWritten(2, 'Yes, uh, please.')).toBe(false)
+        expect(heardAsWritten(4, 'K, thanks.')).toBe(false)
     })
 
     it('reads back the WAV it writes', () => {
