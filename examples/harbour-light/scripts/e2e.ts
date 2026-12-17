@@ -55,7 +55,7 @@ const TIMING = process.env.TIMING === '1'
  * - tool: a reply that calls a tool first (looking up the rooms, pricing the stay), from the guest's speech ending:
  *   4.0 s, 3.33 s measured plus 20%. Making these faster is #45, an improvement, not this run's to enforce.
  * - charge: the reply after the card is charged, from the end of the typing sound's least time: the app plays it for
- *   at least PROCESSING_MS (1.5 s) on purpose, as she puts the card through: 3.5 s (about 2.9 s measured).
+ *   at least PROCESSING_MS (1.5 s) on purpose, as she puts the card through: 3.5 s, met (0.2 s measured).
  */
 export const LIMITS = { plain: 3000, tool: 4000, charge: 3500 } as const
 /** The kind of each of her four replies, in the script's order. */
