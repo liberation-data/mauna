@@ -10,6 +10,7 @@ export type CueName =
     | 'speech-ended'
     | 'piece-started'
     | 'price'
+    | 'on-file'
     | 'another'
     | 'booking'
     | 'processing-started'

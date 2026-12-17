@@ -5,7 +5,7 @@ import { DECLINE_LINE } from '../src/prompts.ts'
 import { cueLine, cueSink } from '../src/cues.ts'
 import type { CueName } from '../src/cues.ts'
 import { runReply, updateBooking } from '../src/reply.ts'
-import { anotherAt, Session, suitePriceAt } from '../src/session.ts'
+import { anotherAt, onFileAt, Session, suitePriceAt } from '../src/session.ts'
 import type { Ear, EarHandlers, Listening, Voice, VoiceHandlers } from '../src/session.ts'
 
 const TODAY = new Date(2026, 11, 17)
@@ -95,6 +95,11 @@ class FakeVoice implements Voice {
     stop() {
         this.stops++
         return this.said.slice(0, this.started)
+    }
+    /** What is left of a written reply to play, as a test sets it. */
+    remaining: number | null = null
+    remainingMs() {
+        return this.remaining
     }
     /** The next piece starts playing, at `at`. */
     play(at: number) {
@@ -326,6 +331,59 @@ describe('cutting in', () => {
         ear.hear('Hi')
         await tick()
         expect(chat.requests.at(-1)!.tool_choice).toBe('required')
+    })
+})
+
+describe('answering as she finishes', () => {
+    /** She asks to charge the card on file; the guest taps with `left` ms of her reply still to play. */
+    async function askAndTap(left: number | null, ended = true) {
+        const s = setup()
+        s.session.tap()
+        await tick()
+        s.ear.hear('All the extras, please.')
+        await tick()
+        s.chat.text('Lovely, that’s $11,300. Shall I put that on the card we have on file?')
+        if (ended) s.chat.open.close()
+        await tick()
+        await tick()
+        s.voice.play(1000)
+        // Still being written, the question isn't a whole piece yet.
+        if (ended) s.voice.play(2000)
+        s.voice.remaining = left
+        s.session.tap()
+        return s
+    }
+
+    it('cues the question as it starts playing, with where "file" ends', async () => {
+        const piece = 'Shall I put that on the card we have on file?'
+        expect(onFileAt(piece)).toBeCloseTo(44 / 45)
+        expect(onFileAt('Lovely.')).toBeNull()
+        const { cues } = await askAndTap(null)
+        expect(cues.filter((c) => c.cue === 'on-file')).toEqual([{ cue: 'on-file', detail: { piece, endsAt: 44 / 45 } }])
+    })
+
+    it('answers her, and doesn’t cut her off, with no more than the end of her last word left to play', async () => {
+        const { voice, cues, session } = await askAndTap(250)
+        // She is left to finish; the reply was heard whole.
+        expect(voice.stops).toBe(0)
+        expect(session.current.phase).toBe('listening')
+        expect(session.current.turns.at(-1)).toEqual({ who: 'desk', text: 'Lovely, that’s $11,300. Shall I put that on the card we have on file?', cutOff: false })
+        expect(cues.filter((c) => c.cue === 'speech-ended')).toEqual([{ cue: 'speech-ended', detail: { interrupted: false } }])
+        // Her last audio ending later changes nothing.
+        voice.handlers!.onFinished()
+        expect(session.current.phase).toBe('listening')
+    })
+
+    it('cuts in with more of her reply left to play', async () => {
+        const { voice, session } = await askAndTap(400)
+        expect(voice.stops).toBe(1)
+        expect(session.current.turns.at(-1)).toMatchObject({ who: 'desk', cutOff: true })
+    })
+
+    it('cuts in while her reply is still being written, however little audio is left', async () => {
+        const { voice, session } = await askAndTap(null, false)
+        expect(voice.stops).toBe(1)
+        expect(session.current.turns.at(-1)).toMatchObject({ who: 'desk', cutOff: true })
     })
 })
 
@@ -597,7 +655,8 @@ describe('the card on file', () => {
         expect(session.current.booking.nights).toBe(3)
     })
 
-    it('waits for the earlier lines to be read before she answers, so she charges what was asked', async () => {
+    /** The extras line is still being read for the card when the guest says yes. */
+    async function yesWhileRead(priceFirst = false) {
         const s = setup()
         let release = () => {}
         s.chat.held = new Promise<void>((resolve) => (release = resolve))
@@ -617,42 +676,75 @@ describe('the card on file', () => {
         s.ear.hear('Yes.')
         await tick()
         await tick()
-        // The card is still being read: she hasn't been asked for a reply.
-        expect(replies(s.chat)).toBe(1)
-        s.chat.held = null
-        release()
-        await tick()
-        await tick()
+        // She is asked for her reply at once: only a charge waits for the card.
         expect(replies(s.chat)).toBe(2)
-        const asked = s.chat.requests.filter((r) => !r.response_format).at(-1)!
-        expect(asked.messages.find((m) => m.role === 'system' && m.content?.startsWith('The booking card so far'))?.content).toContain('"add_ons":["limousine","champagne","rose-petals","string-quartet"]')
-    })
-
-    it('waits for nothing if the guest moves on while the card is read', async () => {
-        const s = setup()
-        let release = () => {}
-        s.chat.held = new Promise<void>((resolve) => (release = resolve))
-        s.session.tap()
-        await tick()
-        s.ear.hear('Hello.')
-        await tick()
-        s.chat.text('Hello.')
+        if (priceFirst) {
+            // She prices it first: a tool round of its own.
+            s.chat.open.push({ kind: 'tool_calls', calls: [{ id: 'p', type: 'function', function: { name: 'price_stay', arguments: JSON.stringify({ room: 'presidential', nights: 2, add_ons: [] }) } }] })
+            s.chat.open.close()
+            await tick()
+            await tick()
+        }
+        // Shown the card as it was, she charges only what it had.
+        s.chat.open.push({ kind: 'tool_calls', calls: [charging('c', { ...STAY, add_ons: [] })] })
         s.chat.open.close()
         await tick()
         await tick()
-        s.voice.play(1)
-        s.voice.handlers!.onFinished()
+        return { ...s, release: () => ((s.chat.held = null), release()) }
+    }
+
+    it('answers at once while an earlier line is read, and the charge waits for it, then takes the card as it has it', async () => {
+        const s = await yesWhileRead()
+        // The charge waits: nothing is answered or charged while the line is read.
+        expect(replies(s.chat)).toBe(2)
+        expect(s.session['charged']).toBeNull()
+        expect(s.keyboard.playing).toBe(false)
+        s.release()
+        for (let i = 0; i < 4; i++) await tick()
+        // The card changed as it waited: refused, with the card as it now is.
+        const answer = s.chat.requests.filter((r) => !r.response_format).at(-1)!.messages.at(-1)!
+        expect(answer).toMatchObject({ role: 'tool', tool_call_id: 'c' })
+        expect(JSON.parse(answer.content!)).toEqual({
+            status: 'refused',
+            error: 'Nothing was charged: the booking card has changed. The booking card so far: {"check_in":"2026-12-18","nights":2,"guests":2,"room":"presidential","add_ons":["limousine","champagne","rose-petals","string-quartet"]}. Call again with the stay as it has it.',
+        })
+        expect(s.session['charged']).toBeNull()
+        // She charges again, from the card: the whole stay.
+        s.chat.open.push({ kind: 'tool_calls', calls: [charging('d', STAY)] })
+        s.chat.open.close()
+        await tick()
+        await tick()
+        expect(s.chat.requests.filter((r) => !r.response_format).at(-1)!.messages.at(-1)).toMatchObject({ tool_call_id: 'd', content: '{"status":"declined","total":"$11,300"}' })
+        expect(s.session.current.booking).toEqual({ ...CHARGED, payment: 'none' })
+        expect(s.keyboard.playing).toBe(true)
+    })
+
+    it('lets her charge again after a refusal for a changed card, even in her last tool round', async () => {
+        const s = await yesWhileRead(true)
+        s.release()
+        for (let i = 0; i < 4; i++) await tick()
+        // Refused in her second round, the last she had: she is still offered the tools.
+        const third = s.chat.requests.filter((r) => !r.response_format).at(-1)!
+        expect(third.messages.at(-1)).toMatchObject({ tool_call_id: 'c' })
+        expect(third.tools).toBeDefined()
+        s.chat.open.push({ kind: 'tool_calls', calls: [charging('d', STAY)] })
+        s.chat.open.close()
+        await tick()
+        await tick()
+        expect(s.chat.requests.filter((r) => !r.response_format).at(-1)!.messages.at(-1)).toMatchObject({ tool_call_id: 'd', content: '{"status":"declined","total":"$11,300"}' })
+        expect(s.session.current.booking).toEqual({ ...CHARGED, payment: 'none' })
+    })
+
+    it('charges nothing if the guest cuts in while the charge waits, and the card still gets the read', async () => {
+        const s = await yesWhileRead()
         s.session.tap()
-        await tick()
-        s.ear.hear('A room, please.')
-        await tick()
-        s.session.reset()
-        s.chat.held = null
-        release()
-        await tick()
-        await tick()
-        expect(replies(s.chat)).toBe(1)
-        expect(s.session.current.phase).toBe('idle')
+        s.release()
+        for (let i = 0; i < 4; i++) await tick()
+        expect(s.session['charged']).toBeNull()
+        expect(s.keyboard.playing).toBe(false)
+        expect(s.session.current.booking).toMatchObject({ roomId: 'presidential', addOnIds: EXTRAS, payment: 'none' })
+        // The waiting charge was never answered.
+        expect(s.chat.requests.filter((r) => !r.response_format)).toHaveLength(2)
     })
 
     it('refuses a charge with a field missing, tells her no total, and leaves the card to the booking reader', async () => {

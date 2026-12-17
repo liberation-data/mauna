@@ -111,6 +111,11 @@ export function answerTo(result: Charge): string {
     return JSON.stringify({ status: 'refused', error: `Nothing was charged: the charge needs ${result.missing.map((f) => NEEDS[f] ?? f).join(', ')}.` })
 }
 
+/** Refused: the card changed (an earlier line's read landed) after she was shown it. She charges again from it. */
+export function changedCardAnswer(card: Booking): string {
+    return JSON.stringify({ status: 'refused', error: `Nothing was charged: the booking card has changed. ${cardNote(card)}. Call again with the stay as it has it.` })
+}
+
 /** The booking card as she is shown it, to charge the stay with: the fields the charge takes. */
 export function cardNote(card: Booking): string {
     const d = card.checkIn

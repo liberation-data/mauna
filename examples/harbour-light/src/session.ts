@@ -50,6 +50,8 @@ export interface Voice extends PieceSink {
     begin(handlers: VoiceHandlers): void
     /** Stops at once, giving the pieces that had started playing. */
     stop(): string[]
+    /** Once the reply is written and all its audio is in: how much is left to play, in ms. Otherwise null. */
+    remainingMs(): number | null
 }
 
 /** `ended`: the guest said goodbye after the card on file was declined; only Start over goes on from there. */
@@ -86,6 +88,9 @@ export interface SessionDeps {
 
 /** The least time the keyboard plays for a charge, so it reads as her putting it through. */
 export const PROCESSING_MS = 1500
+
+/** A tap with no more than this left of her reply to play answers it, rather than cutting in. */
+export const REPLY_TAIL_MS = 300
 
 const INITIAL: SessionState = { phase: 'idle', turns: [], partial: '', writing: '', booking: EMPTY_BOOKING, error: null, latencies: [], checking: false, processing: false }
 
@@ -130,8 +135,16 @@ export class Session {
             case 'listening':
                 this.listening?.finish()
                 break
+            case 'speaking': {
+                // Her reply is all but over (what is left is the end of its last word, or the quiet after it): the
+                // guest answers it, and it was heard whole. Left to play out; any sooner, the guest cuts in.
+                const left = this.deps.voice.remainingMs()
+                if (left !== null && left <= REPLY_TAIL_MS) this.settle(null)
+                else this.interrupt()
+                void this.listen()
+                break
+            }
             case 'thinking':
-            case 'speaking':
                 this.interrupt()
                 void this.listen()
                 break
@@ -202,16 +215,11 @@ export class Session {
         const lookUpFirst = !this.conversation.hasLookedUp()
         this.conversation.guest(text)
         // The card follows the guest's words, so it is updated from the conversation up to them, once the reply is
-        // written or cut off: the one chat model then isn't asked for both at once.
+        // written or cut off: the reply comes first. (An earlier line's read may still be running as it is written.)
         const heardSoFar = this.conversation.turns().slice()
         this.set({ phase: 'thinking', partial: '', writing: '', turns: heardSoFar })
         // Once the card on file is declined, the guest may hang up: a goodbye then ends the call, with no reply.
         if (this.state.booking.payment === 'declined' && (await this.hangsUp(conversation, heardSoFar, turn))) return
-        // She answers from the card as the earlier lines have it: a charge takes what the guest asked for.
-        if (!this.charged) {
-            await this.bookingQueue
-            if (turn !== this.turn || conversation !== this.conversation) return
-        }
         const reply: Reply = { toolMessages: [], pieces: [], text: '' }
         const abort = new AbortController()
         // After a charge, what she says waits for the keyboard to have played its least time.
@@ -240,6 +248,8 @@ export class Session {
                 if (price !== null) this.cue('price', { piece, endsAt: price })
                 const another = anotherAt(piece)
                 if (another !== null) this.cue('another', { piece, endsAt: another })
+                const onFile = onFileAt(piece)
+                if (onFile !== null) this.cue('on-file', { piece, endsAt: onFile })
             },
             onFinished: () => {
                 if (this.reply?.reply !== reply) return
@@ -261,6 +271,13 @@ export class Session {
                     if (this.reply?.reply === reply) this.set({ writing })
                 },
                 card: () => this.state.booking,
+                // A charge takes the card as the earlier lines have it: it waits for their reads, and only it does.
+                cardSettled: async () => {
+                    for (let queue = this.bookingQueue; ; queue = this.bookingQueue) {
+                        await queue
+                        if (queue === this.bookingQueue) return
+                    }
+                },
                 today: this.deps.today?.(),
                 // The card becomes the stay she charged at once, before she says it, and stays so.
                 onCharge: (booking) => {
@@ -408,4 +425,13 @@ export function suitePriceAt(piece: string): number | null {
 export function anotherAt(piece: string): number | null {
     const found = piece.search(/\banother card\b/i)
     return found < 0 ? null : (found + 3) / piece.length
+}
+
+/**
+ * Where "file", ending her question "…on the card we have on file?", ends in a piece, as a share of the piece's
+ * characters (0 to 1), or null if the piece doesn't ask it. The cue carries it so a recording can answer as she asks.
+ */
+export function onFileAt(piece: string): number | null {
+    const found = piece.search(/\bon file\b/i)
+    return found < 0 ? null : (found + 'on file'.length) / piece.length
 }

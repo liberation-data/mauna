@@ -114,6 +114,11 @@ export class MaunaVoice implements Voice {
         return heard
     }
 
+    remainingMs(): number | null {
+        if (!this.ended || this.waiting.length > 0 || !this.playback) return null
+        return Math.max(0, (this.lastEndsAt - this.playback.currentTime) * 1000)
+    }
+
     private open(): Promise<SpeakSocket> {
         if (this.socket) return this.socket
         this.socket = (async () => {

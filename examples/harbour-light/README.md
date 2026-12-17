@@ -22,7 +22,8 @@ screen.
 
 - **Tap to talk, tap to cut in.** Tap Talk and speak; a pause ends your turn (Mauna's endpointing), or tap Finish.
   While she speaks, tap Cut in: she stops at once, and the app keeps what you heard. "I'll take it!", said over her
-  offer of the suite, takes the suite.
+  offer of the suite, takes the suite. A tap as her last word ends (under 0.3 s of her reply left to play) answers
+  her: she isn't cut off.
 - **Totals from the app, not the model.** Asked for the extras, she prices the stay with a tool, `price_stay`, which
   works the total out from the catalogue, and asks to put it on the card on file. The booking card fills in with the
   extras from your words.
@@ -136,14 +137,16 @@ VITE_CUES=1 CUES_FILE=/tmp/harbour-cues.jsonl npm run dev
 Each line has a `cue` and `t`, the time in ms since the epoch: `listening-started`, `listening-stopped` (with the
 text heard and when the speech ended), `speech-started` (with its latency), `piece-started` (each sentence as it
 starts playing), `price` (when the sentence quoting the Presidential Suite's price starts playing, with `endsAt`,
-where in it the price ends, as a share of its text), `another` (when the sentence asking for another card starts
+where in it the price ends, as a share of its text), `on-file` (when the sentence asking to put it on the card on
+file starts playing, with `endsAt`, where its "file" ends), `another` (when the sentence asking for another card starts
 playing, with `endsAt`, where its "ano" ends), `speech-ended` (`interrupted` if cut off), `booking`,
 `processing-started` and `processing-ended` (the typing sound), `declined` (when the card shows Declined, with the
 total) and `call-ended`.
 
 `npm run dry-run` uses them: it plays five recorded lines into the app as its microphone in a headless Chromium at
-phone size (drawn at twice its size, so the clip is 780 x 1688), cuts in just as she says the suite's price and
-again as she asks for another card, and writes an MP4 of the screen with both voices. A beat after the call ends,
+phone size (drawn at twice its size, so the clip is 780 x 1688), cuts in just as she says the suite's price,
+answers "Yes, please." half a second after she asks to put it on the card on file, cuts in again as she asks for
+another card, and writes an MP4 of the screen with both voices. A beat after the call ends,
 it shows an end card. See the top of `scripts/dry-run.ts` for its settings.
 
 ## Licence

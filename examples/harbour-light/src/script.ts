@@ -4,16 +4,18 @@ export const SCRIPT: readonly string[] = [
     "Hi! I'd like a nice room for Friday, please. Two nights.",
     "I'll take it!",
     'And add all the extras. I want this to be a really nice stay.',
-    'Yes.',
+    'Yes, please.',
     'K, thanks, bye!',
 ]
 
 /**
  * Each line as speech recognition may write it, where that differs from the script: the card is to read the same from
- * either. (Whisper wrote the extras line with a small "and", and the card once lost the limousine over it.)
+ * either, and she is to answer either the same (the rehearsal's AS_HEARD=1). (Whisper wrote the extras line with a small "and", and the card once lost the limousine over it.)
  */
 export const AS_HEARD: Readonly<Record<number, string>> = {
     2: 'and add all the extras. I want this to be a really nice stay.',
+    // The nervous take: Whisper keeps its "uh".
+    3: 'yes uh please',
 }
 
 /** Two nights in the Presidential Suite and all four extras: $11,300. */

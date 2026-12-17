@@ -3,6 +3,9 @@
 // turn, what was checked, and how long the model took; exits 1 if any run went off script.
 //
 //   FORNAX_URL=http://127.0.0.1:54154 CHAT_MODEL=qwen3-4b RUNS=5 node scripts/rehearse.ts
+//
+// With AS_HEARD=1, the guest's lines are as speech recognition wrote them in a recording (AS_HEARD in src/script.ts),
+// where that differs from the script.
 
 import { EMPTY_BOOKING, total } from '../src/booking.ts'
 import type { Booking } from '../src/booking.ts'
@@ -29,13 +32,14 @@ async function rehearse(run: number): Promise<boolean> {
     const checks: Check[] = []
     const check = (ok: boolean, what: string) => checks.push({ ok, what })
     for (let line = 0; line < SCRIPT.length; line++) {
-        conversation.guest(SCRIPT[line])
+        const guest = process.env.AS_HEARD === '1' ? (AS_HEARD[line] ?? SCRIPT[line]) : SCRIPT[line]
+        conversation.guest(guest)
         // As in the app, the card is updated from the conversation up to the guest's words.
         const heardSoFar = conversation.turns().slice()
         if (line === SCRIPT.length - 1) {
             // The last line cuts in on her asking for another card: the app hangs up if it says goodbye, with no reply.
             const said = (await readBooking(chat, heardSoFar, booking, today)).line
-            console.log(`  [${run}.${line + 1}] guest: ${SCRIPT[line]}\n        the line: ${said}`)
+            console.log(`  [${run}.${line + 1}] guest: ${guest}\n        the line: ${said}`)
             check(said === 'says goodbye', `line ${line + 1}: a goodbye, which ends the call (read as ${said})`)
             continue
         }
@@ -101,7 +105,7 @@ async function rehearse(run: number): Promise<boolean> {
         if (charged && reply.charged) booking = { ...reply.charged, payment: 'declined' }
         else booking = await updateBooking(chat, heardSoFar, booking, today)
         const kept = performance.now() - before
-        console.log(`  [${run}.${line + 1}] guest: ${SCRIPT[line]}`)
+        console.log(`  [${run}.${line + 1}] guest: ${guest}`)
         console.log(`        desk (${reply.toolMessages.length ? 'looked up, ' : ''}first piece ${ms(firstPiece)}, all ${ms(written)}): ${reply.text}`)
         console.log(`        card (${ms(kept)}): ${JSON.stringify({ ...booking, checkIn: booking.checkIn?.toDateString() })}`)
         if (line === 0) check(booking.nights === 2 && booking.checkIn?.getDay() === 5, 'card: Friday, two nights')

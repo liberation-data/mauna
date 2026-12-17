@@ -5,7 +5,7 @@ import { applyUpdate, BOOKING_SCHEMA } from './booking.ts'
 import type { Booking, BookingUpdate, LineKind } from './booking.ts'
 import { CATALOGUE_TOOL, lookUpCatalogue } from './catalogue.ts'
 import type { ChatClient, ChatMessage, ToolCall } from './chat.ts'
-import { answerTo, cardNote, charge, CHARGE_TOOL, PRICE_TOOL, priceStay } from './payment.ts'
+import { answerTo, cardNote, changedCardAnswer, charge, CHARGE_TOOL, PRICE_TOOL, priceStay } from './payment.ts'
 import { describeBooking, BOOKING_PROMPT } from './prompts.ts'
 import { transcript } from './conversation.ts'
 import type { Turn } from './conversation.ts'
@@ -52,6 +52,11 @@ export async function runReply(
          * declines again, as it was charged, whatever she charges; so does a second charge in the same reply.
          */
         card?: () => Booking
+        /**
+         * Resolves once the earlier lines have been read for the card. A charge waits for it, nothing else does: if the
+         * card changed while it waited, the charge is refused with the card as it now is, and she charges again.
+         */
+        cardSettled?: () => Promise<void>
         /** The day dates are resolved from. By default, today. */
         today?: Date
         /** The card on file was charged: the booking card as charged. */
@@ -67,6 +72,8 @@ export async function runReply(
         reply.pieces.push(words)
         sink.say(words)
     }
+    // A charge refused for a card that changed as it waited is no fault of hers: it doesn't use up her rounds.
+    let rounds = MAX_TOOL_ROUNDS
     for (let round = 0; ; round++) {
         // The card goes just before the guest's latest line, which stays last.
         const card = options.card?.()
@@ -76,7 +83,7 @@ export async function runReply(
         let calls: readonly ToolCall[] = []
         // Until the catalogue is in the history, the first round must look it up, so no price is made up.
         const choice = round === 0 && options.lookUpFirst ? ('required' as const) : ('auto' as const)
-        const tools = round < MAX_TOOL_ROUNDS ? { tools: [CATALOGUE_TOOL, PRICE_TOOL, CHARGE_TOOL], tool_choice: choice } : {}
+        const tools = round < rounds ? { tools: [CATALOGUE_TOOL, PRICE_TOOL, CHARGE_TOOL], tool_choice: choice } : {}
         const request = { messages: [...messages.slice(0, -1), ...note, ...messages.slice(-1), ...reply.toolMessages], ...tools, max_tokens: 400, temperature: 0.3 }
         for await (const event of chat.stream(request, options.signal)) {
             if (event.kind === 'tool_calls') {
@@ -93,15 +100,25 @@ export async function runReply(
         const rest = segmenter.flush()
         if (rest) say(rest)
         // A model that calls a tool it was no longer offered is not answered: that would go on for ever.
-        if (calls.length === 0 || round >= MAX_TOOL_ROUNDS) {
+        if (calls.length === 0 || round >= rounds) {
             sink.end()
             return reply
         }
         reply.toolMessages.push({ role: 'assistant', content: written || null, tool_calls: calls })
         for (const call of calls) {
             if (call.function.name === CHARGE_TOOL.function.name) {
+                if (!reply.charged && options.cardSettled) {
+                    await options.cardSettled()
+                    options.signal?.throwIfAborted()
+                }
                 const now = options.card?.()
                 const charged = now?.payment === 'declined' ? now : reply.charged
+                if (!charged && card && now && cardNote(now) !== cardNote(card)) {
+                    reply.refused = (reply.refused ?? 0) + 1
+                    reply.toolMessages.push({ role: 'tool', tool_call_id: call.id, content: changedCardAnswer(now) })
+                    rounds = Math.max(rounds, round + 2)
+                    continue
+                }
                 const result = charged ? { card: charged } : charge(call.function.arguments, options.today ?? new Date())
                 if ('card' in result) {
                     reply.charged = result.card

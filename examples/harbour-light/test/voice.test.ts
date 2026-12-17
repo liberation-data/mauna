@@ -114,6 +114,29 @@ describe('the voice', () => {
         expect(playback.played).toEqual([[1, 2], [3]])
     })
 
+    it('tells how much of a written reply is left to play, once all its audio is in', async () => {
+        const { voice, playback, handlers } = setup()
+        voice.begin(handlers)
+        voice.say('Shall I put that on the card we have on file?')
+        // Still being written.
+        expect(voice.remainingMs()).toBeNull()
+        voice.end()
+        await settle()
+        // Written, but its audio isn't all in.
+        expect(voice.remainingMs()).toBeNull()
+        const socket = sockets[0]
+        socket.audio(...new Array(2400).fill(1))
+        await vi.waitFor(() => expect(playback.played).toHaveLength(1))
+        expect(voice.remainingMs()).toBeNull()
+        socket.flushed()
+        // 0.1 s of audio, from 50 ms ahead: it ends at 100.15 s.
+        await vi.waitFor(() => expect(voice.remainingMs()).toBeCloseTo(150))
+        playback.currentTime = 100.1
+        expect(voice.remainingMs()).toBeCloseTo(50)
+        playback.currentTime = 100.3
+        expect(voice.remainingMs()).toBe(0)
+    })
+
     it('stops at once, giving what had started, and drops what comes until Mauna says Cleared', async () => {
         const { voice, playback, events, handlers } = setup()
         voice.begin(handlers)

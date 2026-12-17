@@ -51,12 +51,17 @@ const END_CARD = ['Mauna + Fornax4j:', 'speech, voice and reasoning, all on this
 const BEAT_MS = 1000
 const END_CARD_MS = 3000
 
+/** When the guest answers her question as she finishes it: the line starts this long after her last word. */
+const ANSWER_AFTER_MS = Number(process.env.ANSWER_AFTER_MS || 500)
+
 /**
- * Where the guest cuts in, by the line it is before: on the cue for the piece she is saying, after the word matched,
- * or after `part` of it ("ano" is three letters of the seven in "another").
+ * Where the guest comes in on her, by the line it is before: on the cue for the piece she is saying, after the word
+ * matched, or after `part` of it ("ano" is three letters of the seven in "another"). A cut-in stops her; an answer
+ * comes as she finishes her question, a natural reply's beat after it, and must not cut her off.
  */
-const CUT_INS: Record<number, { readonly cue: string; readonly word: RegExp; readonly part: number; readonly what: string }> = {
+const CUT_INS: Record<number, { readonly cue: string; readonly word: RegExp; readonly part: number; readonly what: string; readonly answer?: boolean }> = {
     1: { cue: 'price', word: /^\$?4,?800/, part: 1, what: 'the price' },
+    3: { cue: 'on-file', word: /^file/i, part: 1, what: '"file?"', answer: true },
     4: { cue: 'another', word: /^another/i, part: 3 / 7, what: '"ano"' },
 }
 
@@ -238,7 +243,7 @@ for (let i = 0; i < LINES.length; i++) {
         // Cut in as she says the word: the guest's line starts just after it.
         const on = await cue(cutIn.cue, timings.at(-1)?.ended ?? 0, 90000)
         const said = await wordSaid(String(on.piece), cutIn.word, cutIn.part, Number(on.endsAt))
-        const at = on.t + said.ms + CUT_IN_AFTER_MS - LINE_LEAD_MS
+        const at = on.t + said.ms + (cutIn.answer ? ANSWER_AFTER_MS : CUT_IN_AFTER_MS) - LINE_LEAD_MS
         await page.waitForTimeout(Math.max(0, at - Date.now()))
         cutIns.push({ line: i + 1, what: cutIn.what, said: on.t + said.ms, by: said.by, tapped: Date.now() })
     }
@@ -249,7 +254,13 @@ for (let i = 0; i < LINES.length; i++) {
     if (cutIn) {
         const c = cutIns[cutIns.length - 1]
         c.lineStarted = spoken.started
-        console.log(`line ${i + 1} cuts in: ${c.what} said (${c.by}), tap ${Math.round(c.tapped - c.said)} ms after it, the line ${Math.round(spoken.started - c.said)} ms after it`)
+        console.log(`line ${i + 1} ${cutIn.answer ? 'answers' : 'cuts in'}: ${c.what} said (${c.by}), tap ${Math.round(c.tapped - c.said)} ms after it, the line ${Math.round(spoken.started - c.said)} ms after it`)
+        if (cutIn.answer) {
+            // Her question was heard whole: the answer didn't cut her off.
+            const asked = cues().findLast((e) => e.cue === cutIn.cue)!.t
+            const ended = cues().find((e) => e.cue === 'speech-ended' && e.t > asked)
+            if (ended?.interrupted !== false) throw new Error(`line ${i + 1} cut her off instead of answering her`)
+        }
     }
     if (i === LINES.length - 1) break
     const started = await cue('speech-started', spoken.ended, 60000).catch(() => null)
