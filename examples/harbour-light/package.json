@@ -10,7 +10,8 @@
         "test": "vitest run",
         "typecheck": "tsc --noEmit",
         "rehearse": "node scripts/rehearse.ts",
-        "dry-run": "node scripts/dry-run.ts"
+        "dry-run": "node scripts/dry-run.ts",
+        "e2e": "node scripts/e2e.ts"
     },
     "dependencies": {
         "@deepgram/sdk": "5.22.0",
