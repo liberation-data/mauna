@@ -2,7 +2,7 @@
 // charged by the night; an add-on once for the stay. Names and prices only: she quotes them, and describes nothing.
 
 export type RoomId = 'garden' | 'harbour-view' | 'presidential'
-export type AddOnId = 'limousine' | 'champagne' | 'rose-petals' | 'string-quartet' | 'helicopter'
+export type AddOnId = 'limousine' | 'champagne' | 'rose-petals' | 'string-quartet'
 
 export interface Room {
     readonly id: RoomId
@@ -24,11 +24,10 @@ export const ROOMS: readonly Room[] = [
 ]
 
 export const ADD_ONS: readonly AddOn[] = [
-    { id: 'limousine', name: 'Limousine pickup', price: 1200 },
-    { id: 'champagne', name: 'Champagne on arrival', price: 650 },
-    { id: 'rose-petals', name: 'Rose petals', price: 380 },
-    { id: 'string-quartet', name: 'String quartet', price: 2400 },
-    { id: 'helicopter', name: 'Helicopter transfer', price: 3900 },
+    { id: 'limousine', name: 'Limousine pickup', price: 650 },
+    { id: 'champagne', name: 'Champagne on arrival', price: 350 },
+    { id: 'rose-petals', name: 'Rose petals', price: 200 },
+    { id: 'string-quartet', name: 'String quartet', price: 500 },
 ]
 
 export const ROOM_IDS = ROOMS.map((r) => r.id)

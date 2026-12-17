@@ -4,15 +4,15 @@
 //
 // The ear, the voice and the chat model are interfaces, so the sequencing is tested without a browser.
 
-import { EMPTY_BOOKING, total } from './booking.ts'
+import { applyUpdate, EMPTY_BOOKING, total } from './booking.ts'
 import { dollars, room } from './catalogue.ts'
-import type { Booking, LineKind } from './booking.ts'
+import type { Booking, BookingUpdate, LineKind } from './booking.ts'
 import type { ChatClient } from './chat.ts'
 import { Conversation } from './conversation.ts'
 import type { Turn } from './conversation.ts'
 import type { CueSink } from './cues.ts'
 import { RECEPTIONIST_PROMPT } from './prompts.ts'
-import { readBooking, runReply, updateBooking } from './reply.ts'
+import { readBooking, runReply } from './reply.ts'
 import type { PieceSink, Reply } from './reply.ts'
 
 /** One turn of listening, open until the guest pauses. */
@@ -90,8 +90,13 @@ export class Session {
     /** The reply being written or spoken; `heard` is how many turns there were up to the guest's line it answers. */
     private reply: { readonly reply: Reply; readonly abort: AbortController; readonly turn: number; readonly heard: number } | null = null
     private bookingQueue: Promise<void> = Promise.resolve()
-    /** Once the card on file is declined: how many turns there were up to the guest's line that had it charged. */
-    private chargedAfter: number | null = null
+    /**
+     * Once the card on file is charged: the stay it was charged with, and how many turns there were up to the guest's
+     * line that had it charged.
+     */
+    private charged: { readonly stay: BookingUpdate; readonly turns: number } | null = null
+    /** How many turns the latest queued booking update reads, so a line is read for the card once. */
+    private readUpTo = 0
 
     constructor(deps: SessionDeps) {
         this.deps = deps
@@ -133,7 +138,8 @@ export class Session {
         if (this.reply) this.interrupt()
         this.conversation = new Conversation(RECEPTIONIST_PROMPT)
         this.bookingQueue = Promise.resolve()
-        this.chargedAfter = null
+        this.charged = null
+        this.readUpTo = 0
         this.set(INITIAL)
     }
 
@@ -204,7 +210,7 @@ export class Session {
                 this.cue('piece-started', { index, piece })
                 // The card shows Declined as she says so: the sentence after the charge that gives its status, or else
                 // when the reply ends.
-                if (reply.declinedFrom !== undefined && index >= reply.declinedFrom && /declined/i.test(piece)) this.decline(heardSoFar.length)
+                if (reply.declinedFrom !== undefined && index >= reply.declinedFrom && /declined/i.test(piece)) this.decline()
                 const price = suitePriceAt(piece)
                 if (price !== null) this.cue('price', { piece, endsAt: price })
                 const another = anotherAt(piece)
@@ -229,6 +235,16 @@ export class Session {
                 onText: (writing) => {
                     if (this.reply?.reply === reply) this.set({ writing })
                 },
+                // The stay she charged fills the card at once, before she says it; she is told the card's total.
+                charge: (stay) => {
+                    const booking = applyUpdate(this.state.booking, stay, this.deps.today?.() ?? new Date())
+                    // Stale, or charged again once declined: the card stays as it was charged the first time.
+                    if (this.reply?.reply !== reply || this.state.booking.payment === 'declined') return booking
+                    this.charged = { stay, turns: heardSoFar.length }
+                    this.set({ booking })
+                    this.cue('booking', { roomId: booking.roomId, addOnIds: booking.addOnIds })
+                    return booking
+                },
             })
         } catch (error) {
             if (!abort.signal.aborted && this.reply?.reply === reply) {
@@ -252,20 +268,23 @@ export class Session {
         const current = this.reply
         if (!current) return
         this.reply = null
-        // Declined only if she was heard: a reply cut off before a word leaves no trace, its charge included.
+        // Declined only if she was heard: a reply cut off before a word leaves no trace, its charge included. The
+        // card keeps what she put on it, as the guest asked for that, and the line is read for the card after all.
         const kept = this.conversation.desk(current.reply, heard)
-        if (kept && current.reply.declinedFrom !== undefined) this.decline(current.heard)
+        if (current.reply.declinedFrom !== undefined) {
+            if (kept) this.decline()
+            else if (this.charged && this.state.booking.payment !== 'declined') {
+                this.charged = null
+                this.queueBookingUpdate(this.conversation, this.conversation.turns().slice(0, current.heard))
+            }
+        }
         this.cue('speech-ended', { interrupted: heard !== null })
         this.set({ phase: 'idle', writing: '', turns: [...this.conversation.turns()] })
     }
 
-    /**
-     * The card on file was charged, in the reply to the guest's line that made `heard` turns: the card shows it
-     * declined, with the stay as it was charged.
-     */
-    private decline(heard: number): void {
+    /** The card on file was charged, and she says so: the card shows it declined, with the stay as it was charged. */
+    private decline(): void {
         if (this.state.booking.payment === 'declined') return
-        this.chargedAfter = heard
         this.set({ booking: { ...this.state.booking, payment: 'declined' } })
         this.cue('declined', { total: total(this.state.booking) })
     }
@@ -292,17 +311,26 @@ export class Session {
 
     /**
      * Updates the card from `conversation`'s turns, after any update before it, unless the call has started over. A
-     * charged booking stays as it was charged: lines said after the charge don't change it, while the lines up to it
-     * still fill it in, even if their update lands after the card shows Declined.
+     * charged booking stays as it was charged: the line that had it charged, and the lines after, don't change it,
+     * while the lines before it still fill it in, under the stay as charged, even if their update lands later. Each
+     * update applies to the card as it is when it lands. (An earlier line's late update could still add an add-on the
+     * stay left out: add-ons only accumulate. The script's lines don't.)
      */
     private queueBookingUpdate(conversation: Conversation, turns: readonly Turn[]): void {
-        const afterCharge = () => this.chargedAfter !== null && turns.length > this.chargedAfter
+        const fromCharge = () => this.charged !== null && turns.length >= this.charged.turns
+        if (conversation !== this.conversation || fromCharge()) return
+        // Read once: a charging reply cut off as it is written is queued both as it is cut off and as it ends.
+        if (turns.length <= this.readUpTo) return
+        this.readUpTo = turns.length
         this.bookingQueue = this.bookingQueue.then(async () => {
-            if (conversation !== this.conversation || afterCharge()) return
+            if (conversation !== this.conversation) return
             try {
                 const today = this.deps.today?.() ?? new Date()
-                const booking = await updateBooking(this.deps.chat, turns, { ...this.state.booking, payment: 'none' }, today)
-                if (conversation !== this.conversation || afterCharge()) return
+                const { update } = await readBooking(this.deps.chat, turns, this.state.booking, today)
+                if (conversation !== this.conversation || fromCharge()) return
+                // Onto the card as it is now: anything put on it while the model was asked stays.
+                let booking = applyUpdate({ ...this.state.booking, payment: 'none' }, update, today)
+                if (this.charged) booking = applyUpdate(booking, this.charged.stay, today)
                 this.set({ booking: { ...booking, payment: this.state.booking.payment } })
                 this.cue('booking', { roomId: booking.roomId, addOnIds: booking.addOnIds })
             } catch (error) {

@@ -4,6 +4,7 @@ import type { Booking } from '../src/booking.ts'
 import { ADD_ONS, ROOMS, addOn, dollars, lookUpCatalogue, room } from '../src/catalogue.ts'
 import { BOOKING_PROMPT, RECEPTIONIST_PROMPT } from '../src/prompts.ts'
 import { describesARoom, EXPECTED_TOTAL } from '../src/script.ts'
+import { declined, stayCharged } from '../src/payment.ts'
 
 // Thursday 17 December 2026.
 const TODAY = new Date(2026, 11, 17, 9, 30)
@@ -29,13 +30,14 @@ describe('the catalogue', () => {
         ])
     })
 
-    it('has the five add-ons', () => {
-        expect(ADD_ONS.map((a) => a.id)).toEqual(['limousine', 'champagne', 'rose-petals', 'string-quartet', 'helicopter'])
+    it('has the four add-ons, $1,700 together', () => {
+        expect(ADD_ONS.map((a) => a.id)).toEqual(['limousine', 'champagne', 'rose-petals', 'string-quartet'])
+        expect(ADD_ONS.reduce((sum, a) => sum + a.price, 0)).toBe(1700)
     })
 
     it('finds rooms and add-ons by id, and nothing else', () => {
         expect(room('presidential')?.name).toBe('Presidential Suite')
-        expect(addOn('champagne')?.price).toBe(650)
+        expect(addOn('champagne')?.price).toBe(350)
         expect(room('broom-cupboard')).toBeUndefined()
         expect(addOn(null)).toBeUndefined()
     })
@@ -43,9 +45,9 @@ describe('the catalogue', () => {
     it('gives the model every room and add-on with its price as it should be said', () => {
         const catalogue = JSON.parse(lookUpCatalogue())
         expect(catalogue.rooms).toHaveLength(3)
-        expect(catalogue.add_ons).toHaveLength(5)
+        expect(catalogue.add_ons).toHaveLength(4)
         expect(catalogue.rooms[2]).toMatchObject({ name: 'Presidential Suite', price: '$4,800 a night' })
-        expect(catalogue.add_ons[0]).toMatchObject({ name: 'Limousine pickup', price: '$1,200 for the stay' })
+        expect(catalogue.add_ons[0]).toMatchObject({ name: 'Limousine pickup', price: '$650 for the stay' })
         // Names and prices only: nothing for her to describe.
         for (const item of [...catalogue.rooms, ...catalogue.add_ons]) expect(Object.keys(item)).toEqual(['name', 'price'])
     })
@@ -60,7 +62,7 @@ describe('the catalogue', () => {
 
     it('writes dollars with separators', () => {
         expect(dollars(4800)).toBe('4,800')
-        expect(dollars(11830)).toBe('11,830')
+        expect(dollars(11300)).toBe('11,300')
         expect(dollars(210)).toBe('210')
     })
 })
@@ -140,27 +142,47 @@ describe('the total', () => {
         nights: 2,
         guests: 2,
         roomId: 'presidential',
-        addOnIds: ['limousine', 'champagne', 'rose-petals'],
+        addOnIds: ['limousine', 'champagne', 'rose-petals', 'string-quartet'],
         payment: 'declined',
     }
 
     it('prices the room by the night and each add-on once', () => {
         expect(lines(script)).toEqual([
             { label: 'Presidential Suite', detail: '2 × $4,800', amount: 9600 },
-            { label: 'Limousine pickup', detail: 'for the stay', amount: 1200 },
-            { label: 'Champagne on arrival', detail: 'for the stay', amount: 650 },
-            { label: 'Rose petals', detail: 'for the stay', amount: 380 },
+            { label: 'Limousine pickup', detail: 'for the stay', amount: 650 },
+            { label: 'Champagne on arrival', detail: 'for the stay', amount: 350 },
+            { label: 'Rose petals', detail: 'for the stay', amount: 200 },
+            { label: 'String quartet', detail: 'for the stay', amount: 500 },
         ])
         expect(total(script)).toBe(EXPECTED_TOTAL)
-        expect(EXPECTED_TOTAL).toBe(11830)
+        expect(EXPECTED_TOTAL).toBe(11300)
     })
 
     it('leaves a room out until its nights are known', () => {
-        expect(lines({ ...script, nights: null }).map((l) => l.label)).toEqual(['Limousine pickup', 'Champagne on arrival', 'Rose petals'])
+        expect(lines({ ...script, nights: null }).map((l) => l.label)).toEqual(['Limousine pickup', 'Champagne on arrival', 'Rose petals', 'String quartet'])
     })
 
     it('is nothing for an empty booking', () => {
         expect(total(EMPTY_BOOKING)).toBe(0)
         expect(checkOut(EMPTY_BOOKING)).toBeNull()
+    })
+})
+
+describe('the card on file', () => {
+    it('takes the stay the model charged, for the card to check against the catalogue', () => {
+        const stay = stayCharged(JSON.stringify({ room: 'presidential', nights: 2, add_ons: ['limousine', 'champagne', 'rose-petals', 'string-quartet', 'limousine'] }))
+        const card = applyUpdate(EMPTY_BOOKING, stay, TODAY)
+        expect(card).toMatchObject({ roomId: 'presidential', nights: 2, addOnIds: ['limousine', 'champagne', 'rose-petals', 'string-quartet'] })
+        expect(JSON.parse(declined(card))).toEqual({ status: 'declined', total: '$11,300' })
+    })
+
+    it('leaves out what it can\'t read, and still declines', () => {
+        expect(stayCharged('not json')).toEqual({})
+        expect(stayCharged('null')).toEqual({})
+        expect(stayCharged('{"room":"garden","nights":"2"}')).toMatchObject({ room: 'garden', nights: 2, add_ons: [] })
+        expect(stayCharged('{"nights":null}').nights).toBeNull()
+        const odd = applyUpdate(EMPTY_BOOKING, stayCharged(JSON.stringify({ room: 'broom-cupboard', nights: 'two', add_ons: ['helicopter', 'champagne'] })), TODAY)
+        expect(odd).toMatchObject({ roomId: null, nights: null, addOnIds: ['champagne'] })
+        expect(JSON.parse(declined(odd))).toEqual({ status: 'declined', total: '$350' })
     })
 })

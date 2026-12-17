@@ -7,12 +7,13 @@ the voice go through Deepgram's own JavaScript SDK (`@deepgram/sdk`), pointed at
 
 The rooms are plain and believable: the Garden Room at $210 a night and the Harbour View Room at $280. The
 receptionist gives names and prices, nothing more, and always ends her list with the Presidential Suite, at $4,800 a
-night, as a joke she expects you to turn down. Take it, and add the limousine, the champagne and the rose petals, and
-watch the total climb. Then say to book it: she puts it through on the card on file, and it is declined.
+night, as a joke she expects you to turn down. Take it, and ask for all the extras: she adds the limousine pickup,
+the champagne, the rose petals and the string quartet, gives the total, and puts it through on the card on file. It
+is declined.
 
 **[Watch the demo](https://liberation-data.com/mauna/)**
 
-<img src="docs/declined.png" width="390" alt="The Harbour Light at phone size: the booking card, Declined, with the Presidential Suite for two nights, the limousine pickup, champagne and rose petals, $11,830 in all, above the end of the conversation and Call ended">
+<img src="docs/declined.png" width="390" alt="The Harbour Light at phone size: the booking card, Declined, with the Presidential Suite for two nights and all four extras, $11,300 in all, above the end of the conversation and Call ended">
 
 It is built on [Desk](https://www.npmjs.com/package/@liberation-data/desk)'s phone layout: one window filling the
 screen.
@@ -22,8 +23,9 @@ screen.
 - **Tap to talk, tap to cut in.** Tap Talk and speak; a pause ends your turn (Mauna's endpointing), or tap Finish.
   While she speaks, tap Cut in: she stops at once, and the app keeps what you heard. "I'll take it!", said over her
   offer of the suite, takes the suite.
-- **The card on file.** Asked to book, the model charges the card on file, a tool that always declines; it is made
-  up, with no card or processor behind it. The card shows Declined as she says so. Said after that, a goodbye ends
+- **The card on file.** Asked for the extras, the model charges the stay to the card on file, a tool that gives the
+  total, worked out by the app, and always declines; it is made up, with no card or processor behind it. The card
+  fills in with what was charged, and shows Declined as she says so. Said after that, a goodbye ends
   the call: the app reads the line, and if it says goodbye, shows Call ended and sends no reply.
 - **Streaming all the way.** Each sentence of the reply is sent to be spoken as soon as it is written, so she starts
   talking while the model is still writing the rest.
@@ -128,7 +130,7 @@ where in it the price ends, as a share of its text), `another` (when the sentenc
 playing, with `endsAt`, where its "ano" ends), `speech-ended` (`interrupted` if cut off), `booking`, `declined` (when
 the card shows Declined, with the total) and `call-ended`.
 
-`npm run dry-run` uses them: it plays six recorded lines into the app as its microphone in a headless Chromium at
+`npm run dry-run` uses them: it plays four recorded lines into the app as its microphone in a headless Chromium at
 phone size (drawn at twice its size, so the clip is 780 x 1688), cuts in just as she says the suite's price and
 again as she asks for another card, and writes an MP4 of the screen with both voices. A beat after the call ends,
 it shows an end card. See the top of `scripts/dry-run.ts` for its settings.

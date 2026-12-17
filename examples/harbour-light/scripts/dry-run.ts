@@ -1,4 +1,4 @@
-// A dry run of the demo with no one at the microphone: a headless Chromium at phone size plays the guest's six
+// A dry run of the demo with no one at the microphone: a headless Chromium at phone size plays the guest's four
 // lines into the app as its microphone, records the screen and everything said (both voices), and muxes them into
 // an MP4. Timed by the app's cues, it cuts in as she says the Presidential Suite's price, and again as she asks for
 // another card; once the call has ended it holds a beat, then shows an end card.
@@ -6,7 +6,7 @@
 // Start the server (README), then the app with cues on, then this:
 //
 //   VITE_CUES=1 CUES_FILE=/tmp/harbour-cues.jsonl npm run dev
-//   CUES_FILE=/tmp/harbour-cues.jsonl LINES=1.wav,2.wav,3.wav,4.wav,5.wav,6.wav OUT=/tmp/dry-run.mp4 \
+//   CUES_FILE=/tmp/harbour-cues.jsonl LINES=1.wav,2.wav,3.wav,4.wav OUT=/tmp/dry-run.mp4 \
 //     CHROMIUM=/path/to/chrome npm run dry-run
 //
 // LINES are the guest's lines, in the script's order, as WAV files. COLOR_SCHEME is light (default) or dark. SPEED
@@ -48,7 +48,7 @@ const END_CARD_MS = 3000
  */
 const CUT_INS: Record<number, { readonly cue: string; readonly word: RegExp; readonly part: number; readonly what: string }> = {
     1: { cue: 'price', word: /^\$?4,?800/, part: 1, what: 'the price' },
-    5: { cue: 'another', word: /^another/i, part: 3 / 7, what: '"ano"' },
+    3: { cue: 'another', word: /^another/i, part: 3 / 7, what: '"ano"' },
 }
 
 function required(name: string): string {
@@ -57,7 +57,7 @@ function required(name: string): string {
     return value
 }
 
-if (LINES.length !== 6) throw new Error('LINES needs the six lines, in order')
+if (LINES.length !== 4) throw new Error('LINES needs the four lines, in order')
 mkdirSync(WORK, { recursive: true })
 writeFileSync(CUES_FILE, '')
 

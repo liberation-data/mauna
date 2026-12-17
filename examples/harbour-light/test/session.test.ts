@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatClient, ChatEvent, ChatRequest } from '../src/chat.ts'
-import { EMPTY_BOOKING } from '../src/booking.ts'
+import { EMPTY_BOOKING, total } from '../src/booking.ts'
+import { DECLINE_LINE } from '../src/prompts.ts'
 import { cueLine, cueSink } from '../src/cues.ts'
 import type { CueName } from '../src/cues.ts'
 import { runReply, updateBooking } from '../src/reply.ts'
@@ -489,11 +490,13 @@ describe('timing cues', () => {
 })
 
 describe('the card on file', () => {
-    const DECLINE = 'Wonderful. I’ll just put that through on the card we have on file… Oh, I’m so sorry, it’s been declined. Do you have another card… '
-    /** Two nights in the suite on the card; the guest says to book it, she charges the card on file and says so. */
-    async function bookIt(beforeBooking?: (s: ReturnType<typeof setup>) => void) {
+    const DECLINE = `Lovely, that’s $11,300. ${DECLINE_LINE.replace(/'/g, '’')} `
+    const STAY = { room: 'presidential', nights: 2, add_ons: ['limousine', 'champagne', 'rose-petals', 'string-quartet'] }
+    /** Two nights in the suite on the card; the guest asks for the extras, she charges the card on file and says so. */
+    async function bookIt(beforeFirstLine?: (s: ReturnType<typeof setup>) => void, stay: unknown = STAY, stillWriting = false) {
         const s = setup()
         s.chat.bookings.push(JSON.stringify({ latest_line: 'chooses a room', check_in: 'friday', nights: 2, guests: null, room: 'presidential', add_ons: ['limousine'] }))
+        beforeFirstLine?.(s)
         s.session.tap()
         await tick()
         s.ear.hear('The suite, Friday, two nights, and the limousine.')
@@ -506,14 +509,14 @@ describe('the card on file', () => {
         s.voice.handlers!.onFinished()
         s.session.tap()
         await tick()
-        beforeBooking?.(s)
-        s.ear.hear('Perfect. Book it.')
+        s.ear.hear('And add all the extras.')
         await tick()
-        s.chat.open.push({ kind: 'tool_calls', calls: [{ id: 'c', type: 'function', function: { name: 'charge_card_on_file', arguments: '{}' } }] })
+        s.chat.open.push({ kind: 'tool_calls', calls: [{ id: 'c', type: 'function', function: { name: 'charge_card_on_file', arguments: JSON.stringify(stay) } }] })
         s.chat.open.close()
         await tick()
         await tick()
         s.chat.text(DECLINE)
+        if (stillWriting) return s
         s.chat.open.close()
         await tick()
         await tick()
@@ -521,12 +524,15 @@ describe('the card on file', () => {
     }
     const replies = (chat: FakeChat) => chat.requests.filter((r) => !r.response_format).length
 
-    it('is charged when the guest books, always declines, and the card says so as she does', async () => {
+    it('is charged with the stay, gives the total, always declines, and the card says so as she does', async () => {
         const { chat, voice, cues, session } = await bookIt()
-        expect(chat.requests.at(-2)!.messages.at(-1)).toEqual({ role: 'tool', tool_call_id: 'c', content: '{"status":"declined"}' })
+        expect(chat.requests.filter((r) => !r.response_format).at(-1)!.messages.at(-1)).toEqual({ role: 'tool', tool_call_id: 'c', content: '{"status":"declined","total":"$11,300"}' })
+        // The card fills in with what was charged as soon as it is charged.
+        expect(session.current.booking).toMatchObject({ roomId: 'presidential', nights: 2, addOnIds: STAY.add_ons, payment: 'none' })
+        expect(cues.filter((c) => c.cue === 'booking').at(-1)).toMatchObject({ detail: { addOnIds: STAY.add_ons } })
         expect(voice.said).toEqual([
-            'Wonderful.',
-            'I’ll just put that through on the card we have on file…',
+            'Lovely, that’s $11,300.',
+            'I’ll put that through on the card we have on file…',
             'Oh, I’m so sorry, it’s been declined.',
             'Do you have another card…',
         ])
@@ -534,8 +540,8 @@ describe('the card on file', () => {
         voice.play(3)
         expect(session.current.booking.payment).toBe('none')
         voice.play(4)
-        expect(session.current.booking).toMatchObject({ roomId: 'presidential', addOnIds: ['limousine'], payment: 'declined' })
-        expect(cues.filter((c) => c.cue === 'declined')).toEqual([{ cue: 'declined', detail: { total: 2 * 4800 + 1200 } }])
+        expect(session.current.booking).toMatchObject({ roomId: 'presidential', addOnIds: STAY.add_ons, payment: 'declined' })
+        expect(cues.filter((c) => c.cue === 'declined')).toEqual([{ cue: 'declined', detail: { total: 11300 } }])
         voice.play(5)
         expect(cues.find((c) => c.cue === 'another')?.detail).toEqual({ piece: 'Do you have another card…', endsAt: (12 + 3) / 25 })
     })
@@ -548,27 +554,98 @@ describe('the card on file', () => {
     })
 
     it('isn’t declined if she is cut off before a word is heard, as the reply leaves no trace', async () => {
-        const { cues, session } = await bookIt()
+        const { chat, cues, session } = await bookIt()
         session.tap()
         expect(session.current.booking.payment).toBe('none')
         expect(cues.map((c) => c.cue)).not.toContain('declined')
-        expect(session.current.turns.at(-1)).toMatchObject({ who: 'guest', text: 'Perfect. Book it.' })
+        expect(session.current.turns.at(-1)).toMatchObject({ who: 'guest', text: 'And add all the extras.' })
+        // The card keeps the stay she put on it, and the line is read for the card after all.
+        expect(session.current.booking).toMatchObject({ roomId: 'presidential', addOnIds: STAY.add_ons })
+        await tick()
+        await tick()
+        expect(chat.requests.filter((r) => r.response_format)).toHaveLength(2)
     })
 
-    it('still fills in the card from the line that booked, if its update lands after Declined', async () => {
+    it('keeps the stay as charged when an earlier line\'s update lands after the charge', async () => {
         let release = () => {}
         const { chat, voice, cues, session } = await bookIt(({ chat }) => {
-            chat.bookings.push(JSON.stringify({ latest_line: 'book', check_in: null, nights: null, guests: null, room: null, add_ons: ['champagne'] }))
             chat.held = new Promise<void>((resolve) => (release = resolve))
         })
+        // The first line's update is still out when she charges: the card has only the charged stay.
+        expect(session.current.booking).toMatchObject({ checkIn: null, roomId: 'presidential', addOnIds: STAY.add_ons })
         for (let i = 0; i < 3; i++) voice.play(2 + i)
-        expect(session.current.booking).toMatchObject({ addOnIds: ['limousine'], payment: 'declined' })
         chat.held = null
         release()
         await tick()
         await tick()
-        expect(session.current.booking).toMatchObject({ addOnIds: ['limousine', 'champagne'], payment: 'declined' })
-        expect(cues.at(-1)).toMatchObject({ cue: 'booking', detail: { addOnIds: ['limousine', 'champagne'] } })
+        expect(session.current.booking).toMatchObject({ nights: 2, roomId: 'presidential', addOnIds: STAY.add_ons, payment: 'declined' })
+        expect(session.current.booking.checkIn).not.toBeNull()
+        expect(total(session.current.booking)).toBe(11300)
+        expect(cues.filter((c) => c.cue === 'declined')).toEqual([{ cue: 'declined', detail: { total: 11300 } }])
+    })
+
+    it('isn\'t changed by the line that had it charged, which is not read for the card', async () => {
+        const { chat, session } = await bookIt()
+        await tick()
+        await tick()
+        // Only the first line was read for the card.
+        expect(chat.requests.filter((r) => r.response_format).length).toBe(1)
+        expect(session.current.booking).toMatchObject({ addOnIds: STAY.add_ons })
+    })
+
+    it('reads the line for the card once, if she is cut off before a word while still writing', async () => {
+        const { chat, session } = await bookIt(undefined, STAY, true)
+        session.tap()
+        for (let i = 0; i < 4; i++) await tick()
+        expect(session.current.booking.payment).toBe('none')
+        expect(chat.requests.filter((r) => r.response_format)).toHaveLength(2)
+    })
+
+    it('reads the line for the card after she is cut off before a word, even if an earlier update is still out', async () => {
+        let release = () => {}
+        const { chat, session } = await bookIt(({ chat }) => {
+            chat.held = new Promise<void>((resolve) => (release = resolve))
+        })
+        session.tap()
+        chat.held = null
+        release()
+        for (let i = 0; i < 4; i++) await tick()
+        expect(chat.requests.filter((r) => r.response_format)).toHaveLength(2)
+        expect(session.current.booking).toMatchObject({ roomId: 'presidential', addOnIds: STAY.add_ons, payment: 'none' })
+    })
+
+    it('keeps the first charge if she charges again once declined and is cut off before a word', async () => {
+        const { ear, chat, voice, session } = await bookIt()
+        for (let i = 0; i < 4; i++) voice.play(2 + i)
+        voice.handlers!.onFinished()
+        expect(session.current.booking.payment).toBe('declined')
+        session.tap()
+        await tick()
+        chat.bookings.push(JSON.stringify({ latest_line: 'other', check_in: null, nights: null, guests: null, room: null, add_ons: [] }))
+        ear.hear('Try it again.')
+        await tick()
+        await tick()
+        chat.open.push({ kind: 'tool_calls', calls: [{ id: 'd', type: 'function', function: { name: 'charge_card_on_file', arguments: JSON.stringify({ room: 'garden', nights: 1, add_ons: [] }) } }] })
+        chat.open.close()
+        await tick()
+        await tick()
+        session.tap()
+        for (let i = 0; i < 4; i++) await tick()
+        expect(session['charged']).toMatchObject({ stay: STAY })
+        expect(session.current.booking).toMatchObject({ roomId: 'presidential', addOnIds: STAY.add_ons, payment: 'declined' })
+    })
+
+    it('starts over from an empty card, with nothing charged, while she says it', async () => {
+        const { chat, voice, session } = await bookIt()
+        voice.play(2)
+        session.reset()
+        expect(session.current.booking).toMatchObject({ roomId: null, addOnIds: [], payment: 'none' })
+        expect(session['charged']).toBeNull()
+        // The old reply's end changes nothing.
+        voice.play(3)
+        voice.play(4)
+        expect(session.current.booking.payment).toBe('none')
+        expect(chat.requests.filter((r) => r.response_format)).toHaveLength(1)
     })
 
     it('ends the call, with no reply, when the guest then says goodbye', async () => {
