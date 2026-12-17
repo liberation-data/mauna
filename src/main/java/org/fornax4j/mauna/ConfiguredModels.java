@@ -21,8 +21,9 @@ import org.fornax4j.hub.PullListener;
  * <p>Only a setting that is a Fornax4j catalogue alias ({@code whisper-base.en}, {@code kokoro}) is downloaded, and
  * only when it isn't on disk already (the Hugging Face cache, or a folder in {@code FORNAX_MODEL_DIRS}). Any other
  * value (a path, a model folder, a Hugging Face reference) is used as it is: it must be on disk already, as for a
- * {@code fornax server}, or requests for it are refused. With neither set, Mauna uses a model of each kind that is on
- * disk already, as it always has, and nothing is downloaded. The hub is Fornax4j's own ({@link FornaxHub#standard()}),
+ * {@code fornax server}, or requests for it are refused; unless it is preloaded ({@link EmbeddedSetup#preload}), when
+ * the server downloads a Hugging Face reference as it starts, as {@code fornax server -m} does. With neither set, Mauna
+ * uses a model of each kind that is on disk already, as it always has, and nothing is downloaded. The hub is Fornax4j's own ({@link FornaxHub#standard()}),
  * so it reads {@code HF_HUB_OFFLINE}, {@code HF_TOKEN}, {@code HF_ENDPOINT} and the cache's variables as
  * {@code fornax pull} does.
  *
@@ -107,6 +108,15 @@ final class ConfiguredModels {
             return;
         }
         if (!wanted.containsValue(set.get())) wanted.put(name, set.get());
+    }
+
+    /**
+     * {@code id}, unless it is a catalogue alias of a kind other than {@code kind} (a chat model to listen with), which
+     * Mauna can't use there: then null, so that it is neither downloaded nor loaded only to be refused.
+     */
+    static String usable(String id, ModelSet.Kind kind) {
+        if (id == null) return null;
+        return ModelCatalog.byName(id.strip()).map(ModelSet::kind).filter(k -> k != kind).isPresent() ? null : id;
     }
 
     private static Main.Refused refused(int status, String setting, ModelSet set, Exception e) {

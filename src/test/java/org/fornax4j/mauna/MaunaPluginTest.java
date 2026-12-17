@@ -94,6 +94,10 @@ class MaunaPluginTest {
         var e = assertThrows(IllegalArgumentException.class,
                 () -> MaunaPlugin.config(Map.of("MAUNA_ALLOWED_ORIGINS", "*"), LOOPBACK, Map.of()));
         assertTrue(e.getMessage().contains("--cors"), e.getMessage());
+        e = assertThrows(IllegalArgumentException.class,
+                () -> MaunaPlugin.config(Map.of("MAUNA_PRELOAD", "off"), LOOPBACK, Map.of()));
+        assertTrue(e.getMessage().startsWith("plugin.mauna.MAUNA_PRELOAD isn't taken"), e.getMessage());
+        assertTrue(e.getMessage().contains("-m"), e.getMessage());
     }
 
     @Test
