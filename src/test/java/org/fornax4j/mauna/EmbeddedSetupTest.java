@@ -88,4 +88,23 @@ class EmbeddedSetupTest {
         var e = assertThrows(IllegalArgumentException.class, () -> of("MAUNA_HOST", "no-such-host.invalid"));
         assertTrue(e.getMessage().contains("no-such-host.invalid"), e.getMessage());
     }
+    @Test
+    void theListenAndSpeakModelsArePreloadedEachOnceUnlessPreloadIsOff() {
+        assertEquals(List.of("whisper-base.en", "kokoro"),
+                of("MAUNA_LISTEN_MODEL", " whisper-base.en ", "MAUNA_SPEAK_MODEL", "kokoro").preload());
+        assertEquals(List.of("kokoro"), of("MAUNA_SPEAK_MODEL", "kokoro").preload());
+        assertEquals(List.of("same"), of("MAUNA_LISTEN_MODEL", "same", "MAUNA_SPEAK_MODEL", "same").preload());
+        assertEquals(List.of(), of().preload(), "neither set: Mauna takes whichever loads first, as before");
+        assertEquals(List.of("kokoro"), of("MAUNA_SPEAK_MODEL", "kokoro", "MAUNA_PRELOAD", " ON ").preload());
+        assertEquals(List.of("kokoro"), of("MAUNA_SPEAK_MODEL", "kokoro", "MAUNA_PRELOAD", " ").preload());
+        assertEquals(List.of(), of("MAUNA_LISTEN_MODEL", "whisper-base.en", "MAUNA_PRELOAD", "Off").preload());
+        assertTrue(of("MAUNA_SPEAK_MODEL", "kokoro").toString().contains("preload=[kokoro]"));
+    }
+
+    @Test
+    void preloadIsOnOrOffAndNeverPassedToThePlugin() {
+        var e = assertThrows(IllegalArgumentException.class, () -> of("MAUNA_PRELOAD", "lazy"));
+        assertEquals("MAUNA_PRELOAD must be on or off, not \"lazy\"", e.getMessage());
+        assertEquals(Map.of(), of("MAUNA_PRELOAD", "off").settings(), "only the mauna command reads it");
+    }
 }

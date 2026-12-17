@@ -82,7 +82,11 @@ At start, it downloads only the models `MAUNA_LISTEN_MODEL` and `MAUNA_SPEAK_MOD
 catalogue names (`whisper-base.en`, `kokoro`) not on disk yet, as `fornax pull` would, saying so in the log, and no
 other model. `HF_HUB_OFFLINE`, `HF_TOKEN` and the rest of the Hugging Face variables apply as they do to `fornax pull`,
 and a download that fails stops `mauna` with one line saying why (exit status 2, or 1 for a network failure or the Hub's
-rate limit, worth trying again). Any other model must be on disk already: `fornax pull` fetches one. The Fornax4j
+rate limit, worth trying again). Any other model must be on disk already: `fornax pull` fetches one. Then the server
+loads both models before Mauna starts listening, saying so in the log, so Mauna's "listening" line means ready and the
+first caller doesn't wait for a model to load; a model that can't load stops `mauna`, saying why. `MAUNA_PRELOAD=off`
+leaves each to load on its first use instead, for a machine whose GPU is shared. (A Hugging Face reference not on disk
+yet is downloaded then, as `fornax server -m` does; with preloading off it must be on disk already.) The Fornax4j
 server's own API (`/v1`, as `fornax server` serves it) is there too, on `127.0.0.1` on a free port, which the log says,
 so it never takes the port of a `fornax server` of your own. It behaves as a `fornax server` started without options
 does: a request naming a model not on disk is refused rather than downloaded, and a model is downloaded only when a
@@ -107,6 +111,7 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 | `MAUNA_SPEAK_MODEL` | the first loaded | The local model that speaks for clients that name no voice. Downloaded at start as `MAUNA_LISTEN_MODEL` is. |
 | `MAUNA_SPEAK_VOICE` | the model's default | The voice it speaks in (`af_heart` for Kokoro). A client naming another local model gets that model's default; one naming `<model>-<voice>` gets that voice. |
 | `MAUNA_SPEAK_PRONOUNCE` | `Mauna=Mau-na` | How to say words a voice would say wrong, as `word=spelling` pairs, comma-separated (`Mauna=Mau-na,Kea=Kay-ah`), or `none`. Each word is matched whole and with its case, and the voice is given the spelling in its place (a text over the 4096 characters Fornax4j's voices take once spelled is said as sent); what a client sent is still what is counted (`dg-char-count`). Kokoro says Mauna's own name so it is heard as "Mana" until it is spelled `Mau-na`. Setting this replaces the default, so list `Mauna=Mau-na` too to keep it. |
+| `MAUNA_PRELOAD` | `on` | `on` loads `MAUNA_LISTEN_MODEL` and `MAUNA_SPEAK_MODEL` at start, before Mauna listens; `off` loads each on its first use, for a machine whose GPU is shared. Only `mauna` reads it: in a Fornax4j server of your own, `fornax server -m` loads models at start. |
 | `MAUNA_ALLOWED_ORIGINS` | none | Web origins whose pages may call, comma-separated (`http://localhost:5173`), or `*`; the Fornax4j server in `mauna`'s process allows the same ones, so `*` lets any web page use Mauna and the embedded Fornax4j API. Mauna refuses any other page, since a page you visit could otherwise reach a server on your own machine. On loopback it also refuses a request addressed to any name but `localhost` or a loopback address. |
 | `MAUNA_DATA_DIR` | `$XDG_DATA_HOME/mauna`, else `~/.local/share/mauna` (Linux), `~/Library/Application Support/Mauna` (macOS), `%LOCALAPPDATA%\Mauna` (Windows) | Where Mauna keeps per-user keys and usage. One Mauna per data folder at a time: a second on the same folder, standalone or in a Fornax4j server, refuses to start, so give each its own, and so does one that can't write the folder. `mauna keys` works on a folder in use. |
 | `MAUNA_MAX_SOCKETS_PER_KEY` | `8` | How many sockets (listen, realtime and speak together) a per-user key may hold open at once, the tokens it minted included. One more is refused with HTTP 429 before the upgrade. The server logs a warning naming the key by its id, never its secret: at a key's first refusal, then at most one a minute with the count while refusals go on, so a key's holder can't flood the log. `0` for no limit. |

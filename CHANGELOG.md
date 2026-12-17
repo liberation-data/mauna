@@ -19,6 +19,9 @@
   `compat/openai-python` and `compat/openai-js`) against the `/v1/realtime` transcription session and
   `POST /v1/realtime/client_secrets`, on scripted engines, with their base URLs pointing at Mauna; CI runs them beside
   Deepgram's ([#2](https://github.com/liberation-data/mauna/issues/2)).
+- `mauna` loads the models `MAUNA_LISTEN_MODEL` and `MAUNA_SPEAK_MODEL` name as it starts, before Mauna listens, so the
+  first caller no longer waits for a model to load, and "listening" in the log means ready. `MAUNA_PRELOAD=off` loads
+  each on its first use instead ([#41](https://github.com/liberation-data/mauna/issues/41)).
 
 ### Behaviour changes
 

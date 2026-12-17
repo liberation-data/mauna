@@ -15,6 +15,9 @@ import org.fornax4j.server.FornaxServer;
  * as a {@code fornax server} doesn't. Mauna's own models are downloaded before it is made instead
  * ({@link ConfiguredModels}). Fornax4j's own {@code FORNAX_*} and {@code HF_*} variables are read by its engines in
  * this JVM, as anywhere.
+ *
+ * <p>The models Mauna listens and speaks with ({@link EmbeddedSetup#preload}) are loaded as the server starts, before
+ * Mauna listens: so "listening" in the log means ready, and a model that can't load stops the start, saying why.
  */
 final class EmbeddedServer implements Main.Running {
 
@@ -53,6 +56,8 @@ final class EmbeddedServer implements Main.Running {
         FornaxServer.Builder b = FornaxServer.builder().host("127.0.0.1").port(0).apiKey(setup.apiKey())
                 .plugin(plugin, setup.listen(), setup.settings());
         setup.corsOrigins().forEach(b::corsOrigin);
+        // loaded before Mauna starts listening, so the first caller doesn't wait for a load (#41); the server logs each
+        setup.preload().forEach(b::model);
         FornaxServer server = builder.apply(b).build();
         LOG.log(System.Logger.Level.INFO, "Fornax4j''s own API, beside Mauna: {0}", server.url());
         try {
