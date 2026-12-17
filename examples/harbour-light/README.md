@@ -67,11 +67,12 @@ models in the Hugging Face cache (`fornax pull whisper-large-v3-turbo`, `fornax 
 ./gradlew pluginJar     # build/libs/mauna-<version>-fornax-plugin.jar
 ```
 
-**2. Start a Fornax4j server** with the three models and Mauna as its plugin. Put the jar in a folder of its own with
-a plugins file, `plugins.properties` (the file and its folder must be yours, and written by no one else):
+**2. Start a Fornax4j server** with the three models and Mauna as its plugin. Put the jar step 1 built in a folder of
+its own with a plugins file, `plugins.properties` (the file and its folder must be yours, and written by no one else),
+naming that jar:
 
 ```properties
-plugin.mauna.jar = mauna-0.2.0-fornax-plugin.jar
+plugin.mauna.jar = mauna-<version>-fornax-plugin.jar
 plugin.mauna.sha256 = <the jar's SHA-256, from sha256sum>
 plugin.mauna.listen = 127.0.0.1:54155
 plugin.mauna.MAUNA_LISTEN_MODEL = whisper-large-v3-turbo
