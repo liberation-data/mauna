@@ -127,7 +127,7 @@ public final class ListenSession implements Protocol {
         this.model = Objects.requireNonNull(model, "model");
         this.params = Objects.requireNonNull(params, "params");
         this.sink = Objects.requireNonNull(sink, "sink");
-        this.driver = new StreamDriver(LOG, engines, model, params.common().sampleRate(), sink, stats, "listen.stream",
+        this.driver = new StreamDriver(LOG, engines, model, sink, stats, "listen.stream",
                 nanos, events, meter, idleClock, IDLE_REASON);
         this.created = clock.instant().toString();
         this.modelUuid = ModelInfo.uuid(model);

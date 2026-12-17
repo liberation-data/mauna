@@ -1,5 +1,6 @@
 package org.fornax4j.mauna.realtime;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -11,6 +12,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashSet;
@@ -203,6 +205,18 @@ class RealtimeSessionTest {
         assertEquals("high", input.get("turn_detection").get("eagerness").asString());
         s.text(append(0.1));
         assertEquals(500, stream().options.endpointingMs(), "semantic_vad is taken as server_vad");
+
+        RealtimeSession g711 = open();
+        g711.text(update("{\"input_audio_format\":\"g711_ulaw\",\"audio\":{\"input\":{\"format\":"
+                + "{\"type\":\"audio/pcma\"}}}}"));
+        assertEquals("audio/pcma", sink.last().get("session").get("audio").get("input").get("format").get("type")
+                .asString(), "the GA format wins");
+        g711.text(update("{\"input_audio_format\":\"g711_ulaw\",\"audio\":{\"input\":{\"format\":"
+                + "null}}}"));
+        assertEquals("audio/pcmu", sink.last().get("session").get("audio").get("input").get("format").get("type")
+                .asString(), "a GA format of null leaves the beta's");
+        g711.text(append(new byte[] {(byte) 0x80}));
+        assertArrayEquals(new float[] {32124 / 32768f}, engines.streams().getLast().fed().get(0), 0f);
     }
 
     @Test
@@ -251,17 +265,101 @@ class RealtimeSessionTest {
     }
 
     @Test
-    void muLawAndALawAreRefusedForNow() {
+    void aFormatOutsideOpenAIsIsRefused() {
         RealtimeSession s = open();
-        s.text(update("{\"audio\":{\"input\":{\"format\":{\"type\":\"audio/pcmu\"}}}}"));
-        assertEquals("unsupported_audio_format", error(sink.last()).get("code").asString());
-        s.text(update("{\"input_audio_format\":\"g711_alaw\"}"));
-        assertEquals("unsupported_audio_format", error(sink.last()).get("code").asString());
-        assertEquals("session.input_audio_format", error(sink.last()).get("param").asString());
         s.text(update("{\"audio\":{\"input\":{\"format\":{\"type\":\"audio/pcm\",\"rate\":16000}}}}"));
         assertEquals("session.audio.input.format.rate", error(sink.last()).get("param").asString());
         s.text(update("{\"audio\":{\"input\":{\"format\":{\"type\":\"audio/opus\"}}}}"));
         assertEquals("invalid_value", error(sink.last()).get("code").asString());
+        assertEquals("session.audio.input.format.type", error(sink.last()).get("param").asString());
+        s.text(update("{\"input_audio_format\":\"g722\"}"));
+        assertEquals("invalid_value", error(sink.last()).get("code").asString());
+        assertEquals("session.input_audio_format", error(sink.last()).get("param").asString());
+    }
+
+    @Test
+    void g711IsTakenAt8kHzOnly() {
+        RealtimeSession s = open();
+        for (String type : List.of("audio/pcmu", "audio/pcma")) {
+            for (String rate : List.of("24000", "16000", "\"8000\"")) {
+                s.text(update("{\"audio\":{\"input\":{\"format\":{\"type\":\"" + type + "\",\"rate\":" + rate
+                        + "}}}}"));
+                JsonNode e = error(sink.last());
+                assertEquals("invalid_value", e.get("code").asString());
+                assertEquals("session.audio.input.format.rate", e.get("param").asString());
+                assertTrue(e.get("message").asString().contains(type + " is taken at 8000 Hz only"), e.toString());
+            }
+        }
+        s.text(update("{\"audio\":{\"input\":{\"format\":{\"type\":\"audio/pcmu\",\"rate\":8000}}}}"));
+        assertEquals("session.updated", sink.last().get("type").asString(), "its own rate, sent anyway, is taken");
+        s.text(append(new byte[8]));
+        assertEquals(8000, stream().options.sampleRate());
+    }
+
+    @Test
+    void aMuLawSessionFeedsTheEngine8kHzSamplesAndTimesItsTurnsAt8kHz() {
+        RealtimeSession s = open();
+        s.text(update("{\"type\":\"transcription\",\"audio\":{\"input\":{\"format\":{\"type\":\"audio/pcmu\"}}}}"));
+        JsonNode format = sink.last().get("session").get("audio").get("input").get("format");
+        assertEquals("audio/pcmu", format.get("type").asString());
+        assertFalse(format.has("rate"), "shown as OpenAI shows it: G.711 has no rate field");
+        g711Turn(s, new byte[] {(byte) 0xFF, 0x7F, 0x00, (byte) 0x80, 0x7E},
+                new float[] {0f, 0f, -32124 / 32768f, 32124 / 32768f, -8 / 32768f});
+    }
+
+    @Test
+    void anALawSessionFeedsTheEngine8kHzSamplesAndTimesItsTurnsAt8kHz() {
+        RealtimeSession s = open();
+        s.text(update("{\"audio\":{\"input\":{\"format\":{\"type\":\"audio/pcma\"}}}}"));
+        assertEquals("audio/pcma", sink.last().get("session").get("audio").get("input").get("format").get("type")
+                .asString());
+        g711Turn(s, new byte[] {(byte) 0xD5, 0x55, 0x2A, (byte) 0xAA, (byte) 0xD4},
+                new float[] {8 / 32768f, -8 / 32768f, -32256 / 32768f, 32256 / 32768f, 24 / 32768f});
+    }
+
+    @Test
+    void theBetasG711NamesAreRead() {
+        for (String beta : List.of("g711_ulaw", "g711_alaw")) {
+            RealtimeSession s = open();
+            s.text("{\"type\":\"transcription_session.update\",\"session\":{\"input_audio_format\":\"" + beta
+                    + "\"}}");
+            String type = beta.equals("g711_ulaw") ? "audio/pcmu" : "audio/pcma";
+            assertEquals(type, sink.last().get("session").get("audio").get("input").get("format").get("type")
+                    .asString(), "shown in the GA shape");
+            boolean mu = beta.equals("g711_ulaw");
+            s.text(append(mu ? new byte[] {(byte) 0xFF, (byte) 0x80} : new byte[] {(byte) 0xD5, (byte) 0xAA}));
+            FakeStream stream = engines.streams().getLast();
+            assertEquals(8000, stream.options.sampleRate());
+            assertArrayEquals(mu ? new float[] {0f, 32124 / 32768f} : new float[] {8 / 32768f, 32256 / 32768f},
+                    stream.fed().get(0), 0f, beta);
+        }
+    }
+
+    /**
+     * Feeds a G.711 session the codes, checks the engine got their samples at 8 kHz, then a second of audio (8000
+     * bytes, which at 24 kHz PCM would be a sixth of one) times its turn and its usage in seconds at 8 kHz.
+     */
+    private void g711Turn(RealtimeSession s, byte[] codes, float[] samples) {
+        s.text(append(Arrays.copyOf(codes, 3)));   // no byte left over: one byte is one sample
+        s.text(append(Arrays.copyOfRange(codes, 3, codes.length)));
+        assertEquals(8000, stream().options.sampleRate());
+        assertEquals(codes.length, stream().samplesFed());
+        float[] fed = new float[codes.length];
+        System.arraycopy(stream().fed().get(0), 0, fed, 0, 3);
+        System.arraycopy(stream().fed().get(1), 0, fed, 3, codes.length - 3);
+        assertArrayEquals(samples, fed, 0f);
+        s.text(append(new byte[8000 - codes.length]));
+        sink.messages.clear();
+        stream().emit(new ListenEvent.SpeechStarted(0.25));
+        stream().emit(fin("Hello.", 0.25, 0.75, true));
+        assertEquals(250, sink.of("input_audio_buffer.speech_started").get(0).get("audio_start_ms").asLong());
+        assertEquals(0.75, sink.last().get("usage").get("seconds").asDouble(), 1e-9);
+        s.text(COMMIT);
+        assertEquals(0.25, sink.last().get("usage").get("seconds").asDouble(), 1e-9,
+                "the rest of the second, as 8 kHz counts it");
+        List<String> summaries = summaries(s::closed);
+        assertEquals(List.of(1.0), meter.heard);
+        assertTrue(summaries.get(0).startsWith("realtime.stream whisper: 1.0 s of audio"), summaries.get(0));
     }
 
     @Test
@@ -299,6 +397,22 @@ class RealtimeSessionTest {
         assertEquals("en", sink.last().get("session").get("audio").get("input").get("transcription").get("language")
                 .asString());
         assertEquals(1, engines.streams().size());
+    }
+
+    @Test
+    void theFormatCantChangeOnceAudioHasStarted() {
+        RealtimeSession s = open();
+        s.text(update("{\"audio\":{\"input\":{\"format\":{\"type\":\"audio/pcmu\"}}}}"));
+        s.text(append(new byte[80]));
+        for (String update : List.of("{\"audio\":{\"input\":{\"format\":{\"type\":\"audio/pcm\"}}}}",
+                "{\"audio\":{\"input\":{\"format\":{\"type\":\"audio/pcma\"}}}}", "{\"input_audio_format\":\"pcm16\"}")) {
+            s.text(update(update));
+            assertEquals("session_update_after_audio", error(sink.last()).get("code").asString(), update);
+        }
+        s.text(update("{\"input_audio_format\":\"g711_ulaw\"}"));
+        assertEquals("session.updated", sink.last().get("type").asString(), "the same format again is taken");
+        s.text(append(new byte[80]));
+        assertEquals(160, stream().samplesFed(), "still fed as mu-law");
     }
 
     @Test

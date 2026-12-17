@@ -100,7 +100,7 @@ class StreamDriverTest {
     void stopIdleClock() { idleClock.shutdownNow(); }
 
     private StreamDriver driver() {
-        return new StreamDriver(System.getLogger(LOG_NAME), engines, "whisper", 16000, sink, stats, "test.stream",
+        return new StreamDriver(System.getLogger(LOG_NAME), engines, "whisper", sink, stats, "test.stream",
                 clockNanos::get, queue, meter, idleClock, "idle, in the protocol's words");
     }
 
@@ -243,7 +243,7 @@ class StreamDriverTest {
         FakeVoiceEngines two = new FakeVoiceEngines(List.of(
                 new VoiceModel("whisper", Set.of(VoiceModel.Kind.TRANSCRIPTION), true),
                 new VoiceModel("parakeet", Set.of(VoiceModel.Kind.TRANSCRIPTION), true)));
-        StreamDriver d = new StreamDriver(System.getLogger(LOG_NAME), two, "whisper", 16000, sink, stats,
+        StreamDriver d = new StreamDriver(System.getLogger(LOG_NAME), two, "whisper", sink, stats,
                 "test.stream", clockNanos::get, queue, meter, idleClock, "idle");
         d.open("parakeet", OPTIONS, handled::add);
         assertEquals("parakeet", two.calls().get(0).model());
@@ -280,6 +280,19 @@ class StreamDriverTest {
         clockNanos.addAndGet(Duration.ofSeconds(60).toNanos());
         d.checkIdle();
         assertEquals(-1, sink.code, "the client is owed the rest of its stream");
+    }
+
+    @Test
+    void itCountsItsAudioAtTheRateItOpensWith() {
+        StreamDriver d = driver();
+        assertEquals(0, d.sampleRate(), "no rate until it opens");
+        assertEquals(0.0, d.seconds());
+        d.open(new ListenOptions(8000, null, List.of(), null, true), handled::add);
+        assertEquals(8000, d.sampleRate());
+        d.feed(new float[4000]);
+        assertEquals(0.5, d.seconds(), 1e-9);
+        d.end(StreamDriver.NORMAL, "", ASKED);
+        assertEquals(List.of(0.5), meter.heard);
     }
 
     @Test

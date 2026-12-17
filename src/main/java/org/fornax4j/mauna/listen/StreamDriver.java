@@ -108,7 +108,8 @@ public final class StreamDriver {
     private final VoiceEngines engines;
     /** The model its stats and summary name: the one given, or the one {@link #open} named. */
     private String model;
-    private final int sampleRate;
+    /** The rate of the audio it is fed, as {@link #open}'s options give it; 0 before it opens. */
+    private int sampleRate;
     private final Sink sink;
     private final Stats stats;
     private final String statsName;
@@ -137,7 +138,6 @@ public final class StreamDriver {
      * @param log        where its failures are logged: the protocol's own logger, so a log's settings name the protocol
      * @param model      the engine's model it streams with, which its stats and summary name, unless {@link #open}
      *                   names another
-     * @param sampleRate the rate of the audio it is fed, which the engine is told
      * @param sink       where the socket is closed as the stream ends; the protocol sends its own messages to it
      * @param statsName  what its stats and summary are filed under ({@code listen.stream})
      * @param nanos      a monotonic clock in nanoseconds ({@code System::nanoTime})
@@ -146,10 +146,10 @@ public final class StreamDriver {
      * @param idleClock  where its idle checks are scheduled
      * @param idleReason the close reason an idle socket is given: each protocol words it as its own service does
      */
-    public StreamDriver(System.Logger log, VoiceEngines engines, String model, int sampleRate, Sink sink, Stats stats,
+    public StreamDriver(System.Logger log, VoiceEngines engines, String model, Sink sink, Stats stats,
             String statsName, LongSupplier nanos, Executor events, Usage.Meter meter, ScheduledExecutorService idleClock,
             String idleReason) {
-        this(log, engines, model, sampleRate, sink, stats, statsName, nanos, events, meter, idleClock, idleReason, IDLE);
+        this(log, engines, model, sink, stats, statsName, nanos, events, meter, idleClock, idleReason, IDLE);
     }
 
     /**
@@ -158,14 +158,12 @@ public final class StreamDriver {
      *
      * @param idle how long it may go with no audio and no message, while it listens, before it closes the socket
      */
-    public StreamDriver(System.Logger log, VoiceEngines engines, String model, int sampleRate, Sink sink, Stats stats,
+    public StreamDriver(System.Logger log, VoiceEngines engines, String model, Sink sink, Stats stats,
             String statsName, LongSupplier nanos, Executor events, Usage.Meter meter, ScheduledExecutorService idleClock,
             String idleReason, Duration idle) {
         this.log = Objects.requireNonNull(log, "log");
         this.engines = Objects.requireNonNull(engines, "engines");
         this.model = Objects.requireNonNull(model, "model");
-        if (sampleRate <= 0) throw new IllegalArgumentException("sampleRate must be positive, not " + sampleRate);
-        this.sampleRate = sampleRate;
         this.sink = Objects.requireNonNull(sink, "sink");
         this.stats = Objects.requireNonNull(stats, "stats");
         this.statsName = Objects.requireNonNull(statsName, "statsName");
@@ -181,7 +179,9 @@ public final class StreamDriver {
 
     /**
      * Opens the engine's stream, on the queue, the caller waiting: a failure closes the socket with its reason. Its
-     * events go to {@code handler}. Served (metered) once it opens, not if the engine refuses it.
+     * events go to {@code handler}. Served (metered) once it opens, not if the engine refuses it. The audio it is fed
+     * is at {@code options}' rate, which its seconds, lags and usage count in: a protocol whose client picks its format
+     * after the socket opens (OpenAI's) knows the rate only then.
      */
     public void open(ListenOptions options, Handler handler) { open(model, options, handler); }
 
@@ -191,9 +191,11 @@ public final class StreamDriver {
      */
     public void open(String model, ListenOptions options, Handler handler) {
         Objects.requireNonNull(model, "model");
+        Objects.requireNonNull(options, "options");
         events.call(() -> {
             if (state != State.OPENING) return;
             this.model = model;
+            this.sampleRate = options.sampleRate();
             this.handler = Objects.requireNonNull(handler, "handler");
             try {
                 stream = engines.listen(model, options, e -> events.post(() -> event(e)));
@@ -284,9 +286,9 @@ public final class StreamDriver {
     public long samples() { return samples; }
 
     /** Seconds of audio fed so far. */
-    public double seconds() { return (double) samples / sampleRate; }
+    public double seconds() { return samples == 0 ? 0 : (double) samples / sampleRate; }
 
-    /** The rate of the audio it is fed. */
+    /** The rate of the audio it is fed, from the options it opened with; 0 before it opens. */
     public int sampleRate() { return sampleRate; }
 
     /** A final ending at {@code end} seconds was sent: counted for the summary. */

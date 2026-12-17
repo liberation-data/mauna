@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import org.fornax4j.mauna.audio.AudioDecoder;
 import org.fornax4j.mauna.http.Reply;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -22,8 +23,40 @@ import tools.jackson.databind.node.ObjectNode;
  */
 final class SessionConfig {
 
-    /** The one PCM rate OpenAI's Realtime API takes: 24 kHz, 16-bit little-endian, mono. */
-    static final int PCM_RATE = 24000;
+    /**
+     * The audio formats OpenAI's Realtime API takes, each at one rate: PCM at 24 kHz, 16-bit little-endian, and G.711
+     * μ-law and A-law at 8 kHz, telephony's rate, one byte a sample. All are mono.
+     */
+    enum Format {
+        PCM("audio/pcm", "pcm16", 24000),
+        PCMU("audio/pcmu", "g711_ulaw", 8000),
+        PCMA("audio/pcma", "g711_alaw", 8000);
+
+        /** Its GA {@code type}. */
+        final String type;
+        /** Its beta {@code input_audio_format}. */
+        final String beta;
+        /** Its samples a second. */
+        final int rate;
+
+        Format(String type, String beta, int rate) {
+            this.type = type;
+            this.beta = beta;
+            this.rate = rate;
+        }
+
+        /** The bytes' samples, mono, at its rate. */
+        float[] decode(byte[] bytes) {
+            return switch (this) {
+                case PCM -> AudioDecoder.linear16(bytes, rate, 1).samples();
+                case PCMU -> AudioDecoder.mulaw(bytes, rate).samples();
+                case PCMA -> AudioDecoder.alaw(bytes, rate).samples();
+            };
+        }
+
+        /** Bytes a sample: a PCM append can end inside one, which is kept for the next. */
+        int sampleBytes() { return this == PCM ? 2 : 1; }
+    }
 
     /** The silence that ends a turn when {@code server_vad} gives none, and always for {@code semantic_vad}. */
     static final int DEFAULT_SILENCE_MS = 500;
@@ -34,6 +67,8 @@ final class SessionConfig {
     /** The most local models a refusal names. */
     private static final int MAX_NAMED = 20;
 
+    /** The audio the client appends: how its bytes decode, and the stream's rate. */
+    final Format format;
     /** The model as the client named it, for the session it is shown; null for none. */
     final String model;
     /** The local model it means, or null for the configured one. */
@@ -45,8 +80,9 @@ final class SessionConfig {
     /** As given, or null for none: accepted, and not acted on. */
     final JsonNode noiseReduction;
 
-    private SessionConfig(String model, String engineModel, String language, String prompt, ObjectNode turnDetection,
-            JsonNode noiseReduction) {
+    private SessionConfig(Format format, String model, String engineModel, String language, String prompt,
+            ObjectNode turnDetection, JsonNode noiseReduction) {
+        this.format = format;
         this.model = model;
         this.engineModel = engineModel;
         this.language = language;
@@ -57,8 +93,8 @@ final class SessionConfig {
 
     /** A new session's: PCM at 24 kHz, the configured model, the language detected, server VAD. */
     static SessionConfig initial() {
-        return new SessionConfig(null, null, null, null, serverVad(Reply.JSON.createObjectNode(), "turn_detection"),
-                null);
+        return new SessionConfig(Format.PCM, null, null, null, null,
+                serverVad(Reply.JSON.createObjectNode(), "turn_detection"), null);
     }
 
     /**
@@ -76,13 +112,14 @@ final class SessionConfig {
             throw new Refusal("invalid_request_error", "unsupported_session_type",
                     "only transcription sessions are served here: send session.type \"transcription\"", "session.type")
                     .thrown();
+        Format format = this.format;
         String model = this.model;
         String language = this.language;
         String prompt = this.prompt;
         ObjectNode turnDetection = this.turnDetection;
         JsonNode noiseReduction = this.noiseReduction;
         // The beta's names first, so the GA's win where both are sent.
-        if (session.has("input_audio_format")) betaFormat(session.get("input_audio_format"));
+        if (session.has("input_audio_format")) format = betaFormat(session.get("input_audio_format"));
         JsonNode betaTranscription = session.path("input_audio_transcription");
         if (betaTranscription.isObject()) {
             model = string(betaTranscription, "model", model, "session.input_audio_transcription.model");
@@ -95,7 +132,7 @@ final class SessionConfig {
                     "session.input_audio_noise_reduction");
         JsonNode input = session.path("audio").path("input");
         if (input.isObject()) {
-            if (input.has("format")) format(input.get("format"));
+            if (input.has("format")) format = format(input.get("format"), format);
             JsonNode t = input.path("transcription");
             if (t.isObject()) {
                 model = string(t, "model", model, "session.audio.input.transcription.model");
@@ -108,12 +145,12 @@ final class SessionConfig {
                 noiseReduction = noiseReduction(input.get("noise_reduction"), "session.audio.input.noise_reduction");
         }
         String engineModel = Objects.equals(model, this.model) ? this.engineModel : engineModel(model, localModels);
-        return new SessionConfig(model, engineModel, language, prompt, turnDetection, noiseReduction);
+        return new SessionConfig(format, model, engineModel, language, prompt, turnDetection, noiseReduction);
     }
 
-    /** Whether {@code other} streams as this does: the same model, language, prompt and turns. */
+    /** Whether {@code other} streams as this does: the same format, model, language, prompt and turns. */
     boolean sameStream(SessionConfig other) {
-        return Objects.equals(model, other.model) && Objects.equals(language, other.language)
+        return format == other.format && Objects.equals(model, other.model) && Objects.equals(language, other.language)
                 && Objects.equals(prompt, other.prompt) && Objects.equals(turnDetection, other.turnDetection);
     }
 
@@ -146,9 +183,10 @@ final class SessionConfig {
     /** The session's {@code audio.input}, as {@code session.created} and {@code session.updated} show it. */
     ObjectNode audioInput() {
         ObjectNode input = Reply.JSON.createObjectNode();
-        ObjectNode format = input.putObject("format");
-        format.put("type", "audio/pcm");
-        format.put("rate", PCM_RATE);
+        // As OpenAI shows them: only PCM's has a rate, as G.711's can be only 8 kHz.
+        ObjectNode f = input.putObject("format");
+        f.put("type", format.type);
+        if (format == Format.PCM) f.put("rate", format.rate);
         ObjectNode t = input.putObject("transcription");
         if (model != null) t.put("model", model);
         if (language != null) t.put("language", language);
@@ -160,40 +198,31 @@ final class SessionConfig {
         return input;
     }
 
-    private static void format(JsonNode format) {
+    /** The format a GA {@code format} names, or {@code current} for null. */
+    private static Format format(JsonNode format, Format current) {
         String at = "session.audio.input.format";
-        if (format == null || format.isNull()) return;
+        if (format == null || format.isNull()) return current;
         if (!format.isObject()) throw Refusal.invalid("invalid_type", at + " must be an object", at).thrown();
         String type = format.path("type").asString("audio/pcm");
-        switch (type) {
-            case "audio/pcm" -> {
-                JsonNode rate = format.path("rate");
-                if (!rate.isMissingNode() && !rate.isNull() && (!rate.isNumber() || rate.asDouble() != PCM_RATE))
-                    throw Refusal.invalid("invalid_value", "audio/pcm is taken at " + PCM_RATE + " Hz only",
-                            at + ".rate").thrown();
-            }
-            case "audio/pcmu", "audio/pcma" -> throw companded(type, at + ".type");
-            default -> throw Refusal.invalid("invalid_value", "format type must be audio/pcm, audio/pcmu or audio/pcma",
-                    at + ".type").thrown();
-        }
+        Format f = Arrays.stream(Format.values()).filter(v -> v.type.equals(type)).findFirst()
+                .orElseThrow(() -> Refusal.invalid("invalid_value",
+                        "format type must be audio/pcm, audio/pcmu or audio/pcma", at + ".type").thrown());
+        // OpenAI's G.711 formats have no rate field; one sent anyway is taken if it is theirs.
+        JsonNode rate = format.path("rate");
+        if (!rate.isMissingNode() && !rate.isNull() && (!rate.isNumber() || rate.asDouble() != f.rate))
+            throw Refusal.invalid("invalid_value", f.type + " is taken at " + f.rate + " Hz only", at + ".rate")
+                    .thrown();
+        return f;
     }
 
-    private static void betaFormat(JsonNode format) {
+    /** The format a beta {@code input_audio_format} names. */
+    private static Format betaFormat(JsonNode format) {
         String at = "session.input_audio_format";
         String type = format == null ? null : format.asString(null);
         if (type == null) throw Refusal.invalid("invalid_type", at + " must be a string", at).thrown();
-        switch (type) {
-            case "pcm16" -> { }
-            case "g711_ulaw", "g711_alaw" -> throw companded(type, at);
-            default -> throw Refusal.invalid("invalid_value", "input_audio_format must be pcm16, g711_ulaw or g711_alaw",
-                    at).thrown();
-        }
-    }
-
-    /** μ-law and A-law aren't decoded yet: refused rather than heard as noise. */
-    private static Refusal.Refused companded(String type, String param) {
-        return Refusal.invalid("unsupported_audio_format", type + " isn't taken yet: send audio/pcm (pcm16) at "
-                + PCM_RATE + " Hz", param).thrown();
+        return Arrays.stream(Format.values()).filter(v -> v.beta.equals(type)).findFirst()
+                .orElseThrow(() -> Refusal.invalid("invalid_value",
+                        "input_audio_format must be pcm16, g711_ulaw or g711_alaw", at).thrown());
     }
 
     private static ObjectNode turnDetection(JsonNode td, String name) {

@@ -298,6 +298,12 @@ class RealtimeRouteTest {
             JsonNode input = longer.get("session").get("audio").get("input");
             assertEquals("gpt-4o-transcribe", input.get("transcription").get("model").asString());
             assertTrue(input.get("turn_detection").isNull());
+
+            JsonNode g711 = Reply.JSON.readTree(post(m, "/v1/realtime/client_secrets", "Token sekrit",
+                    "{\"session\":{\"type\":\"transcription\",\"audio\":{\"input\":{\"format\":"
+                            + "{\"type\":\"audio/pcma\"}}}}}").body());
+            assertEquals(Reply.JSON.readTree("{\"type\":\"audio/pcma\"}"),
+                    g711.get("session").get("audio").get("input").get("format"), "as OpenAI shows G.711: no rate");
         }
     }
 
@@ -307,7 +313,7 @@ class RealtimeRouteTest {
             String path = "/v1/realtime/client_secrets";
             for (String bad : List.of("{\"expires_after\":{\"seconds\":0}}", "{\"expires_after\":{\"seconds\":3601}}",
                     "{\"expires_after\":{\"seconds\":\"60\"}}", "not json", "{\"session\":{\"type\":\"realtime\"}}",
-                    "{\"session\":{\"audio\":{\"input\":{\"format\":{\"type\":\"audio/pcmu\"}}}}}",
+                    "{\"session\":{\"audio\":{\"input\":{\"format\":{\"type\":\"audio/pcmu\",\"rate\":24000}}}}}",
                     "{\"session\":{\"audio\":{\"input\":{\"transcription\":{\"model\":\"nope\"}}}}}")) {
                 HttpResponse<String> r = post(m, path, "Token sekrit", bad);
                 assertEquals(400, r.statusCode(), bad);

@@ -9,10 +9,10 @@
   `clear` in; `session.created` and `updated`, `speech_started` and `speech_stopped`, `committed`, transcription
   `delta`s and `completed`, `cleared`, `failed` and `error` out. Turns end on silence (`server_vad`, `semantic_vad`
   taken as it) or at the client's commit (`turn_detection: null`). OpenAI's transcription model names mean
-  `MAUNA_LISTEN_MODEL`; a local model's id is used as given. Audio is 24 kHz PCM; μ-law and A-law are refused for now.
-  Keys, socket limits and usage (endpoint `realtime`) are those of `/v1/listen`; an idle socket is closed after 10
-  minutes, so a push-to-talk client may pause between turns. Browsers authenticate
-  with OpenAI's subprotocol form, which takes a short-lived token only, never a key, minted by the new
+  `MAUNA_LISTEN_MODEL`; a local model's id is used as given. Audio is 24 kHz PCM, or G.711 μ-law or A-law at 8 kHz
+  (`audio/pcmu`, `audio/pcma`), as telephony sends it. Keys, socket limits and usage (endpoint `realtime`) are those of
+  `/v1/listen`; an idle socket is closed after 10 minutes, so a push-to-talk client may pause between turns. Browsers
+  authenticate with OpenAI's subprotocol form, which takes a short-lived token only, never a key, minted by the new
   `POST /v1/realtime/client_secrets` in OpenAI's shape. Nothing is sent to OpenAI. docs/compatibility.md has the
   details ([#2](https://github.com/liberation-data/mauna/issues/2)).
 
