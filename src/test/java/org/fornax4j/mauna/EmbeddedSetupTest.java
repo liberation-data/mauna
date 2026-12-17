@@ -88,6 +88,7 @@ class EmbeddedSetupTest {
         var e = assertThrows(IllegalArgumentException.class, () -> of("MAUNA_HOST", "no-such-host.invalid"));
         assertTrue(e.getMessage().contains("no-such-host.invalid"), e.getMessage());
     }
+
     @Test
     void theListenAndSpeakModelsArePreloadedEachOnceUnlessPreloadIsOff() {
         assertEquals(List.of("whisper-base.en", "kokoro"),
@@ -99,6 +100,17 @@ class EmbeddedSetupTest {
         assertEquals(List.of("kokoro"), of("MAUNA_SPEAK_MODEL", "kokoro", "MAUNA_PRELOAD", " ").preload());
         assertEquals(List.of(), of("MAUNA_LISTEN_MODEL", "whisper-base.en", "MAUNA_PRELOAD", "Off").preload());
         assertTrue(of("MAUNA_SPEAK_MODEL", "kokoro").toString().contains("preload=[kokoro]"));
+    }
+
+    @Test
+    void aCatalogueModelOfAKindMaunaCantUseThereIsNotPreloaded() {
+        // as it isn't downloaded (ConfiguredModels): it would be fetched and loaded only to be refused
+        assertEquals(List.of("kokoro"), of("MAUNA_LISTEN_MODEL", "qwen3-4b", "MAUNA_SPEAK_MODEL", "kokoro").preload());
+        assertEquals(List.of("kokoro"), of("MAUNA_LISTEN_MODEL", "kokoro", "MAUNA_SPEAK_MODEL", "kokoro").preload());
+        assertEquals(List.of("whisper-base.en"),
+                of("MAUNA_LISTEN_MODEL", "whisper-base.en", "MAUNA_SPEAK_MODEL", "whisper-base.en").preload());
+        // a reference or path can't be told apart before it is on disk: preloaded as named
+        assertEquals(List.of("org/whisper-gguf:Q8_0"), of("MAUNA_LISTEN_MODEL", "org/whisper-gguf:Q8_0").preload());
     }
 
     @Test

@@ -121,6 +121,14 @@ class MainTest {
     }
 
     @Test
+    void overARemoteServerABadMaunaPreloadIsStillRefused() {
+        Main.Refused e = assertThrows(Main.Refused.class,
+                () -> start(env("MAUNA_PRELOAD", "lazy", "FORNAX_SERVER", "http://127.0.0.1:9"), Map.of()));
+        assertEquals(2, e.status());
+        assertEquals("mauna: MAUNA_PRELOAD must be on or off, not \"lazy\"", e.line());
+    }
+
+    @Test
     void aSettingMaunaRefusesExitsWith2() {
         Main.Refused e = assertThrows(Main.Refused.class, () -> start(env("MAUNA_PORT", "eighty"), Map.of()));
         assertEquals(2, e.status());

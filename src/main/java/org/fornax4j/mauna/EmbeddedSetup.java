@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.stream.Stream;
+import org.fornax4j.hub.ModelSet;
 
 /**
  * What {@code mauna} gives the Fornax4j server it embeds ({@link EmbeddedServer}), from Mauna's environment: where
@@ -71,14 +72,19 @@ record EmbeddedSetup(InetSocketAddress listen, Map<String, String> settings, Str
 
     /**
      * The models to load before Mauna listens: {@code config}'s listen and speak models, each once, unless
-     * {@code setting} ({@code MAUNA_PRELOAD}) is {@code off}. Unset or blank is {@code on}.
+     * {@code setting} ({@code MAUNA_PRELOAD}) is {@code off}. Unset or blank is {@code on}. A catalogue model of a kind
+     * Mauna can't use there (a chat model to listen with) is left out, as {@link ConfiguredModels} leaves it.
+     *
+     * @throws IllegalArgumentException for a {@code setting} other than {@code on} or {@code off}
      */
     static List<String> preload(MaunaConfig config, String setting) {
         String v = setting == null ? "" : setting.strip().toLowerCase(Locale.ROOT);
         if (v.equals("off")) return List.of();
         if (!v.isEmpty() && !v.equals("on"))
             throw new IllegalArgumentException("MAUNA_PRELOAD must be on or off, not \"" + setting + "\"");
-        return Stream.of(config.listenModel(), config.speakModel()).filter(Objects::nonNull).distinct().toList();
+        return Stream.of(ConfiguredModels.usable(config.listenModel(), ModelSet.Kind.TRANSCRIPTION),
+                ConfiguredModels.usable(config.speakModel(), ModelSet.Kind.SPEECH)).filter(Objects::nonNull).distinct()
+                .toList();
     }
 
     @Override

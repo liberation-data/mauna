@@ -76,11 +76,12 @@ own (see the [README](../README.md#build-and-run)), read the same way, with the 
 | `MAUNA_DATA_DIR` | Where Mauna keeps per-user keys and usage. By default the same folder as on its own, found from the server's environment, so the keys made with `mauna keys` work in both. |
 | `MAUNA_MAX_SOCKETS_PER_KEY`, `MAUNA_MAX_SOCKETS_MASTER` | The socket limits. |
 
-Two of Mauna's variables aren't settings here, as the server decides them, and a plugins file that sets either is
+Some of Mauna's variables aren't settings here, as the server decides them, and a plugins file that sets one is
 refused, as is a name Mauna doesn't know, rather than ignored:
 
 - **`MAUNA_HOST` and `MAUNA_PORT`:** where Mauna listens is `plugin.mauna.listen`, as for any plugin.
 - **`MAUNA_ALLOWED_ORIGINS`:** the web origins the server allows (`--cors`) are the ones Mauna allows.
+- **`MAUNA_PRELOAD`:** the models the server loads at start are the ones it is started with (`-m`).
 
 The process's own `MAUNA_*` environment variables are not read: the plugins file is the one place Mauna's settings
 are.

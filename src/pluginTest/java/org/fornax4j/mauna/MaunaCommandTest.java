@@ -45,9 +45,13 @@ class MaunaCommandTest {
         if (running != null) running.close();
     }
 
-    /** Mauna's environment: its data folder in the test's, never the user's, and {@code more}, in pairs. */
+    /**
+     * Mauna's environment: its data folder in the test's, never the user's, no preloading (a server on stand-ins
+     * refuses models to load at start), and {@code more}, in pairs.
+     */
     private Map<String, String> env(String... more) {
-        Map<String, String> env = new HashMap<>(Map.of("MAUNA_DATA_DIR", dir.resolve("mauna").toString()));
+        Map<String, String> env = new HashMap<>(Map.of("MAUNA_DATA_DIR", dir.resolve("mauna").toString(),
+                "MAUNA_PRELOAD", "off"));
         for (int i = 0; i < more.length; i += 2) env.put(more[i], more[i + 1]);
         return env;
     }
@@ -189,6 +193,24 @@ class MaunaCommandTest {
         assertEquals(404, r.statusCode(), body);
         assertTrue(body.contains("model_not_found"), body);
         assertFalse(body.contains("HF_HUB_OFFLINE"), body);
+    }
+
+    @Test
+    void aModelThatCantLoadAtStartExitsWith2BeforeMaunaListens() throws Exception {
+        // The server's own engines on an empty cache and an offline hub: the listen model, given to the server to load
+        // at start (MAUNA_PRELOAD on, as by default), can't be had, so the start stops before Mauna listens
+        FornaxHub offline = FornaxHub.builder().cacheRoot(dir.resolve("hf")).modelFolders(ModelFolders.none())
+                .offline(true).build();
+        int port = freePort();
+        Main.Refused e = assertThrows(Main.Refused.class, () -> Main.start(env("MAUNA_PORT", Integer.toString(port),
+                "MAUNA_LISTEN_MODEL", "whisper-base.en", "MAUNA_PRELOAD", "on"), Map.of(),
+                setup -> EmbeddedServer.start(setup, b -> b.hub(offline))));
+        assertEquals(2, e.status());
+        assertTrue(e.line().startsWith("mauna: ") && e.line().contains("whisper-base.en"), e.line());
+        assertFalse(e.line().contains("\n"), e.line());
+        try (ServerSocket free = new ServerSocket(port, 1, InetAddress.getLoopbackAddress())) {
+            assertEquals(port, free.getLocalPort(), "Mauna never listened");
+        }
     }
 
     @Test

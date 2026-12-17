@@ -112,6 +112,7 @@ public final class Main {
             MaunaConfig config = MaunaConfig.fromEnvironment(env);
             UnaryOperator<String> fornaxSettings = fornaxSettings(env, properties);
             if (!remote(fornaxSettings, env, properties)) return embedded.start(EmbeddedSetup.of(config, env));
+            EmbeddedSetup.preload(config, env.get("MAUNA_PRELOAD"));   // checked here too: a remote server loads its own models
             fornax = Fornax.open(FornaxConfig.fromSettings(fornaxSettings));
             Mauna mauna = Standalone.start(config, fornax);
             Fornax opened = fornax;
