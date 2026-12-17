@@ -132,7 +132,18 @@ less time, at 1.3 about 16% less.
 npm test                # the catalogue, the card and its totals, how replies and cut-ins are sequenced
 npm run typecheck
 npm run rehearse        # the script, as text, against the running chat model: FORNAX_URL, CHAT_MODEL, RUNS
+npm run e2e             # the whole call, spoken, with no browser: MAUNA_URL, FORNAX_URL, TIMING
 ```
+
+`npm run e2e` runs the call end to end against a running Mauna and Fornax4j server, with no browser: the app's own
+session and voice, with Mauna's speak played on a clock rather than speakers, and the guest's five lines played into
+Mauna's listen socket in real time from `e2e/guest-1.wav` to `guest-5.wav` (Kokoro's `am_michael`; `RENDER=1 npm run
+e2e` makes them again). The guest cuts in and answers as in the dry run. It fails if a line isn't heard as written, a
+cut-in or the answer doesn't land as in the dry run, the card isn't declined at $11,300 with all four extras, the
+goodbye doesn't end the call, or her finished replies aren't heard back word for word; with `TIMING=1`, also if her
+first audio comes later than its limit: 3.0 s after the guest stops for a plain reply, 4.0 s for one that calls a tool,
+and 3.5 s after the typing sound's least 1.5 s for the charge. The CPU's load is printed with the times. See the top of
+`scripts/e2e.ts`.
 
 ## Optional: cues for a recording
 
