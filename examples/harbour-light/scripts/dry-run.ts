@@ -47,7 +47,7 @@ const LINE_LEAD_MS = 280
 const LISTEN_MODEL = process.env.LISTEN_MODEL ?? 'whisper-large-v3-turbo'
 const WORK = join(dirname(OUT), 'harbour-light-dry-run')
 /** The end card, shown a beat after the call ends. */
-const END_CARD = ['Mauna + Fornax4j:', 'speech, voice and reasoning, all on this computer.']
+const END_CARD = ['Mauna + Fornax4j:', 'speech, voice and reasoning, all on your machine.']
 const BEAT_MS = 1000
 const END_CARD_MS = 3000
 

@@ -51,7 +51,7 @@ export function App() {
                 info={() => (
                     <p>
                         A voice booking demo. Mauna hears you and speaks the reply; a chat model on Fornax4j answers and
-                        keeps the card. Every model runs on this computer.
+                        keeps the card. Every model runs on your machine.
                     </p>
                 )}
                 actions={() =>
@@ -252,7 +252,7 @@ function TalkBar({ session, state }: { readonly session: Session; readonly state
                         <span className="hl-model">{name}</span>
                     </Fragment>
                 ))}
-                , all on this computer
+                , all on your machine
             </p>
         </div>
     )

@@ -1,7 +1,7 @@
 # The Harbour Light
 
 A phone-sized voice demo: you ring the front desk of a small hotel, The Harbour Light, and book a room by talking.
-Everything runs on this computer: Mauna hears you and speaks the reply, a small chat model on Fornax4j answers, and
+Everything runs on your machine: Mauna hears you and speaks the reply, a small chat model on Fornax4j answers, and
 a booking card fills in as you go, with a running total. It is also a sample client for Mauna: the microphone and
 the voice go through Deepgram's own JavaScript SDK (`@deepgram/sdk`), pointed at Mauna.
 
