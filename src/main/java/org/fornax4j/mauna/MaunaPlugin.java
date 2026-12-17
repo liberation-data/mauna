@@ -32,7 +32,7 @@ import org.fornax4j.mauna.engine.FornaxVoiceEngines;
  *
  * <p>Its settings are the plugins file's {@code plugin.mauna.KEY} lines, under the names of Mauna's environment
  * variables ({@link #SETTINGS}), read as {@link MaunaConfig#fromEnvironment} reads those. Where it listens isn't one:
- * the server sets that. Nor are the web origins allowed: the server's own ({@code --cors}) are Mauna's.
+ * the server sets that. Nor are the web origins allowed: the server's own ({@code --cors}) are Mauna's. Nor is preloading: the server loads the models it is started with.
  *
  * <p>Keys: the server's, when it has any, each one a master key here, as a key that opens the server opens Mauna;
  * besides them a {@code MAUNA_API_KEY} if one is set, and the per-user keys in Mauna's data folder, as on its own.
@@ -110,6 +110,9 @@ public final class MaunaPlugin implements ServerPlugin {
             if (key.equals("MAUNA_ALLOWED_ORIGINS"))
                 throw new IllegalArgumentException("plugin.mauna." + key + " isn't taken: the web origins the "
                         + "server allows (--cors) are the ones Mauna allows");
+            if (key.equals("MAUNA_PRELOAD"))
+                throw new IllegalArgumentException("plugin.mauna." + key + " isn't taken: the models the server "
+                        + "loads at start are the ones it is started with (-m)");
             if (!SETTINGS.contains(key))
                 throw new IllegalArgumentException("plugin.mauna." + key + " isn't a Mauna setting; they are "
                         + String.join(", ", new TreeSet<>(SETTINGS)));
