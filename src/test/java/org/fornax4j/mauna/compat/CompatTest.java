@@ -26,9 +26,12 @@ import org.fornax4j.mauna.engine.VoiceEngines;
 import org.fornax4j.mauna.engine.VoiceModel;
 
 /**
- * Deepgram's own SDKs, Python and JavaScript, run against a Mauna: each script under {@code compat/} uses the SDK as a
- * client of Deepgram would, and fails on any answer the SDK can't read or that isn't what Mauna was scripted to say.
- * Mauna runs on {@link ScriptedEngines}, so what is tested is the API, not a model.
+ * Deepgram's and OpenAI's own SDKs, Python and JavaScript, run against a Mauna: each script under {@code compat/} uses
+ * the SDK as a client of that provider would, and fails on any answer the SDK can't read or that isn't what Mauna was
+ * scripted to say. Deepgram's drive {@code /v1/listen}, {@code /v1/speak} and the management API; OpenAI's drive the
+ * Realtime transcription session at {@code /v1/realtime} and its {@code client_secrets}. Mauna runs on
+ * {@link ScriptedEngines}, so what is tested is the API, not a model, and nothing reaches either provider: the scripts'
+ * base URLs are the Mauna on loopback.
  *
  * <p>Tagged {@code compat}: it needs uv and Node, and downloads the SDKs the first time, so it runs as
  * {@code ./gradlew compatTest} rather than in the build.
@@ -60,6 +63,19 @@ class CompatTest {
         run(dir, List.of("node", "check.mjs"));
     }
 
+    @Test
+    void openaisPythonSdk() throws Exception {
+        Path dir = ROOT.resolve("compat/openai-python");
+        run(dir, List.of("uv", "run", "--frozen", "--quiet", "python", "-I", "check.py"));
+    }
+
+    @Test
+    void openaisJavaScriptSdk() throws Exception {
+        Path dir = ROOT.resolve("compat/openai-js");
+        exec(dir, List.of("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--silent"), Map.of());
+        run(dir, List.of("node", "check.mjs"));
+    }
+
     private void run(Path dir, List<String> command) throws Exception {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, MASTER, null, Set.of(), null, null, data),
                 new ScriptedEngines())) {
@@ -72,8 +88,8 @@ class CompatTest {
         Path log = Files.createTempFile("compat", ".log");
         ProcessBuilder pb = new ProcessBuilder(command).directory(dir.toFile()).redirectErrorStream(true)
                 .redirectOutput(log.toFile());
-        // Only what the script is given: never a real key or token, which both SDKs would read from these.
-        pb.environment().keySet().removeIf(name -> name.startsWith("DEEPGRAM_"));
+        // Only what the script is given: never a real key, token or base URL, which the SDKs would read from these.
+        pb.environment().keySet().removeIf(name -> name.startsWith("DEEPGRAM_") || name.startsWith("OPENAI_"));
         pb.environment().putAll(env);
         Process p = pb.start();
         boolean done = p.waitFor(5, TimeUnit.MINUTES);

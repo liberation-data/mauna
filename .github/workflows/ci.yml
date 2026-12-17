@@ -37,7 +37,7 @@ jobs:
       - name: scripts/docs-bundle.sh
         run: scripts/docs-bundle-test.sh
 
-  # Deepgram's own SDKs against Mauna, at the versions pinned in compat/.
+  # Deepgram's and OpenAI's own SDKs against Mauna, at the versions pinned in compat/.
   sdks:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -54,5 +54,5 @@ jobs:
           node-version: 24
       - name: Dependencies
         run: scripts/gradle-fetch.sh
-      - name: Deepgram's SDKs
+      - name: Deepgram's and OpenAI's SDKs
         run: ./gradlew --no-daemon compatTest

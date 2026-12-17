@@ -7,12 +7,15 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram or OpenAI
 ## How it is checked
 
 - **Deepgram's SDKs.** `./gradlew compatTest` runs Deepgram's Python SDK (`compat/python`) and JavaScript SDK (`compat/js`), at pinned versions, against a Mauna on a scripted engine. Each script uses the SDK as a Deepgram client would and checks every answer's fields, since both SDKs read answers leniently and skip a socket message they can't read. It needs [uv](https://docs.astral.sh/uv/) and Node, and fetches the SDKs the first time.
+- **OpenAI's SDKs.** The same task runs OpenAI's Python SDK (`compat/openai-python`) and JavaScript SDK (`compat/openai-js`), at pinned versions, against the Realtime transcription session and `client_secrets` (see [Realtime](#realtime-transcription-the-v1realtime-websocket)). Their base URLs are the Mauna, so nothing is sent to OpenAI.
 - **Recorded fixtures.** `GoldenTest`, `ListenGoldenTest` and `SpeakGoldenTest` compare Mauna's answers and socket messages with recorded fixtures kept outside this repository: the transcript, words and their timings, sentences and fields of pre-recorded answers; the fields of every message on the listen and speak sockets; and how each of several speak `speed`s and closes is taken. They run when `MAUNA_RECORDED_FIXTURES` points at the fixtures' folder, and skip otherwise.
 
 | SDK | Version tested |
 |---|---|
 | Python, `deepgram-sdk` | 7.22.0 |
 | JavaScript, `@deepgram/sdk` | 5.22.0 |
+| Python, `openai` (with its `realtime` extra) | 3.72.0 |
+| JavaScript, `openai` (with `ws` 8.23.3) | 7.77.0 |
 
 ## Supported
 
@@ -86,7 +89,7 @@ Parameters Deepgram takes that Mauna doesn't act on are accepted and ignored, as
 
 `/v1/realtime` is compatible with OpenAI's Realtime API as a transcription session: speech in, its transcript out, turn by turn, with the same events. It is served by Mauna's own models, as `/v1/listen` is; nothing is sent to OpenAI. A client written for OpenAI's API changes its base URL and its key.
 
-It is built from OpenAI's published API reference. OpenAI's own SDKs aren't run against it yet.
+It is built from OpenAI's published API reference, and `./gradlew compatTest` runs OpenAI's own SDKs against it: the Python SDK, `openai` 3.72.0, and the JavaScript SDK, `openai` 7.77.0, each through its realtime WebSocket client (`client.realtime.connect` in Python, `OpenAIRealtimeWS` in JavaScript), opened with `intent=transcription` and the key as Bearer. Each script reads `session.created`; sends `session.update` (24 kHz PCM, `turn_detection: null`) and reads `session.updated`; appends a second of audio, commits, and reads `input_audio_buffer.committed`, the transcription `delta`s and `completed` with the transcript and its `usage`; sends an event Mauna doesn't know, and `response.create`, and reads an `error` for each with the socket still open; and mints a client secret with the SDK's `client_secrets.create`, reads its `value`, `expires_at` and `session`, and opens a session with it. The Python script validates every event strictly against the SDK's own model for it (the SDK itself builds events without validating them); the JavaScript SDK's event types are checked only when an app is compiled, so its script checks each field those types require. The JavaScript SDK makes a realtime URL `wss:` unless its base URL is `ws:` itself, so its script gives the realtime client a `ws:` base URL for Mauna on plain HTTP; behind TLS, an `https:` base URL is all a client needs.
 
 **Authentication.**
 - **`Authorization: Bearer <key or token>`**, as on every route: a key, or a short-lived token.
