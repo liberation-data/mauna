@@ -14,6 +14,9 @@ file. Say yes: she types it through, and it is declined.
 
 **[Watch the demo](https://liberation-data.com/mauna/)**
 
+> **Needs Mauna later than 0.2.0:** Mauna 0.3.0 or later, or Mauna built from this checkout ([step 1](#run-it)). The
+> app names its voice by Mauna's own id, which 0.2.0 doesn't know.
+
 <img src="docs/declined.png" width="390" alt="The Harbour Light at phone size: the booking card, Declined, with the Presidential Suite for two nights and all four extras, $11,300 in all, above the end of the conversation and Call ended">
 
 It is built on [Desk](https://www.npmjs.com/package/@liberation-data/desk)'s phone layout: one window filling the
