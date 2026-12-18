@@ -40,7 +40,8 @@ The site follows Liberation Data's convention for docs that machines can read
 `llms.txt` and `llms-full.txt` are Mauna's docs for assistants, from the latest release: at each release, run
 `scripts/docs-bundle.sh <version> <out dir>` at the release's tag, copy the two here, and change the version in the
 page's docs download links (the zip, the one file and the release), in the line under them, and in the hero's "Latest
-release" line, and the same in `index.md`. The Pages workflow checks that they all name the same release.
+release" line, and the same in `index.md`. The Pages workflow checks that they all name the same release, and that
+`llms-full.txt` is that release's `mauna-docs-<version>.md`.
 
 The footer's elements strip, Liberation Data's projects as the four elements of Embabel Worlds with Earth lit here, is a
 copy of its one source, the Liberation Data site's `shared/elements-footer/`: the HTML between the page's

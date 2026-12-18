@@ -52,16 +52,16 @@ jobs:
             grep -qE "^##+ .* \{#$id\}$" site/index.md || { echo "site/index.md has no heading with the page's id $id"; exit 1; }
           done
       # docs.zip: the release's own zip of the docs, the one llms.txt names, checked against the release's SHA-256, so
-      # the site never holds a second copy of the docs to keep in step.
-      - name: docs.zip is the release's docs
+      # the site never holds a second copy of the docs to keep in step. llms-full.txt is that release's one file.
+      - name: docs.zip and llms-full.txt are the release's docs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=$MAUNA_DOCS_VERSION
           dir=$(mktemp -d)
-          gh release download "v$v" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
-            --pattern "mauna-docs-$v.zip" --pattern "mauna-docs-$v.zip.sha256"
-          (cd "$dir" && sha256sum -c "mauna-docs-$v.zip.sha256")
+          gh release download "v$v" --repo "$GITHUB_REPOSITORY" --dir "$dir" --pattern "mauna-docs-$v.*"
+          (cd "$dir" && sha256sum -c "mauna-docs-$v.zip.sha256" "mauna-docs-$v.md.sha256")
+          cmp "$dir/mauna-docs-$v.md" site/llms-full.txt || { echo "site/llms-full.txt isn't the release's mauna-docs-$v.md"; exit 1; }
           cp "$dir/mauna-docs-$v.zip" site/docs.zip
       # site/README.md: the footer's elements strip is a copy of the Liberation Data site's shared/elements-footer/.
       # A copy that differs fails a pull request; on a push it only warns, as when it can't check.
