@@ -48,7 +48,7 @@ class WorkingSoundsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {8000, 16000, 24000, 48000})
+    @ValueSource(ints = {8000, 16000, 22050, 24000, 44100, 48000})
     void eachBuiltInSoundIsALoopAtTheRateAndLevel(int rate) {
         WorkingSounds sounds = WorkingSounds.DEFAULT;
         assertEquals(6 * rate, sounds.loop("typing", rate).length);

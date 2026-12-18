@@ -30,8 +30,11 @@ import tools.jackson.databind.JsonNode;
 class WorkingSessionTest {
 
     private static final int RATE = 24000;
-    /** Samples in {@link SpeakSession#LEAD}, {@link SpeakSession#FRAME} and {@link SpeakSession#FADE} at 24 kHz. */
-    private static final int LEAD = 2400, FRAME = 480, FADE = 2880;
+    /**
+     * Samples in {@link SpeakSession#LEAD}, {@link SpeakSession#FRAME}, {@link SpeakSession#FADE} and
+     * {@link SpeakSession#FADE_IN} at 24 kHz.
+     */
+    private static final int LEAD = 2400, FRAME = 480, FADE = 2880, FADE_IN = 480;
 
     /** What a session sent: JSON, and audio as samples. */
     private static final class Recorder implements Sink {
@@ -300,7 +303,30 @@ class WorkingSessionTest {
         assertEquals(FADE, sink.audio().get(1).length);
         at(200);
         short[] ambience = WorkingSounds.DEFAULT.loop("ambience", RATE);
-        assertEquals(ambience[0], sink.audio().get(2)[0]);
+        assertEquals(0, sink.audio().get(2)[0], "the new sound fades in");
+        assertEquals(ambience[FADE_IN], sink.audio().get(2)[FADE_IN]);
+    }
+
+    @Test
+    void itFadesInWhereItStartsAndWhereItPlaysOnAfterAPause() {
+        // Ambience's loop starts mid-waveform: sent as it is, its first sample would be a step out of silence, a click.
+        short[] ambience = WorkingSounds.DEFAULT.loop("ambience", RATE);
+        assertTrue(Math.abs(ambience[0]) > 100, "ambience starts at " + ambience[0]);
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");
+        short[] lead = sink.audio().get(0);
+        assertEquals(0, lead[0]);
+        assertTrue(Math.abs(lead[FADE_IN / 4]) < Math.abs(ambience[FADE_IN / 4]) / 2 + 1, "rising");
+        assertEquals(ambience[FADE_IN], lead[FADE_IN], "and whole once the fade in is done");
+        // Paused under speech flushed before a renewal, it fades in again where it plays on.
+        s.text(speak("Still looking."));
+        s.text("{\"type\":\"Flush\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");
+        speech(0).chunk(new Audio(new float[FADE], RATE));
+        speech(0).done();
+        at(60);
+        assertEquals(List.of("audio", "audio", "Flushed", "audio"), sink.kinds());
+        assertEquals(0, sink.audio().get(2)[0]);
     }
 
     @Test

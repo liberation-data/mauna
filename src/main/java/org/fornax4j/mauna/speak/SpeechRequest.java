@@ -131,8 +131,9 @@ public final class SpeechRequest {
      * {@code GET /v1/speak/working}: a working sound, as a clip of {@code seconds} (0.1 to
      * {@link WorkingSounds#MAX_SECONDS}), for a client that stitches its audio itself. The {@code sound} is a built-in
      * or server sound's name, or the server's default for none; {@code encoding}, {@code sample_rate} and
-     * {@code container} are as for {@code POST /v1/speak}. It begins with a short fade in and ends with
-     * {@link SpeakSession#FADE}'s fade out, so it can be put between speech as it is. Nothing is metered: no model runs.
+     * {@code container} are as for {@code POST /v1/speak}. It begins with {@link SpeakSession#FADE_IN}'s fade in and
+     * ends with {@link SpeakSession#FADE}'s fade out, so it can be put between speech as it is. Nothing is metered: no
+     * model runs.
      */
     public static Answer working(Map<String, List<String>> query, WorkingSounds working) {
         SpeakParams params;
@@ -161,11 +162,10 @@ public final class SpeechRequest {
         WorkingBed bed = new WorkingBed(working.loop(sound, rate));
         int n = (int) Math.round(seconds * rate);
         int fadeOut = Math.min(n / 2, SpeakSession.samples(SpeakSession.FADE, rate));
+        bed.fadeIn(Math.min(n / 2, SpeakSession.samples(SpeakSession.FADE_IN, rate)));
         float[] clip = new float[n];
         System.arraycopy(bed.next(n - fadeOut), 0, clip, 0, n - fadeOut);
         System.arraycopy(bed.fadeOut(fadeOut), 0, clip, n - fadeOut, fadeOut);
-        int fadeIn = Math.min(n / 2, rate / 50);   // 20 ms: no click where it starts
-        for (int i = 0; i < fadeIn; i++) clip[i] *= (float) i / fadeIn;
         ByteBuffer pcm = SpeakSession.linear16(clip);
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("dg-request-id", UUID.randomUUID().toString());

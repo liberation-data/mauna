@@ -74,6 +74,8 @@ public final class SpeakSession implements Protocol {
     static final Duration LEAD = Duration.ofMillis(100);
     /** The fade that ends a working sound. */
     static final Duration FADE = Duration.ofMillis(120);
+    /** The fade that begins one, or begins it again after a pause or a switch: no click where it starts. */
+    static final Duration FADE_IN = Duration.ofMillis(20);
     /**
      * How long after a {@code StartWorking} a working sound stops by itself, unless another renews it, its wait for
      * earlier speech included: a lost stop doesn't loop forever.
@@ -523,6 +525,7 @@ public final class SpeakSession implements Protocol {
                 // otherwise have a fade queued for it with each switch.
                 if (bedWrite.isDone()) sendBed(bed.fadeOut(samplesOf(FADE)));
                 bed = new WorkingBed(loop);
+                bed.fadeIn(samplesOf(FADE_IN));
             }
         } else {
             bed = new WorkingBed(loop);
@@ -614,6 +617,7 @@ public final class SpeakSession implements Protocol {
             bedPlaying = true;
             bedStarted = now;
             bedSent = 0;
+            bed.fadeIn(samplesOf(FADE_IN));
         }
         if (!bedWrite.isDone()) return;
         long due = (now - bedStarted) * params.sampleRate() / 1_000_000_000L + samplesOf(LEAD);
