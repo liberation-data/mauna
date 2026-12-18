@@ -26,6 +26,7 @@ class StreamParamsTest {
         assertEquals(10, p.endpointingMs());
         assertNull(p.utteranceEndMs());
         assertFalse(p.vadEvents());
+        assertFalse(p.keepStrayWords(), "stray words are sent empty unless the client asks");
     }
 
     @Test
@@ -55,5 +56,15 @@ class StreamParamsTest {
         assertEquals(500, StreamParams.of(raw("endpointing", "500.0")).endpointingMs());
         assertThrows(IllegalArgumentException.class, () -> StreamParams.of(raw("utterance_end_ms", "1000.5")));
         assertThrows(IllegalArgumentException.class, () -> StreamParams.of(raw("endpointing", "-1.0")));
+    }
+
+    @Test
+    void strayWordsAreKeptOrSentEmptyAndNothingElse() {
+        assertTrue(StreamParams.of(raw("stray_words", "keep")).keepStrayWords());
+        assertTrue(StreamParams.of(raw("stray_words", "KEEP")).keepStrayWords());
+        assertFalse(StreamParams.of(raw("stray_words", "empty")).keepStrayWords());
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> StreamParams.of(raw("stray_words", "drop")));
+        assertEquals("stray_words must be keep or empty, not \"drop\"", e.getMessage());
     }
 }

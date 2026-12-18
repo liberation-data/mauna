@@ -518,6 +518,22 @@ class RealtimeSessionTest {
     }
 
     @Test
+    void aVadTurnOfNoiseCompletesWithNoTranscript() {
+        RealtimeSession s = open();
+        s.text(append(2.0));
+        sink.messages.clear();
+        stream().emit(new ListenEvent.SpeechStarted(0.5));
+        stream().emit(new ListenEvent.SpeechEnded(0.72));
+        // Whisper's "Thank you." for a hum, as it came through the listen socket
+        stream().emit(new ListenEvent.Final(new Transcript("Thank you.", "en", List.of(
+                new Transcript.Word("thank", 0.70, 0.70, 0.185), new Transcript.Word("you", 0.70, 0.72, 0.977))),
+                0.5, 1.22, true));
+        assertEquals(List.of("input_audio_buffer.speech_started", "input_audio_buffer.speech_stopped",
+                "input_audio_buffer.committed", "conversation.item.input_audio_transcription.completed"), sink.types());
+        assertEquals("", sink.last().get("transcript").asString());
+    }
+
+    @Test
     void deltasOnlyEverExtendWhatWasSent() {
         RealtimeSession s = open();
         s.text(append(1.0));

@@ -180,6 +180,113 @@ class ListenSessionTest {
         assertFalse(fin.get("from_finalize").asBoolean());
     }
 
+    /** Whisper's "Thank you." for a hum, as it came through the listen socket. */
+    private static ListenEvent.Final hum() {
+        return new ListenEvent.Final(new Transcript("Thank you.", "en", List.of(
+                new Transcript.Word("thank", 0.70, 0.70, 0.185), new Transcript.Word("you", 0.70, 0.72, 0.977))),
+                0.0, 0.74, true);
+    }
+
+    @Test
+    void aFinalWithNoSpeechBehindItIsSentEmptyStillEndingTheSpeechAndNoUtteranceEndFollows() {
+        ListenSession s = open(CLIENT);
+        s.binary(seconds(1));
+        stream().emit(hum());
+        s.binary(seconds(2));
+        stream().emit(new ListenEvent.SpeechEnded(0.74));
+        assertEquals(List.of("Results"), sink.types(), "no words heard, so no UtteranceEnd");
+        JsonNode fin = sink.messages.get(0);
+        assertTrue(fin.get("is_final").asBoolean());
+        assertTrue(fin.get("speech_final").asBoolean());
+        assertEquals(0.74, fin.get("duration").asDouble(), 1e-9);
+        JsonNode alternative = fin.get("channel").get("alternatives").get(0);
+        assertEquals("", alternative.get("transcript").asString());
+        assertEquals(0, alternative.get("words").size());
+    }
+
+    @Test
+    void anInterimOverQuietWhoseFinalIsSentEmptyBringsNoUtteranceEnd() {
+        // Whisper writes an interim over the quiet before someone speaks; its final, judged stray, goes empty.
+        ListenSession s = open(CLIENT);
+        s.binary(seconds(0.8));
+        stream().emit(new ListenEvent.Partial("See you.", 0.0, 0.74));
+        s.binary(seconds(1.5));   // 2.3 s: well past the interim's words
+        stream().emit(hum());
+        s.binary(seconds(2));
+        assertEquals(List.of("Results", "Results"), sink.types(), "no final kept a word, so no UtteranceEnd");
+        assertFalse(sink.messages.get(0).get("is_final").asBoolean());
+        assertEquals("", sink.messages.get(1).get("channel").get("alternatives").get(0).get("transcript").asString());
+    }
+
+    @Test
+    void anInterimHoldsTheUtteranceEndBackUntilItsFinalComes() {
+        ListenSession s = open(CLIENT);
+        s.binary(seconds(1.0));
+        stream().emit(new ListenEvent.Final(text("Hi.", 0.5, 0.8), 0.5, 0.8, true));
+        stream().emit(new ListenEvent.Partial("um", 1.3, 1.5));
+        s.binary(seconds(1.5));   // 2.5 s: 1.7 s past the kept word, but the interim's final hasn't come
+        assertEquals(List.of("Results", "Results"), sink.types());
+        stream().emit(new ListenEvent.Final(new Transcript("", "en", List.of()), 1.3, 1.5, true));
+        assertEquals(List.of("Results", "Results", "Results", "UtteranceEnd"), sink.types());
+        assertEquals(0.8, sink.messages.get(3).get("last_word_end").asDouble(), 1e-9);
+    }
+
+    @Test
+    void anInterimsWordsCountOnceItsFinalKeepsThem() {
+        ListenSession s = open(CLIENT);
+        s.binary(seconds(1.0));
+        stream().emit(new ListenEvent.Partial("Yes", 0.5, 0.7));
+        stream().emit(new ListenEvent.Final(text("Yes.", 0.5, 0.8), 0.5, 0.8, true));
+        s.binary(seconds(0.9));   // 1.9 s: 1.1 s past the word
+        assertEquals(List.of("Results", "Results", "UtteranceEnd"), sink.types());
+    }
+
+    @Test
+    void withoutInterimResultsAPartialDoesntHoldTheUtteranceEndBack() {
+        Map<String, List<String>> q = new HashMap<>(CLIENT);
+        q.remove("interim_results");
+        ListenSession s = open(q);
+        s.binary(seconds(1.0));
+        stream().emit(new ListenEvent.Final(text("Hi.", 0.5, 0.8), 0.5, 0.8, true));
+        stream().emit(new ListenEvent.Partial("um", 1.3, 1.5));   // not sent, so no final owed to the client
+        s.binary(seconds(1.0));   // 2.0 s: 1.2 s past the kept word
+        assertEquals(List.of("Results", "UtteranceEnd"), sink.types());
+    }
+
+    @Test
+    void anInterimWithNoWordsDoesntHoldTheUtteranceEndBack() {
+        ListenSession s = open(CLIENT);
+        s.binary(seconds(1.0));
+        stream().emit(new ListenEvent.Final(text("Hi.", 0.5, 0.8), 0.5, 0.8, true));
+        stream().emit(new ListenEvent.Partial("", 1.3, 1.5));   // no words, so no final owed for them
+        s.binary(seconds(1.0));   // 2.0 s: 1.2 s past the kept word
+        assertEquals(List.of("Results", "Results", "UtteranceEnd"), sink.types());
+    }
+
+    @Test
+    void withEndpointingOffAnInterimsWordsBringTheUtteranceEnd() {
+        // No final comes at the end of speech without endpointing, so the interim's words are what was heard.
+        Map<String, List<String>> q = new HashMap<>(CLIENT);
+        q.put("endpointing", List.of("false"));
+        ListenSession s = open(q);
+        s.binary(seconds(1.0));
+        stream().emit(new ListenEvent.Partial("Hello", 0.5, 0.8));
+        s.binary(seconds(0.9));   // 1.9 s: 1.1 s past the interim's words
+        assertEquals(List.of("Results", "UtteranceEnd"), sink.types());
+        assertEquals(0.8, sink.messages.get(1).get("last_word_end").asDouble(), 1e-9);
+    }
+
+    @Test
+    void strayWordsKeepSendsTheFinalAsTheModelGaveIt() {
+        Map<String, List<String>> q = new HashMap<>(CLIENT);
+        q.put("stray_words", List.of("keep"));
+        open(q);
+        stream().emit(hum());
+        JsonNode alternative = sink.messages.get(0).get("channel").get("alternatives").get(0);
+        assertEquals(2, alternative.get("words").size());
+        assertFalse(alternative.get("transcript").asString().isEmpty());
+    }
+
     @Test
     void withoutInterimResultsPartialsArentSent() {
         Map<String, List<String>> q = new HashMap<>(CLIENT);
