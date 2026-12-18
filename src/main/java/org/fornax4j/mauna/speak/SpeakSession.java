@@ -156,7 +156,8 @@ public final class SpeakSession implements Protocol {
     private CompletableFuture<Void> awaited;
     /**
      * When the audio sent so far will have played, on {@link #nanos}' clock, taking each send to start playing when it
-     * is sent, or once the audio before it has played, at real time.
+     * is sent, or once the audio before it has played, at real time. {@code Clear} forgets it: a client clears when the
+     * caller talks over the agent, and stops playing what it had, so a goodbye after it isn't held back for that.
      */
     private long playedBy = Long.MIN_VALUE;
     /** An {@code EndAfterSpeech} waiting to end the conversation, or null. */
@@ -415,6 +416,7 @@ public final class SpeakSession implements Protocol {
         flushes.clear();
         queued = 0;
         stop();
+        playedBy = Long.MIN_VALUE;
         ObjectNode m = Reply.JSON.createObjectNode();
         m.put("type", "Cleared");
         m.put("sequence_id", Math.max(0, nextSequence - 1));

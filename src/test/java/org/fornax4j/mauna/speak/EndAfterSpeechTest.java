@@ -148,6 +148,21 @@ class EndAfterSpeechTest {
     }
 
     @Test
+    void audioClearedIsNotWaitedFor() {
+        SpeakSession s = open();
+        s.text(speak("A long answer."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).chunk(new Audio(new float[RATE * 30], RATE));   // 30 s of speech, sent at once
+        speech(0).done();
+        s.text("{\"type\":\"Clear\"}");   // the caller talked over it: the client stops playing it
+        s.text(speak("Bye."));
+        s.text("{\"type\":\"EndAfterSpeech\",\"grace_ms\":500}");
+        speech(1).chunk(new Audio(new float[RATE / 2], RATE));
+        speech(1).done();
+        assertEquals(1000, millis(timers.delay), "the goodbye's half second and the grace, not the cleared 30 s");
+    }
+
+    @Test
     void withNothingLeftToSayTheGraceStartsAtOnce() {
         SpeakSession s = open();
         s.text("{\"type\":\"EndAfterSpeech\",\"grace_ms\":0}");

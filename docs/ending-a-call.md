@@ -26,7 +26,8 @@ And what Mauna sends:
 - **What's left is spoken.** Text you sent with `Speak` but didn't flush is flushed and spoken, and answered with
   `Flushed` as any flush is. Flushes already queued are spoken first.
 - **It waits for the speech to play.** Mauna counts the audio as playing at real time from when it was sent, so the
-  end comes after the caller has heard the goodbye, not just after it was sent.
+  end comes after the caller has heard the goodbye, not just after it was sent. Audio sent before a `Clear` isn't
+  counted: a client that clears stops playing what it had.
 - **Then the grace window.** `grace_ms` gives the caller time to say "wait, one more thing". It is 0 to 10000 ms, or
   2000 if left out.
 - **Then `ConversationEnded`,** carrying the `reason` you gave, and the socket closes with 1000. `reason` is your
@@ -89,7 +90,11 @@ speak.onmessage = (e) => {
   if (typeof e.data !== 'string') return play(e.data)
   const msg = JSON.parse(e.data)
   if (msg.type === 'EndCancelled') ending = false
-  if (msg.type === 'ConversationEnded') { ending = false; listen.close(); hangUp(msg.reason) }
+  if (msg.type === 'ConversationEnded') {
+    ending = false
+    listen.send(JSON.stringify({ type: 'CloseStream' }))   // its last transcript comes, then it closes
+    hangUp(msg.reason)
+  }
 }
 ```
 
@@ -120,6 +125,9 @@ Offer the agent's language model a tool it calls when the conversation is over, 
 
 - **Say goodbye first.** Have the model's goodbye spoken in the same turn, before the tool call takes effect. Send its
   text with `Speak`, then `EndAfterSpeech`: Mauna flushes the goodbye, plays it, and then ends.
+- **Don't ask the model for another reply after `end_call`.** Many agent loops send a tool's result back to the model
+  and speak what it answers, and some start a working sound while a tool runs. After `end_call`, a reply's `Speak` or
+  a `StartWorking` takes the end back, so the call never ends: end the turn there instead.
 - **Keep the grace short.** One to three seconds is enough for "wait, one more thing", and short enough that a caller
   who has said goodbye isn't left waiting on the line.
 - **If the caller speaks in the grace window,** send `CancelEnd` and answer them as usual. The model can call
