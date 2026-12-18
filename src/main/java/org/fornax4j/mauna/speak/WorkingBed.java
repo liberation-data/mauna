@@ -2,9 +2,9 @@ package org.fornax4j.mauna.speak;
 
 /**
  * A working sound playing: its loop, read on frame after frame from where the last left off. It begins with a fade in
- * ({@link #fadeIn}), and ends with a fade rather than a cut, either on its own ({@link #fadeOut}) or under the speech
- * that ends it ({@link #fadeUnder}): a loop can be anywhere in its waveform where it starts or stops, and a step there
- * is heard as a click.
+ * ({@link #fadeIn}), and ends with a fade rather than a cut ({@link #fadeOut}), on its own or mixed under the speech
+ * that ends it ({@link WorkingPlayer#underSpeech}): a loop can be anywhere in its waveform where it starts or stops, and
+ * a step there is heard as a click.
  */
 final class WorkingBed {
 
@@ -44,18 +44,5 @@ final class WorkingBed {
         float[] out = next(n);
         for (int i = 0; i < n; i++) out[i] *= 1f - (float) (i + 1) / n;
         return out;
-    }
-
-    /**
-     * Adds a fade-out of {@code n} samples into the start of {@code speech}, so the sound runs on under the speech's
-     * first moments and dies away: no gap before the speech, and no time added. Where the speech is shorter, the fade
-     * is cut at its end.
-     *
-     * @return {@code speech}, with the fade added
-     */
-    float[] fadeUnder(float[] speech, int n) {
-        float[] fade = fadeOut(n);
-        for (int i = 0; i < Math.min(n, speech.length); i++) speech[i] += fade[i];
-        return speech;
     }
 }

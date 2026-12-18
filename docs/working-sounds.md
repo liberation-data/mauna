@@ -32,7 +32,9 @@ audio, or a server with working sounds off. Nothing else is sent in answer.
   begins once that speech has all been sent. If the sound is already playing, it fades out under that speech and plays
   on once it has been sent.
 - **The next reply ends it.** It plays until speech from a flush sent after `StartWorking` begins. Then it fades out
-  over 120 ms under the start of that speech, so there is no gap and no added delay.
+  over 120 ms under the start of that speech, so there is no gap between them. The speech can be heard up to about
+  100 ms later than with no sound playing: that much sound has already been sent ahead when the reply begins, and your
+  client plays it first.
 - **`StopWorking`, `Clear` and `Close` end it too.** `StopWorking` and `Close` fade it out; `Clear` stops it at once,
   as it stops speech.
 - **It stops 15 seconds after `StartWorking`,** fading out, so a lost `StopWorking` never loops forever. Time spent
@@ -44,7 +46,8 @@ audio, or a server with working sounds off. Nothing else is sent in answer.
 The sound is linear16 audio at the socket's `sample_rate`, in binary messages, as speech is. It is sent in real time:
 a frame every 20 ms, 100 ms ahead of where it plays. It fades in over 20 ms where it starts, plays on after speech, or
 takes over from another sound, so it never starts with a click. Your client plays it as it plays speech, and speech never waits
-behind a long stretch of sound.
+behind more than the sound sent ahead: 100 ms of it, or up to 120 ms just after a client that fell behind reading
+catches up.
 
 If your client stops reading, Mauna sends no more sound until it catches up, and then only what is due from then on.
 

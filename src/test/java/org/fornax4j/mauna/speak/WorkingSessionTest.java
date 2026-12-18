@@ -186,6 +186,42 @@ class WorkingSessionTest {
     }
 
     @Test
+    void theFadeUnderAShortFirstChunkCarriesOnIntoTheNext() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text(speak("Here."));
+        s.text("{\"type\":\"Flush\"}");
+        int first = FADE / 2;
+        speech(0).chunk(new Audio(new float[first], RATE));
+        speech(0).chunk(new Audio(new float[4800], RATE));
+        short[] a = sink.audio().get(1), b = sink.audio().get(2);
+        assertEquals(first, a.length);
+        assertEquals(4800, b.length);
+        int rest = FADE - first;
+        assertTrue(peak(b, 0, 480) > 0, "the fade goes on into the second chunk");
+        assertTrue(peak(a, 0, 480) > 4 * peak(b, rest - 480, rest), "falling");
+        assertEquals(0, b[rest - 1], "and ends at zero");
+        assertEquals(0, peak(b, rest, 4800), "then the speech is alone");
+        speech(0).done();
+        assertEquals(List.of("audio", "audio", "audio", "Flushed"), sink.kinds());
+    }
+
+    @Test
+    void speechShorterThanTheFadeIsFollowedByTheRestOfIt() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text(speak("Ok."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).chunk(new Audio(new float[480], RATE));
+        speech(0).done();
+        assertEquals(List.of("audio", "audio", "audio", "Flushed"), sink.kinds());
+        short[] rest = sink.audio().get(2);
+        assertEquals(FADE - 480, rest.length);
+        assertTrue(peak(rest, 0, 480) > 0);
+        assertEquals(0, rest[rest.length - 1], "the fade ends at zero, not cut");
+    }
+
+    @Test
     void speechFlushedBeforeStartWorkingIsSpokenFirstThenTheSoundPlays() {
         SpeakSession s = open();
         s.text(speak("Let me check."));

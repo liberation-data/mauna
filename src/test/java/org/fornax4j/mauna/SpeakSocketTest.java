@@ -354,6 +354,8 @@ class SpeakSocketTest {
             ws.sendText("{\"type\":\"Flush\"}", true).join();
             String next;
             do next = heard.next(); while (!next.equals("audio:4800"));   // the reply, the sound fading under it
+            // The reply, 100 ms, is shorter than the 120 ms fade: the fade's last 20 ms follow it.
+            assertEquals("audio:960", heard.next());
             assertEquals("Flushed", heard.next());
             Thread.sleep(200);
             assertTrue(heard.heard.isEmpty(), "the sound ended with the reply: " + heard.heard);

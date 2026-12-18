@@ -146,17 +146,9 @@ public final class SpeakSession implements Protocol {
     private final Map<String, short[]> added = new HashMap<>();
     /** Their files' lengths, in seconds, by name. */
     private final Map<String, Double> addedSeconds = new HashMap<>();
-    /** The working sound asked for, or null for none. */
-    private WorkingBed bed;
-    /** Flushes from this sequence on end it: those sent before {@code StartWorking} are spoken before it plays. */
-    private int bedFrom;
-    /** Whether it has begun playing, rather than waiting for the speech before it. */
-    private boolean bedPlaying;
-    /** When it began playing, and how many samples of it have been sent since. */
-    private long bedStarted, bedSent;
-    /** When it stops by itself, unless renewed. */
-    private long bedUntil;
-    /** The ticks that send it, to stop. */
+    /** The working sound: asked for, playing, or none. */
+    private final WorkingPlayer player;
+    /** The ticks that send it, to stop: running while one is asked for. */
     private Runnable ticks;
     /** The last of its frames sent: no more is sent while one waits to be written. */
     private CompletableFuture<Void> bedWrite = CompletableFuture.completedFuture(null);
@@ -252,6 +244,7 @@ public final class SpeakSession implements Protocol {
         this.stats = Objects.requireNonNull(stats, "stats");
         this.nanos = Objects.requireNonNull(nanos, "nanos");
         this.events = new Serial(Objects.requireNonNull(events, "events"), this::failed);
+        this.player = new WorkingPlayer(params.sampleRate());
     }
 
     /** Sends the opening {@code Metadata}, as Deepgram does, and meters the session as served. */
@@ -454,12 +447,10 @@ public final class SpeakSession implements Protocol {
             stats.observe("speak", model, "first_audio", Duration.ofNanos(f.firstAudio - f.started));
         }
         f.samples += audio.samples().length;
-        float[] samples = audio.samples();
         // Speech fades a playing working sound out under its start. That of a flush sent after StartWorking ends it;
         // that of one sent before a StartWorking renewing it, which is spoken first, pauses it until all is sent.
-        if (bed != null && bedPlaying) samples = bed.fadeUnder(samples.clone(), samplesOf(FADE));
-        if (bed != null && (f.sequence >= bedFrom || f.sequence < 0)) stopBed();
-        else bedPlaying = false;
+        float[] samples = player.underSpeech(f.sequence, audio.samples());
+        if (player.none()) stopTicks();
         lastWrite = sink.binary(linear16(samples));
     }
 
@@ -481,6 +472,9 @@ public final class SpeakSession implements Protocol {
             return;
         }
         state = State.IDLE;
+        // Speech shorter than the working sound's fade under it: the rest of the fade follows it, so it ends silent.
+        float[] rest = player.restOfFade();
+        if (rest != null) lastWrite = sink.binary(linear16(rest));
         advance();   // waits, as WRITING, for the piece's audio to be written
     }
 
@@ -520,20 +514,8 @@ public final class SpeakSession implements Protocol {
             }
             loop = working.loop(name, params.sampleRate());
         }
-        if (bed != null && bedPlaying) {
-            if (bed.loop() != loop) {
-                // Not while its last frame waits to be written: a client that stops reading, switching sounds, would
-                // otherwise have a fade queued for it with each switch.
-                if (bedWrite.isDone()) sendBed(bed.fadeOut(samplesOf(FADE)));
-                bed = new WorkingBed(loop);
-                bed.fadeIn(samplesOf(FADE_IN));
-            }
-        } else {
-            bed = new WorkingBed(loop);
-            bedPlaying = false;
-        }
-        bedFrom = nextSequence;
-        bedUntil = nanos.getAsLong() + MAX_WORKING.toNanos();
+        float[] fade = player.start(loop, nextSequence, nanos.getAsLong(), bedWrite.isDone());
+        if (fade != null) sendBed(fade);
         if (ticks == null) ticks = ticker.every(FRAME, () -> events.post(this::tick));
         tick();
     }
@@ -616,33 +598,15 @@ public final class SpeakSession implements Protocol {
      * been sent and written; and sends what is due, unless its last frame still waits to be written.
      */
     private void tick() {
-        if (bed == null || state == State.ENDED) return;
+        if (player.none() || state == State.ENDED) return;
         long now = nanos.getAsLong();
-        if (now - bedUntil >= 0) {
+        if (player.expired(now)) {
             fadeBed();
             return;
         }
-        if (!bedPlaying) {
-            if (state != State.IDLE || current != null || !flushes.isEmpty() || !lastWrite.isDone()) return;
-            bedPlaying = true;
-            bedStarted = now;
-            bedSent = 0;
-            bed.fadeIn(samplesOf(FADE_IN));
-        }
-        if (!bedWrite.isDone()) return;
-        // In whole seconds and the rest: nanoseconds times the rate would overflow after some days of renewals.
-        long played = now - bedStarted, rate = params.sampleRate();
-        long due = played / 1_000_000_000L * rate + played % 1_000_000_000L * rate / 1_000_000_000L
-                + samplesOf(LEAD);
-        long behind = due - bedSent;
-        if (behind <= 0) return;
-        // A client that fell behind reading lost that sound already: sent late, it would only pile up.
-        int most = samplesOf(LEAD.plus(FRAME));
-        if (behind > most) {
-            bedSent = due - most;
-            behind = most;
-        }
-        sendBed(bed.next((int) behind));
+        boolean idle = state == State.IDLE && current == null && flushes.isEmpty() && lastWrite.isDone();
+        float[] frame = player.tick(idle, bedWrite.isDone(), now);
+        if (frame != null) sendBed(frame);
     }
 
     /**
@@ -651,32 +615,39 @@ public final class SpeakSession implements Protocol {
      * hold speech back for as long as the sound plays.
      */
     private void sendBed(float[] samples) {
-        bedSent += samples.length;
         bedWrite = sink.binary(linear16(samples));
     }
 
     /**
      * Ends the working sound with a fade, if it plays; else just ends it. What comes after waits for the fade to be
      * written, as for speech: a {@code Close} closes the socket only once it is.
+     *
+     * <p>{@code lastWrite = bedWrite} drops the speech write {@code lastWrite} held, and relies on this rule: while the
+     * sound plays, no speech audio has been sent since it began. It begins only when speech is idle and all its audio
+     * written ({@link #tick}), and the first speech chunk after that ends or pauses it before that chunk is sent
+     * ({@link #audio}). So the write dropped was done before the sound began, and the fade is all there is to wait for.
+     * Speech sent while the sound plays would break that, and would also play out of turn with it.
      */
     private void fadeBed() {
-        if (bed != null && bedPlaying && state != State.ENDED) {
-            sendBed(bed.fadeOut(samplesOf(FADE)));
+        float[] fade = player.fade();
+        if (fade != null && state != State.ENDED) {
+            sendBed(fade);
             lastWrite = bedWrite;
         }
-        stopBed();
+        stopTicks();
     }
 
     /** Ends the working sound at once, and its ticks. */
     private void stopBed() {
-        bed = null;
-        bedPlaying = false;
+        player.stop();
+        stopTicks();
+    }
+
+    /** Stops the working sound's ticks, if they run. */
+    private void stopTicks() {
         if (ticks != null) ticks.run();
         ticks = null;
     }
-
-    /** {@code d} in samples at this socket's rate. */
-    private int samplesOf(Duration d) { return samples(d, params.sampleRate()); }
 
     /** {@code d} in samples at {@code rate}. */
     static int samples(Duration d, int rate) { return (int) (d.toNanos() * rate / 1_000_000_000L); }
