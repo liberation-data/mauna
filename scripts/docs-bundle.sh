@@ -26,6 +26,7 @@ pages=(
     docs/fornax4j-plugin.md
     docs/fornax4j-streaming-api.md
     docs/working-sounds.md
+    docs/ending-a-call.md
     CHANGELOG.md
 )
 for p in "${pages[@]}"; do

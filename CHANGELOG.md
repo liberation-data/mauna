@@ -12,6 +12,12 @@
   default (or `off`) and `MAUNA_WORKING_LEVEL` the level. `GET /v1/speak/working` returns a clip, for clients that
   stitch their audio. These are Mauna's own messages: Deepgram's clients never send them. docs/working-sounds.md has
   the details ([#40](https://github.com/liberation-data/mauna/issues/40)).
+- Ending a call: `EndAfterSpeech` on the speak socket ends the conversation for an agent that hangs up. What is left is
+  spoken (and flushed), and once it has played and a grace window has passed (`grace_ms`, 2 s by default), Mauna sends
+  `ConversationEnded` with the app's `reason` and closes the socket. `CancelEnd`, or a `Speak`, `Flush`, `Clear` or
+  `StartWorking`, takes it back, answered with `EndCancelled`. The speak socket doesn't hear the caller, so an app
+  sends `CancelEnd` when its listen socket hears them in the grace window. docs/ending-a-call.md has the details and
+  how to give an agent an `end_call` tool ([#47](https://github.com/liberation-data/mauna/issues/47)).
 
 ### Other changes
 
