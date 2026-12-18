@@ -222,6 +222,55 @@ class WorkingSessionTest {
     }
 
     @Test
+    void flushedWaitsForTheRestOfTheFadeToBeWrittenAndThePausedSoundAfterIt() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text(speak("Ok."));
+        s.text("{\"type\":\"Flush\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");   // renewed: the reply pauses it
+        speech(0).chunk(new Audio(new float[480], RATE));
+        CompletableFuture<Void> rest = new CompletableFuture<>();
+        sink.writes = rest;
+        speech(0).done();
+        at(60);
+        assertEquals(List.of("audio", "audio", "audio"), sink.kinds(), "the rest of the fade, then nothing yet");
+        sink.writes = CompletableFuture.completedFuture(null);
+        rest.complete(null);
+        at(80);
+        assertEquals(List.of("audio", "audio", "audio", "Flushed", "audio"), sink.kinds());
+    }
+
+    @Test
+    void clearDropsTheFadeStillUnderSpeech() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text(speak("Here."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).chunk(new Audio(new float[480], RATE));
+        s.text("{\"type\":\"Clear\"}");
+        s.text(speak("Again."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(1).chunk(new Audio(new float[FADE], RATE));
+        speech(1).done();
+        assertEquals(List.of("audio", "audio", "Cleared", "audio", "Flushed"), sink.kinds());
+        assertEquals(0, peak(sink.audio().get(2), 0, FADE), "the next speech goes as it is");
+    }
+
+    @Test
+    void closeWhileTheFadeIsUnderSpeechStillSendsItsRest() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text(speak("Bye."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).chunk(new Audio(new float[480], RATE));
+        s.text("{\"type\":\"Close\"}");
+        speech(0).done();
+        assertEquals(List.of("audio", "audio", "audio", "Flushed"), sink.kinds());
+        assertEquals(FADE - 480, sink.audio().get(2).length);
+        assertEquals(SpeakSession.NORMAL, sink.closeCode);
+    }
+
+    @Test
     void speechFlushedBeforeStartWorkingIsSpokenFirstThenTheSoundPlays() {
         SpeakSession s = open();
         s.text(speak("Let me check."));
