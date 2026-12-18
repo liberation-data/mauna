@@ -170,4 +170,46 @@ class SpeakRouteTest {
             assertTrue(new String(r.body()).contains("err_msg"));
         }
     }
+
+    @Test
+    void givesAWorkingSoundsClipOverHttp() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines())) {
+            HttpRequest.Builder get = HttpRequest.newBuilder(URI.create(m.url() + "/v1/speak/working?sound=ambience&seconds=1"));
+            HttpResponse<byte[]> r = HTTP.send(get.header("Authorization", "Token sekrit").build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, r.statusCode());
+            assertEquals("audio/wav", r.headers().firstValue("Content-Type").orElseThrow());
+            assertEquals(44 + 2 * 24000, r.body().length);
+            assertEquals(401, HTTP.send(HttpRequest.newBuilder(URI.create(m.url() + "/v1/speak/working?seconds=1"))
+                    .build(), HttpResponse.BodyHandlers.ofByteArray()).statusCode());
+            HttpResponse<byte[]> posted = post(m, "/v1/speak/working?seconds=1", "Token sekrit", "{}");
+            assertEquals(405, posted.statusCode());
+            assertEquals("GET, HEAD", posted.headers().firstValue("Allow").orElseThrow());
+            assertEquals(400, HTTP.send(HttpRequest.newBuilder(URI.create(m.url() + "/v1/speak/working?seconds=99"))
+                    .header("Authorization", "Token sekrit").build(), HttpResponse.BodyHandlers.ofByteArray())
+                    .statusCode());
+        }
+    }
+
+    @Test
+    void theClipAnswersHeadWithoutABodyAndNeedsAKeyThatMaySpeak(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit", null, Set.of(), null, null, dir, 8, 64),
+                engines())) {
+            URI clip = URI.create(m.url() + "/v1/speak/working?seconds=1");
+            HttpResponse<byte[]> head = HTTP.send(HttpRequest.newBuilder(clip).method("HEAD",
+                    HttpRequest.BodyPublishers.noBody()).header("Authorization", "Token sekrit").build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, head.statusCode());
+            assertEquals("audio/wav", head.headers().firstValue("Content-Type").orElseThrow());
+            assertEquals(0, head.body().length);
+            String p = Reply.JSON.readTree(HTTP.send(HttpRequest.newBuilder(URI.create(m.url() + "/v1/projects"))
+                    .header("Authorization", "Token sekrit").build(), HttpResponse.BodyHandlers.ofString()).body())
+                    .get("projects").get(0).get("project_id").asString();
+            String listener = Reply.JSON.readTree(post(m, "/v1/projects/" + p + "/keys", "Token sekrit",
+                    "{\"comment\":\"ears\",\"scopes\":[\"listen\"]}").body()).get("key").asString();
+            assertEquals(403, HTTP.send(HttpRequest.newBuilder(clip).header("Authorization", "Token " + listener).build(),
+                    HttpResponse.BodyHandlers.ofByteArray()).statusCode());
+        }
+    }
 }

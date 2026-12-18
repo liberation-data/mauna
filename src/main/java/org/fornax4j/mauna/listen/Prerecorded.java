@@ -7,11 +7,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
-import org.fornax4j.mauna.audio.AudioDecoder;
 import org.fornax4j.mauna.audio.AudioDecoderUnavailableException;
-import org.fornax4j.mauna.audio.AudioFormatException;
+import org.fornax4j.mauna.audio.AudioReader;
 import org.fornax4j.mauna.audio.AudioTooLongException;
 import org.fornax4j.mauna.audio.HostAudio;
 import org.fornax4j.mauna.audio.UnsupportedAudioException;
@@ -44,7 +42,7 @@ public final class Prerecorded {
     private final String configuredModel;
     private final InstantSource clock;
     private final Stats stats;
-    private final HostAudio host;
+    private final AudioReader reader;
 
     /**
      * @param configuredModel the model to answer requests that name a Deepgram model, or null for the engines' first
@@ -57,7 +55,7 @@ public final class Prerecorded {
 
     /** @param host the server's decoder, for compressed audio: {@link HostAudio#none()} for none */
     public Prerecorded(VoiceEngines engines, String configuredModel, InstantSource clock, Stats stats, HostAudio host) {
-        this.host = Objects.requireNonNull(host, "host");
+        this.reader = new AudioReader(host);
         this.engines = Objects.requireNonNull(engines, "engines");
         this.configuredModel = configuredModel;
         this.clock = Objects.requireNonNull(clock, "clock");
@@ -80,7 +78,7 @@ public final class Prerecorded {
                 return Reply.badRequest("Mauna doesn't fetch audio from a URL: send the audio itself as the body");
             }
             if (body.length == 0) return Reply.badRequest("the body is empty: send the audio as the body");
-            audio = decode(params, body);
+            audio = reader.read(body, params.encoding(), params.sampleRate(), params.channels());
         } catch (UnsupportedAudioException e) {
             return Reply.error(415, "Unsupported Media Type", e.getMessage());
         } catch (AudioTooLongException e) {
@@ -120,65 +118,6 @@ public final class Prerecorded {
 
     private static boolean isJson(String contentType) {
         return contentType != null && contentType.toLowerCase(Locale.ROOT).strip().startsWith("application/json");
-    }
-
-    /** What a refusal says Mauna reads, without the server's decoder. */
-    private static final String READ = "send WAV, or raw linear16 with encoding=linear16 and sample_rate";
-
-    /** What a refusal says Mauna reads, with the server's decoder. */
-    private static final String READ_DECODED = "send WAV, MP3, FLAC, Opus or Vorbis in Ogg or WebM, "
-            + "or raw linear16 with encoding=linear16 and sample_rate";
-
-    /**
-     * The server's decoder is asked only for audio Mauna doesn't read itself: asking may wait on the server's check of
-     * whether it can decode, which a WAV of PCM or raw linear16 has no need of.
-     */
-    private Audio decode(ListenParams params, byte[] body) {
-        // A WAV's own header wins over encoding and sample_rate, which clients of the streaming API often send too:
-        // read as raw linear16, the header would be heard as a click, or refused as part of a frame.
-        if (AudioDecoder.isWav(body)) {
-            try {
-                return AudioDecoder.wav(body);
-            } catch (UnsupportedAudioException e) {   // μ-law, A-law: the server's decoder may read them
-                var decoder = host.decoder();
-                if (decoder.isEmpty()) throw e;
-                return hostDecoded(decoder.get(), body, e.getMessage());
-            }
-        }
-        // So does a container's signature. A bare frame's sync is weaker: raw audio of the encoding named can start like
-        // one (μ-law silence is 0xFF bytes), so it isn't sent to the server's decoder as MP3.
-        String format = AudioDecoder.unread(body);
-        if (format != null && (params.encoding() == null || !AudioDecoder.isFrameSync(body))) {
-            var decoder = host.decoder();
-            String refusal = format + " audio isn't read: " + read(decoder);
-            if (decoder.isPresent() && HostAudio.sends(format)) return hostDecoded(decoder.get(), body, refusal);
-            throw new UnsupportedAudioException(refusal);
-        }
-        if (params.encoding() != null) {
-            if (!params.encoding().equals("linear16"))
-                throw new UnsupportedAudioException("encoding " + params.encoding() + " isn't read: "
-                        + read(host.decoder()));
-            if (params.sampleRate() == 0) throw new AudioFormatException("linear16 audio needs its sample_rate");
-            return AudioDecoder.linear16(body, params.sampleRate(), params.channels());
-        }
-        throw new AudioFormatException("this audio isn't read: " + read(host.decoder()));
-    }
-
-    /** What a refusal says Mauna reads, with the server's {@code decoder} or without one. */
-    private static String read(Optional<org.fornax4j.api.plugin.AudioDecoder> decoder) {
-        return decoder.isPresent() ? READ_DECODED : READ;
-    }
-
-    /**
-     * {@code body} decoded by the server's decoder, a format it refuses refused with {@code refusal}: the server's own
-     * words name every format of its build, which isn't what Mauna takes.
-     */
-    private Audio hostDecoded(org.fornax4j.api.plugin.AudioDecoder d, byte[] body, String refusal) {
-        try {
-            return host.decode(d, body);
-        } catch (UnsupportedAudioException e) {
-            throw new UnsupportedAudioException(refusal);
-        }
     }
 
     private ObjectNode response(ListenParams params, String model, Audio audio, Transcript transcript, byte[] body) {

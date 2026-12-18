@@ -1,6 +1,7 @@
 package org.fornax4j.mauna;
 
 import org.fornax4j.mauna.engine.Pronunciations;
+import org.fornax4j.mauna.speak.WorkingSounds;
 import org.fornax4j.mauna.socket.SocketLimit;
 
 import java.nio.file.Path;
@@ -32,10 +33,12 @@ import java.util.stream.Collectors;
  * @param maxSocketsMaster the same for the master key and its tokens, or for anyone when Mauna has no key; 0 for none
  * @param pronunciations how to say words the speech models would say wrong, each spelled as the model is to say it
  *                  ({@link Pronunciations#DEFAULT}: Mauna's own name); null for the default
+ * @param workingSounds the working sounds a speak socket may play while a voice agent is busy, or null for
+ *                  {@link WorkingSounds#DEFAULT}
  */
 public record MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins,
         String speakModel, String speakVoice, Path dataDir, int maxSocketsPerKey, int maxSocketsMaster,
-        Pronunciations pronunciations) {
+        Pronunciations pronunciations, WorkingSounds workingSounds) {
 
     /** Loopback, so nothing beyond this machine can connect unless the operator says so. */
     public static final String DEFAULT_HOST = "127.0.0.1";
@@ -57,12 +60,21 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
         if (maxSocketsMaster < 0)
             throw new IllegalArgumentException("maxSocketsMaster must be 0 or more, not " + maxSocketsMaster);
         if (pronunciations == null) pronunciations = Pronunciations.DEFAULT;
+        if (workingSounds == null) workingSounds = WorkingSounds.DEFAULT;
         // Browsers send an origin's scheme and host in lower case.
         allowedOrigins = allowedOrigins.stream().map(o -> o.toLowerCase(java.util.Locale.ROOT))
                 .collect(Collectors.toUnmodifiableSet());
         for (String o : allowedOrigins)
             if (!o.equals("*") && !o.matches("https?://[^/\\s]+"))
                 throw new IllegalArgumentException("an allowed origin is * or scheme://host[:port], not \"" + o + "\"");
+    }
+
+    /** With the default working sounds ({@link WorkingSounds#DEFAULT}). */
+    public MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins,
+            String speakModel, String speakVoice, Path dataDir, int maxSocketsPerKey, int maxSocketsMaster,
+            Pronunciations pronunciations) {
+        this(host, port, masterKey, listenModel, allowedOrigins, speakModel, speakVoice, dataDir, maxSocketsPerKey,
+                maxSocketsMaster, pronunciations, WorkingSounds.DEFAULT);
     }
 
     /** With the default pronunciations ({@link Pronunciations#DEFAULT}). */
@@ -105,12 +117,15 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
      * From environment variables: {@code MAUNA_HOST}, {@code MAUNA_PORT}, {@code MAUNA_API_KEY},
      * {@code MAUNA_LISTEN_MODEL}, {@code MAUNA_ALLOWED_ORIGINS} (comma-separated), {@code MAUNA_SPEAK_MODEL} and
      * {@code MAUNA_SPEAK_VOICE}, {@code MAUNA_DATA_DIR}, {@code MAUNA_MAX_SOCKETS_PER_KEY},
-     * {@code MAUNA_MAX_SOCKETS_MASTER} and {@code MAUNA_SPEAK_PRONOUNCE} ({@link Pronunciations#parse}), each falling
-     * back to its default when unset or empty.
+     * {@code MAUNA_MAX_SOCKETS_MASTER}, {@code MAUNA_SPEAK_PRONOUNCE} ({@link Pronunciations#parse}), and
+     * {@code MAUNA_WORKING_SOUND}, {@code MAUNA_WORKING_LEVEL} and {@code MAUNA_WORKING_SOUNDS} ({@link WorkingSounds#of}),
+     * each falling back to its default when unset or empty.
      * The data folder's default is the platform's place for an app's data ({@link #defaultDataDir}).
      *
      * @throws IllegalArgumentException for a {@code MAUNA_PORT} that isn't a port number, an origin that isn't one, or
-     *         a socket limit that isn't a whole number from 0, or pronunciations that aren't {@code word=spelling} pairs
+     *         a socket limit that isn't a whole number from 0, pronunciations that aren't {@code word=spelling} pairs, or
+     *         working sounds {@link WorkingSounds#of} refuses: an unknown default sound, a level out of range, or a
+     *         sounds folder that isn't one or holds a file that can't be a sound
      */
     public static MaunaConfig fromEnvironment(Map<String, String> env) {
         String host = value(env, "MAUNA_HOST");
@@ -130,7 +145,9 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
                 listen == null ? null : listen.strip(), allowed, speak == null ? null : speak.strip(),
                 voice == null ? null : voice.strip(), dataDir(env),
                 limit(env, "MAUNA_MAX_SOCKETS_PER_KEY", SocketLimit.DEFAULT_PER_KEY),
-                limit(env, "MAUNA_MAX_SOCKETS_MASTER", SocketLimit.DEFAULT_MASTER), pronunciations(env));
+                limit(env, "MAUNA_MAX_SOCKETS_MASTER", SocketLimit.DEFAULT_MASTER), pronunciations(env),
+                WorkingSounds.of(value(env, "MAUNA_WORKING_SOUND"), value(env, "MAUNA_WORKING_LEVEL"),
+                        value(env, "MAUNA_WORKING_SOUNDS")));
     }
 
     private static Pronunciations pronunciations(Map<String, String> env) {
@@ -189,6 +206,6 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
                 + ", listenModel=" + listenModel + ", allowedOrigins=" + allowedOrigins.stream().sorted().toList()
                 + ", speakModel=" + speakModel + ", speakVoice=" + speakVoice + ", dataDir=" + dataDir
                 + ", maxSocketsPerKey=" + maxSocketsPerKey + ", maxSocketsMaster=" + maxSocketsMaster
-                + ", pronunciations=" + pronunciations + "]";
+                + ", pronunciations=" + pronunciations + ", workingSounds=" + workingSounds + "]";
     }
 }

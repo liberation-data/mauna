@@ -85,10 +85,18 @@ public final class HostAudio {
      * @throws AudioDecoderUnavailableException if the decoder took too long, its turn included, or the server is
      *                                        stopping
      */
-    public Audio decode(AudioDecoder d, byte[] body) {
+    public Audio decode(AudioDecoder d, byte[] body) { return decode(d, body, MAX_DURATION); }
+
+    /**
+     * As {@link #decode(AudioDecoder, byte[])}, no further than {@code longest}, up to {@link #MAX_DURATION}: audio
+     * longer is refused as too long.
+     */
+    public Audio decode(AudioDecoder d, byte[] body, Duration longest) {
+        Duration most = longest.compareTo(MAX_DURATION) < 0 ? longest : MAX_DURATION;
+        long bytes = Math.min(MAX_DECODED_BYTES, Math.max(1, most.toMillis()) * SAMPLE_RATE / 1000 * Float.BYTES);
         DecodeOptions options = DecodeOptions.DEFAULT.withSampleRate(SAMPLE_RATE).withChannels(1)
-                .withMaxDuration(MAX_DURATION).withTimeLimit(TIME_LIMIT).withMaxInputBytes(maxInputBytes)
-                .withMaxDecodedBytes(MAX_DECODED_BYTES)
+                .withMaxDuration(most).withTimeLimit(TIME_LIMIT).withMaxInputBytes(maxInputBytes)
+                .withMaxDecodedBytes(bytes)
                 .withContainers(asked(CONTAINERS, d.containers()).toArray(String[]::new))
                 .withCodecs(asked(CODECS, d.codecs()).toArray(String[]::new));
         DecodedAudio decoded;

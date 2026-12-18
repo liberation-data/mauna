@@ -43,7 +43,7 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram or OpenAI
 - **`endpointing`** is the silence that ends speech, giving `speech_final`. `endpointing=false` turns it off: finals then come at `Finalize`, `CloseStream`, or once 30 s of speech fill the model's window.
 
 **Streamed speech: the `/v1/speak` WebSocket.**
-- **Messages in:** `Speak`, `Flush`, `Clear` and `Close`.
+- **Messages in:** `Speak`, `Flush`, `Clear` and `Close`. Mauna also takes its own `StartWorking`, `StopWorking` and `AddWorkingSound`, which play a sound while a voice agent is busy ([Working sounds](working-sounds.md)); Deepgram's clients never send them.
 - **`Close`** speaks what is left before the socket closes (1000), as Deepgram does: the audio of each flush waiting or being spoken, and its `Flushed`, then the audio of any text never flushed, with no `Flushed`. Messages after it are ignored. A client that wants to stop at once closes the socket itself, or sends `Clear` first.
 - **Messages out:** an opening `Metadata`, `linear16` audio, `Flushed`, `Cleared` and `Warning`. A flush's audio comes a sentence at a time, each as soon as it is spoken (a long first sentence cut at a clause, so it starts sooner); after `Cleared`, none of the cleared speech's audio comes.
 - **Parameters:** `model`, `encoding` (`linear16`), `sample_rate` (8000 to 48000: the model's speech is resampled to it), `speed` and `container` (`none`).
@@ -56,6 +56,8 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram or OpenAI
 - **The answer** is the text spoken, as `linear16` in a WAV file (`audio/wav`), or raw with `container=none` (`audio/l16`), with Deepgram's `dg-model-name`, `dg-model-uuid`, `dg-char-count` and `dg-request-id` headers.
 - **Pronunciation:** on the socket and `POST /v1/speak` alike, the words set in `MAUNA_SPEAK_PRONOUNCE` (`Mauna` by default) are given to the voice in their spelling; `dg-char-count` and the usage counts are of the text as sent.
 - **Parameters:** `model`, `encoding` (`linear16`), `container` (`wav` or `none`), `sample_rate` (8000 to 48000) and `speed` (0.7 to 1.5, as on the socket). The model is chosen as the speak socket chooses it.
+
+**Working sounds: `GET /v1/speak/working`.** Mauna's own, not Deepgram's: a clip of a working sound, for a client that stitches its audio itself ([Working sounds](working-sounds.md)).
 
 **Models: `GET /v1/models`.** For any valid key or token, as the list of projects is.
 - **`stt`:** each local model that transcribes, its `name`, `canonical_name` and `architecture` all its id, which is what `model=` takes.
@@ -143,7 +145,7 @@ Times in `audio_start_ms` and `audio_end_ms` are milliseconds of audio sent, wha
 **Known differences.**
 - **`client_secrets` doesn't keep the session.** OpenAI's secret carries the session it was minted with. Mauna's token is the same as a grant's: the socket starts from the defaults, and the client sends its `session.update` there.
 - **Idle sockets.** A socket that has started transcribing and sends no event for 10 minutes is closed with 1011 (`no audio or event within the timeout`); one that hasn't started, after 10 minutes and 5 seconds with no traffic. That leaves a push-to-talk client (`turn_detection: null`) minutes between turns, while a socket left behind still gives back its stream.
-- **Event size.** OpenAI allows 15 MiB of audio in one `input_audio_buffer.append`. Mauna takes up to about 32 s of PCM in one, or 196 s of G.711 (2 MiB of base64, 1.5 MiB of audio), which live clients, sending a fraction of a second per event, stay far under; a larger message closes the socket with 1009 (message too big), and none of its audio is transcribed. The limit keeps the memory each socket holds while it reads an append small. Any other event is at most 64 KiB, as a control message on Mauna's other sockets, or it gets an `error` (`event_too_large`).
+- **Event size.** OpenAI allows 15 MiB of audio in one `input_audio_buffer.append`. Mauna takes up to about 32 s of PCM in one, or 196 s of G.711 (2 MiB of base64, 1.5 MiB of audio), which live clients, sending a fraction of a second per event, stay far under; a larger message closes the socket with 1009 (message too big), and none of its audio is transcribed. The limit keeps the memory each socket holds while it reads an append small. Any other event is at most 64 KiB, as a control message on the listen socket is, or it gets an `error` (`event_too_large`).
 - **`usage`** is the turn's audio in seconds. OpenAI's token counts aren't given.
 - **No logprobs**, and `include` is always null.
 

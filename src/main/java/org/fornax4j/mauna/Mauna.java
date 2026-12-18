@@ -30,6 +30,7 @@ import org.eclipse.jetty.util.Fields;
 import org.eclipse.jetty.util.thread.VirtualThreadPool;
 import org.eclipse.jetty.websocket.server.ServerWebSocketContainer;
 import org.fornax4j.api.plugin.AudioDecoder;
+import org.fornax4j.mauna.audio.AudioReader;
 import org.fornax4j.mauna.audio.HostAudio;
 import org.fornax4j.mauna.auth.Access;
 import org.fornax4j.mauna.auth.AccessTokens;
@@ -63,6 +64,7 @@ import org.fornax4j.mauna.socket.SocketLimit;
 import org.fornax4j.mauna.speak.SpeakParams;
 import org.fornax4j.mauna.speak.SpeakSession;
 import org.fornax4j.mauna.speak.SpeechRequest;
+import org.fornax4j.mauna.speak.WorkingSounds;
 import org.fornax4j.mauna.usage.Usage;
 import org.fornax4j.mauna.stats.Stats;
 import tools.jackson.databind.JsonNode;
@@ -246,7 +248,7 @@ public final class Mauna implements AutoCloseable {
         // (LISTEN_IDLE, REALTIME_IDLE, SPEAK_IDLE); the handshake before that runs under the connector's own idle timeout.
         sockets.setIdleTimeout(Duration.ofSeconds(15));
         sockets.setMaxBinaryMessageSize(1 << 20);
-        sockets.setMaxTextMessageSize(64 << 10);   // /v1/realtime raises its own: REALTIME_MAX_TEXT
+        sockets.setMaxTextMessageSize(64 << 10);   // /v1/realtime and /v1/speak raise their own: maxText
         server.setHandler(new Routes(config, engines, new Authenticator(keys, new AccessTokens(InstantSource.system()),
                 store), origins, sockets, store, connections, usage, decoder));
         server.setStopAtShutdown(false);
@@ -381,6 +383,9 @@ public final class Mauna implements AutoCloseable {
         private final SocketLimit limit;
         private final RefusalLog refusals = new RefusalLog();
         private final Usage usage;
+        private final WorkingSounds workingSounds;
+        /** Reads the working sounds a speak socket's client adds, as {@code POST /v1/listen} reads its audio. */
+        private final AudioReader reader;
 
         Routes(MaunaConfig config, VoiceEngines engines, Authenticator auth, OriginGuard guard,
                 ServerWebSocketContainer sockets, KeyStore store, Connections connections, Usage usage,
@@ -396,8 +401,10 @@ public final class Mauna implements AutoCloseable {
             // speech says words as the config spells them (mauna#27); Mauna.engines() stays the engines it was given
             engines = PronouncingEngines.of(engines, config.pronunciations());
             this.engines = engines;
-            this.prerecorded = new Prerecorded(engines, config.listenModel(), InstantSource.system(), stats,
-                    new HostAudio(decoder, MAX_BODY_BYTES));
+            HostAudio host = new HostAudio(decoder, MAX_BODY_BYTES);
+            this.prerecorded = new Prerecorded(engines, config.listenModel(), InstantSource.system(), stats, host);
+            this.reader = new AudioReader(host);
+            this.workingSounds = config.workingSounds();
             this.speech = new SpeechRequest(engines, config.speakModel(), config.speakVoice(), stats);
             this.auth = auth;
             this.guard = guard;
@@ -494,6 +501,11 @@ public final class Mauna implements AutoCloseable {
                     response.getHeaders().put(HttpHeader.ALLOW, KeyRoutes.allowed(path));
                 return send(response, callback, reply);
             }
+            if (path.equals("/v1/speak/working")) {
+                if (!method.equals("GET") && !method.equals("HEAD")) return notAllowed(response, callback, "GET, HEAD");
+                if (!caller.may(Scope.SPEAK)) return send(response, callback, forbidden());
+                return answer(response, callback, SpeechRequest.working(query(request), workingSounds));
+            }
             if (path.equals("/v1/speak")) {
                 if (!method.equals("POST")) return notAllowed(response, callback, "POST");
                 if (!caller.may(Scope.SPEAK)) return send(response, callback, forbidden());
@@ -509,16 +521,7 @@ public final class Mauna implements AutoCloseable {
                     answer = new SpeechRequest.Refused(Reply.error(HttpStatus.INTERNAL_SERVER_ERROR_500,
                             "Internal Server Error", "speech failed; the server's log says why"));
                 }
-                return switch (answer) {
-                    case SpeechRequest.Refused r -> send(response, callback, r.reply());
-                    case SpeechRequest.Spoken s -> {
-                        response.setStatus(HttpStatus.OK_200);
-                        s.headers().forEach((k, v) -> response.getHeaders().put(k, v));
-                        response.getHeaders().put(HttpHeader.CONTENT_TYPE, s.contentType());
-                        response.write(true, ByteBuffer.wrap(s.body()), callback);
-                        yield true;
-                    }
-                };
+                return answer(response, callback, answer);
             }
             if (path.equals("/v1/listen")) {
                 if (!method.equals("POST")) return notAllowed(response, callback, "POST");
@@ -753,8 +756,22 @@ public final class Mauna implements AutoCloseable {
                 return refuse(response, callback, e, "the speak socket");
             }
             return openSocket(request, response, callback, sink -> new SpeakSession(engines, speaker.model(),
-                    speaker.voice(), params, sink, stats, System::nanoTime, meter(caller.principal(), "speak")),
-                    "speech failed", caller, SPEAK_IDLE);
+                    speaker.voice(), params, sink, stats, System::nanoTime, meter(caller.principal(), "speak"),
+                    workingSounds, reader), "speech failed", caller, SPEAK_IDLE);
+        }
+
+        /** Sends a speech answer: its error, or its audio with its headers. */
+        private static boolean answer(Response response, Callback callback, SpeechRequest.Answer answer) {
+            return switch (answer) {
+                case SpeechRequest.Refused r -> send(response, callback, r.reply());
+                case SpeechRequest.Spoken s -> {
+                    response.setStatus(HttpStatus.OK_200);
+                    s.headers().forEach((k, v) -> response.getHeaders().put(k, v));
+                    response.getHeaders().put(HttpHeader.CONTENT_TYPE, s.contentType());
+                    response.write(true, ByteBuffer.wrap(s.body()), callback);
+                    yield true;
+                }
+            };
         }
 
         /**
@@ -768,6 +785,18 @@ public final class Mauna implements AutoCloseable {
             LOG.log(System.Logger.Level.ERROR, what + "'s handshake failed", e);
             return send(response, callback, Reply.error(HttpStatus.INTERNAL_SERVER_ERROR_500, "Internal Server Error",
                     what + " failed; the server's log says why"));
+        }
+
+        /**
+         * The longest text message a socket at {@code path} takes, or 0 for the server's: Realtime's audio comes in
+         * base64, as does a working sound a speak socket's client adds.
+         */
+        private static long maxText(String path) {
+            return switch (path) {
+                case "/v1/realtime" -> REALTIME_MAX_TEXT;
+                case "/v1/speak" -> SpeakSession.MAX_TEXT_BYTES;
+                default -> 0;
+            };
         }
 
         /** Upgrades to a socket speaking {@code protocols}' protocol, accepting the subprotocol it authenticated by. */
@@ -807,7 +836,7 @@ public final class Mauna implements AutoCloseable {
                     accept.ifPresent(name -> subprotocols(request).stream().filter(p -> p.equalsIgnoreCase(name))
                             .findFirst().ifPresent(resp::setAcceptedSubProtocol));
                     return new ProtocolSocket(protocols, failure, access, connections, idle,
-                            SPEAK_WRITE_STALL, slot, path.equals("/v1/realtime") ? REALTIME_MAX_TEXT : 0);
+                            SPEAK_WRITE_STALL, slot, maxText(path));
                 }, request, response, answered);
             } catch (RuntimeException | Error e) {
                 slot.run();
