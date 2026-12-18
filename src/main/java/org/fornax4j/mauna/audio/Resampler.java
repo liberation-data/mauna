@@ -8,6 +8,8 @@ public final class Resampler {
 
     /** Taps each side of a sample. */
     private static final int HALF_TAPS = 16;
+    /** The filter's table: its values per zero crossing of the sinc, between which it is interpolated. */
+    private static final int STEPS = 512;
 
     /**
      * {@code samples} at {@code from} Hz, as they would be at {@code to} Hz.
@@ -23,14 +25,22 @@ public final class Resampler {
         // Below the input's rate, the filter's cutoff falls to the output's Nyquist frequency, and it widens to match.
         double cutoff = Math.min(1.0, (double) to / from);
         int half = (int) Math.ceil(HALF_TAPS / cutoff);
+        // The filter, worked out once at fine steps and interpolated: a sine and a cosine for every tap made a 30-second
+        // sound at 48 kHz take seconds.
+        double span = half * cutoff;
+        int points = (int) Math.ceil(span) * STEPS;
+        double[] kernel = new double[points + 2];
+        for (int j = 0; j <= points; j++) kernel[j] = sinc((double) j / points * span) * hann((double) j / points);
+        double scale = points / (double) half;
         for (int i = 0; i < n; i++) {
             double at = i * step;
             int centre = (int) Math.floor(at);
             double sum = 0, weights = 0;
-            for (int k = centre - half + 1; k <= centre + half; k++) {
-                if (k < 0 || k >= samples.length) continue;
-                double x = (at - k) * cutoff;
-                double w = sinc(x) * hann((at - k) / half);
+            for (int k = Math.max(0, centre - half + 1), last = Math.min(samples.length - 1, centre + half); k <= last;
+                    k++) {
+                double p = Math.abs(at - k) * scale;
+                int j = (int) p;
+                double w = kernel[j] + (p - j) * (kernel[j + 1] - kernel[j]);
                 sum += samples[k] * w;
                 weights += w;
             }

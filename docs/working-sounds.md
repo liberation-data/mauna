@@ -99,8 +99,9 @@ For a client that stitches its audio together itself, `GET /v1/speak/working` re
 - **`sound`:** a built-in or server sound; the server's default if left out.
 - **`encoding`, `sample_rate` and `container`:** as for `POST /v1/speak`. The default is a WAV file at 24 kHz.
 
-The clip fades in over its first 20 ms and out over its last 120 ms, so it can go between pieces of speech as it is.
-It needs a key that may speak, and isn't counted as usage: no model runs.
+The clip fades in over its first 20 ms and out over its last 120 ms (over its second half, for one under a
+quarter-second), so it can go between pieces of speech as it is. It needs a key that may speak, and isn't counted as
+usage: no model runs.
 
 ```sh
 curl -H "Authorization: Token $MAUNA_API_KEY" -o typing.wav \

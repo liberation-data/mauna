@@ -120,6 +120,17 @@ class WorkingSessionTest {
     }
 
     @Test
+    void aSoundRenewedForDaysIsStillPaced() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        // Renewed all along, 200 hours on: nanoseconds times the rate are past a long's range by then.
+        nanos.set(200L * 3600 * 1_000_000_000L);
+        sink.forget();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        assertEquals(List.of(LEAD + FRAME), sink.audio().stream().map(a -> a.length).toList());
+    }
+
+    @Test
     void startWorkingSendsTheSoundALeadAheadThenAFrameAtATime() {
         SpeakSession s = open();
         s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");

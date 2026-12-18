@@ -624,7 +624,10 @@ public final class SpeakSession implements Protocol {
             bed.fadeIn(samplesOf(FADE_IN));
         }
         if (!bedWrite.isDone()) return;
-        long due = (now - bedStarted) * params.sampleRate() / 1_000_000_000L + samplesOf(LEAD);
+        // In whole seconds and the rest: nanoseconds times the rate would overflow after some days of renewals.
+        long played = now - bedStarted, rate = params.sampleRate();
+        long due = played / 1_000_000_000L * rate + played % 1_000_000_000L * rate / 1_000_000_000L
+                + samplesOf(LEAD);
         long behind = due - bedSent;
         if (behind <= 0) return;
         // A client that fell behind reading lost that sound already: sent late, it would only pile up.

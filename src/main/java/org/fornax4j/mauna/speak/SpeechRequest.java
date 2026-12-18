@@ -132,8 +132,8 @@ public final class SpeechRequest {
      * {@link WorkingSounds#MAX_SECONDS}), for a client that stitches its audio itself. The {@code sound} is a built-in
      * or server sound's name, or the server's default for none; {@code encoding}, {@code sample_rate} and
      * {@code container} are as for {@code POST /v1/speak}. It begins with {@link SpeakSession#FADE_IN}'s fade in and
-     * ends with {@link SpeakSession#FADE}'s fade out, so it can be put between speech as it is. Nothing is metered: no
-     * model runs.
+     * ends with {@link SpeakSession#FADE}'s fade out (over its second half, for a clip under twice that), so it can be
+     * put between speech as it is. Nothing is metered: no model runs.
      */
     public static Answer working(Map<String, List<String>> query, WorkingSounds working) {
         SpeakParams params;
