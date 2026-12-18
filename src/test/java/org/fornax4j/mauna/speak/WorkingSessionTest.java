@@ -373,6 +373,7 @@ class WorkingSessionTest {
         SpeakSession s = open();
         s.text("{\"type\":\"AddWorkingSound\",\"name\":\"Cafe\",\"audio\":\"\"}");
         s.text(add("hum", WorkingSoundsTest.noise(1, 8000)));
+        s.text(add("none", WorkingSoundsTest.noise(1, 8000)));
         s.text("{\"type\":\"AddWorkingSound\",\"name\":\"cafe\"}");
         s.text("{\"type\":\"AddWorkingSound\",\"name\":\"cafe\",\"audio\":\"not base64!\"}");
         s.text("{\"type\":\"AddWorkingSound\",\"name\":\"cafe\",\"audio\":\""
@@ -385,6 +386,7 @@ class WorkingSessionTest {
         assertEquals(List.of(
                 "AddWorkingSound's name is 1 to 32 lower-case letters, digits, - or _",
                 "\"hum\" is one of the server's sounds: name yours another way",
+                "\"none\" stops the working sound: name yours another way",
                 "AddWorkingSound's audio is an audio file, in base64",
                 "AddWorkingSound's audio isn't base64",
                 "the working sound \"cafe\" isn't read: this isn't an audio file Mauna reads: send a WAV file",

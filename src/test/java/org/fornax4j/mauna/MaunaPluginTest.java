@@ -53,6 +53,18 @@ class MaunaPluginTest {
     }
 
     @Test
+    void workingSoundsAreSettings() {
+        MaunaConfig c = MaunaPlugin.config(Map.of("MAUNA_WORKING_SOUND", "hum", "MAUNA_WORKING_LEVEL", "-40"),
+                LOOPBACK, Map.of());
+        assertEquals("hum", c.workingSounds().defaultSound());
+        assertEquals(-40, c.workingSounds().levelDb());
+        assertFalse(MaunaPlugin.config(Map.of("MAUNA_WORKING_SOUND", "off"), LOOPBACK, Map.of()).workingSounds().on());
+        var e = assertThrows(IllegalArgumentException.class, () -> MaunaPlugin.config(
+                Map.of("MAUNA_WORKING_SOUNDS", "/no/such/folder"), LOOPBACK, Map.of()));
+        assertTrue(e.getMessage().startsWith("MAUNA_WORKING_SOUNDS must be a folder of WAV files"), e.getMessage());
+    }
+
+    @Test
     void noSettingsAreMaunasDefaultsOnTheServersAddress() {
         MaunaConfig c = MaunaPlugin.config(Map.of(), LOOPBACK, Map.of());
         assertEquals("127.0.0.1", c.host());

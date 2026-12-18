@@ -34,6 +34,8 @@ public record WorkingSounds(String defaultSound, double levelDb, Map<String, Aud
     public static final String HUM = "hum";
     /** The built-in sounds. */
     public static final Set<String> BUILT_IN = Set.of(TYPING, AMBIENCE, HUM);
+    /** Not a sound: {@code StartWorking} naming it stops the sound, so no sound may take it as its name. */
+    public static final String NONE = "none";
 
     /** The level unless set: quiet under speech, which is usually 10 to 20 dB louder. */
     public static final double DEFAULT_LEVEL_DB = -30;
@@ -71,7 +73,8 @@ public record WorkingSounds(String defaultSound, double levelDb, Map<String, Aud
 
     /**
      * @throws IllegalArgumentException for a level outside {@link #MIN_LEVEL_DB} to {@link #MAX_LEVEL_DB}, a server
-     *                                  sound named as a built-in one or not as {@link #validName} allows, or a default
+     *                                  sound named as a built-in one, {@link #NONE} or not as {@link #validName} allows,
+     *                                  or a default
      *                                  sound that is neither built in nor the server's
      */
     public WorkingSounds {
@@ -84,6 +87,7 @@ public record WorkingSounds(String defaultSound, double levelDb, Map<String, Aud
                 throw new IllegalArgumentException("a working sound's name is 1 to 32 lower-case letters, digits, - or _,"
                         + " not \"" + name + "\"");
             if (BUILT_IN.contains(name)) throw new IllegalArgumentException("\"" + name + "\" is a built-in sound");
+            if (name.equals(NONE)) throw new IllegalArgumentException("\"none\" stops the sound: it can't name one");
         }
         if (defaultSound != null && !BUILT_IN.contains(defaultSound) && !server.containsKey(defaultSound))
             throw new IllegalArgumentException("there is no working sound \"" + defaultSound + "\": "
@@ -131,9 +135,9 @@ public record WorkingSounds(String defaultSound, double levelDb, Map<String, Aud
                 String file = f.getFileName().toString();
                 if (!file.toLowerCase(Locale.ROOT).endsWith(".wav") || !Files.isRegularFile(f)) continue;
                 String name = file.substring(0, file.length() - 4).toLowerCase(Locale.ROOT);
-                if (!validName(name) || BUILT_IN.contains(name))
+                if (!validName(name) || BUILT_IN.contains(name) || name.equals(NONE))
                     throw new IllegalArgumentException("MAUNA_WORKING_SOUNDS: " + file + " can't name a sound: a name is"
-                            + " 1 to 32 lower-case letters, digits, - or _, and not typing, ambience or hum");
+                            + " 1 to 32 lower-case letters, digits, - or _, and not typing, ambience, hum or none");
                 if (sounds.containsKey(name))
                     throw new IllegalArgumentException("MAUNA_WORKING_SOUNDS: two files name the sound \"" + name
                             + "\": names are taken in lower case");

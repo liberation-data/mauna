@@ -151,6 +151,12 @@ class WorkingSoundsTest {
         Files.write(dir.resolve("typing.wav"), wav(noise(1, 8000)));
         assertTrue(refused(dir).contains("typing.wav can't name a sound"), refused(dir));
         Files.delete(dir.resolve("typing.wav"));
+        // "none" stops the sound, so a sound of that name could never play.
+        Files.write(dir.resolve("none.wav"), wav(noise(1, 8000)));
+        assertTrue(refused(dir).contains("none.wav can't name a sound"), refused(dir));
+        Files.delete(dir.resolve("none.wav"));
+        assertThrows(IllegalArgumentException.class,
+                () -> new WorkingSounds(null, WorkingSounds.DEFAULT_LEVEL_DB, Map.of("none", noise(1, 8000))));
         Files.write(dir.resolve("cafe.wav"), wav(noise(1, 8000)));
         Files.write(dir.resolve("CAFE.wav"), wav(noise(1, 8000)));
         if (Files.list(dir).count() == 2)   // a file system that tells names apart by case

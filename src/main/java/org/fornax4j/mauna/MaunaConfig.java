@@ -123,7 +123,9 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
      * The data folder's default is the platform's place for an app's data ({@link #defaultDataDir}).
      *
      * @throws IllegalArgumentException for a {@code MAUNA_PORT} that isn't a port number, an origin that isn't one, or
-     *         a socket limit that isn't a whole number from 0, or pronunciations that aren't {@code word=spelling} pairs
+     *         a socket limit that isn't a whole number from 0, pronunciations that aren't {@code word=spelling} pairs, or
+     *         working sounds {@link WorkingSounds#of} refuses: an unknown default sound, a level out of range, or a
+     *         sounds folder that isn't one or holds a file that can't be a sound
      */
     public static MaunaConfig fromEnvironment(Map<String, String> env) {
         String host = value(env, "MAUNA_HOST");

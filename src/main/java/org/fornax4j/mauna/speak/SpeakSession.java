@@ -505,7 +505,7 @@ public final class SpeakSession implements Protocol {
             return;
         }
         String name = sound.isString() ? sound.asString() : working.defaultSound();
-        if (name.equals("none")) {
+        if (name.equals(WorkingSounds.NONE)) {
             stopWorking();
             return;
         }
@@ -557,6 +557,10 @@ public final class SpeakSession implements Protocol {
         }
         if (working.has(name)) {
             warn("\"" + name + "\" is one of the server's sounds: name yours another way");
+            return;
+        }
+        if (name.equals(WorkingSounds.NONE)) {
+            warn("\"none\" stops the working sound: name yours another way");
             return;
         }
         if (!added.containsKey(name) && added.size() >= MAX_SOUNDS) {
