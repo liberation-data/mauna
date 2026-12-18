@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Mauna's docs as Markdown, for each release and for the Mauna page (RELEASING.md, "The docs download"):
 #
-#   mauna-docs-<version>.zip      the pages below, as they are in the repository and at the same paths, so their links to
-#                                 each other still work
+#   mauna-docs-<version>.zip      the pages below, at their paths in the repository, with their relative links made
+#                                 absolute at the release's tag (absolute(), below)
 #   mauna-docs-<version>.md       the same pages in one file, each after a line naming its path
 #   <each>.sha256                 sha256sum's line for each of the two, which `sha256sum -c` checks
 #   llms.txt, llms-full.txt       for the Mauna page: an index of the pages at the release's tag, and the one file
@@ -41,10 +41,39 @@ md=mauna-docs-$version.md
 stage=$(mktemp -d)
 trap 'rm -rf "${stage:?}"' EXIT
 
-# The zip: each page's bytes, with a fixed time and mode and in a fixed order, so it is reproducible.
+# A page with its relative links made absolute, at the release's tag, so they still work read anywhere else: an image
+# (by its extension) as its raw file, anything else as its page on GitHub, a link within the page included. Links
+# (with or without a title), reference definitions and HTML src and href attributes are rewritten; code blocks and
+# code spans are left as they are.
+absolute() {
+    PAGE=$1 RAW=$raw BLOB=$repo/blob/v$version perl -ne '
+        BEGIN { ($dir = $ENV{PAGE}) =~ s{[^/]*$}{}; $rel = qr{(?![a-z][a-z0-9+.-]*:)(?!<)}i }
+        if (/^\s*(`{3,}|~{3,})/) {
+            my $f = $1;
+            if ($fence eq "") { $fence = $f }
+            elsif (substr($f, 0, 1) eq substr($fence, 0, 1) && length($f) >= length($fence) && /^\s*[`~]+\s*$/) { $fence = "" }
+        } elsif ($fence eq "") {
+            s{^(\s{0,3}\[(?!\^)[^\]]+\]:\s*)$rel(\S+)}{$1 . url($2)}e;
+            s{(`+).*?(?<!`)\1(?!`)|\]\($rel([^)\s]*)(\s+"[^"]*")?\)|\b((?:src|href)=)(["\x27])$rel(.*?)\5}{
+                defined $1 ? $& : defined $2 ? "](" . url($2) . ($3 // "") . ")" : $4 . $5 . url($6) . $5
+            }ge;
+        }
+        print;
+        sub url {
+            my ($target) = @_;
+            my ($path, $frag) = $target =~ /^([^#]*)(#.*)?$/;
+            $frag //= "";
+            $path = $path eq "" ? $ENV{PAGE} : $dir . $path;
+            1 while $path =~ s{(^|/)(?!\.\./)[^/]+/\.\./}{$1};
+            $path =~ s{(^|/)\./}{$1}g;
+            return ($path =~ /\.(jpe?g|png|gif|svg|webp)$/i ? "$ENV{RAW}/" : "$ENV{BLOB}/") . $path . $frag;
+        }' "$root/$1"
+}
+
+# The zip: each page, with a fixed time and mode and in a fixed order, so it is reproducible.
 for p in "${pages[@]}"; do
     mkdir -p "$stage/pages/$(dirname "$p")"
-    cp "$root/$p" "$stage/pages/$p"
+    absolute "$p" > "$stage/pages/$p"
     chmod 644 "$stage/pages/$p"
     TZ=UTC touch -d '2000-01-01 00:00:00' "$stage/pages/$p"
 done
@@ -64,7 +93,7 @@ mv "$stage/$zip" "$out/$zip"
         echo
         echo "Page: $p"
         echo
-        cat "$root/$p"
+        absolute "$p"
     done
 } > "$out/$md"
 
