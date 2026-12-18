@@ -188,7 +188,7 @@ public final class SpeakSession implements Protocol {
     /** The last of its frames sent: no more is sent while one waits to be written. */
     private CompletableFuture<Void> bedWrite = CompletableFuture.completedFuture(null);
 
-    /** Runs a working sound's ticks. */
+    /** Runs a working sound's ticks, and the timer of a conversation's end. */
     @FunctionalInterface
     interface Ticker {
         /** Runs {@code tick} every {@code period} until the returned stop is run. */
@@ -272,7 +272,7 @@ public final class SpeakSession implements Protocol {
                 AudioReader.none(), Ticker.TIMERS);
     }
 
-    /** @param ticker runs the working sound's ticks: a test runs them by hand */
+    /** @param ticker runs the working sound's ticks and the end's timer: a test runs them by hand */
     SpeakSession(VoiceEngines engines, String model, String voice, SpeakParams params, Sink sink, Stats stats,
             LongSupplier nanos, Executor events, Usage.Meter meter, WorkingSounds working, AudioReader reader,
             Ticker ticker) {
@@ -309,7 +309,8 @@ public final class SpeakSession implements Protocol {
 
     /**
      * A text message: {@code Speak}, {@code Flush}, {@code Clear} or {@code Close}, or one of Mauna's own:
-     * {@code StartWorking}, {@code StopWorking} or {@code AddWorkingSound}.
+     * {@code StartWorking}, {@code StopWorking}, {@code AddWorkingSound}, {@code EndAfterSpeech} or
+     * {@code CancelEnd}.
      */
     @Override
     public void text(String text) { events.call(() -> onText(text)); }
@@ -337,11 +338,12 @@ public final class SpeakSession implements Protocol {
             return;
         }
         String type = message.path("type").asString("");
+        // A pending end is taken back before the message's own effect. Speak and StartWorking take it back in their
+        // own handlers, once taken: one refused with a Warning changes nothing, the end included.
         if (ending != null) {
             switch (type) {
-                case "Speak", "Flush" -> cancelEnd("speech");
+                case "Flush" -> cancelEnd("speech");
                 case "Clear" -> cancelEnd("clear");
-                case "StartWorking" -> cancelEnd("working");
                 case "Close" -> dropEnd();   // closes as asked, with no ConversationEnded: the client chose to
                 default -> { }
             }
@@ -377,6 +379,7 @@ public final class SpeakSession implements Protocol {
             warn("over " + MAX_PENDING_CHARS + " characters wait unspoken: send Flush and wait for Flushed");
             return;
         }
+        if (ending != null) cancelEnd("speech");
         pending.append(t);
     }
 
@@ -583,6 +586,7 @@ public final class SpeakSession implements Protocol {
             }
             loop = working.loop(name, params.sampleRate());
         }
+        if (ending != null) cancelEnd("working");
         float[] fade = player.start(loop, nextSequence, nanos.getAsLong(), bedWrite.isDone());
         if (fade != null) sendBed(fade);
         if (ticks == null) ticks = ticker.every(FRAME, () -> events.post(this::tick));

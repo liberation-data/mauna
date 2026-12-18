@@ -47,8 +47,14 @@ A pending end is cancelled, and Mauna sends `EndCancelled` with its `cause`, by:
 | `Clear` | `clear` |
 | `StartWorking`: the agent went back to work | `working` |
 
-The message then does what it always does. `Close` while an end is pending closes the socket as you asked, with
-neither `ConversationEnded` nor `EndCancelled`.
+The message then does what it always does. One refused with a `Warning`, such as a `Speak` whose `text` isn't a
+string, takes nothing back, and nor does `StartWorking` with the sound `none`, which only stops one. Other messages,
+`StopWorking` and `AddWorkingSound` among them, leave the end pending. `CancelEnd` with no end pending is answered with
+a `Warning`.
+
+`Close` while an end is pending closes the socket as you asked, with neither `ConversationEnded` nor `EndCancelled`,
+and an `EndAfterSpeech` after `Close` is ignored, as any message is. If speaking the goodbye fails, the socket closes
+with 1011, as for any failed speech, and no `ConversationEnded` comes.
 
 ## Your app cancels it when the caller speaks
 

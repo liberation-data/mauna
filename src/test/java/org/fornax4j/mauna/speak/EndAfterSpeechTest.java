@@ -15,6 +15,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 import org.fornax4j.mauna.audio.AudioReader;
 import org.fornax4j.mauna.engine.Audio;
+import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.FakeVoiceEngines;
 import org.fornax4j.mauna.engine.FakeVoiceEngines.FakeSpeech;
 import org.fornax4j.mauna.engine.VoiceModel;
@@ -268,5 +269,78 @@ class EndAfterSpeechTest {
         assertEquals("a conversation end is already pending: send CancelEnd first to change it",
                 sink.last("Warning").get("description").asString());
         assertEquals(10000, millis(timers.delay));
+    }
+
+    @Test
+    void aRefusedMessageOrOneThatIsntSpeechOrWorkLeavesItPending() {
+        SpeakSession s = open();
+        s.text(END);
+        s.text("{\"type\":\"Speak\",\"text\":3}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"no-such-sound\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"none\"}");
+        s.text("{\"type\":\"StopWorking\"}");
+        s.text("{\"type\":\"AddWorkingSound\",\"name\":\"mine\",\"audio\":\"not base64!\"}");
+        s.text("{\"type\":\"Nonsense\"}");
+        s.binary(ByteBuffer.allocate(2));
+        assertNull(sink.last("EndCancelled"), sink.kinds().toString());
+        assertEquals(0, timers.cancelled);
+        timers.fire();
+        assertEquals("caller_done", sink.last("ConversationEnded").get("reason").asString());
+    }
+
+    @Test
+    void flushesQueuedBeforeItAreSpokenAndAnsweredFirst() {
+        SpeakSession s = open();
+        s.text(speak("One."));
+        s.text("{\"type\":\"Flush\"}");
+        s.text(speak("Two."));
+        s.text("{\"type\":\"Flush\"}");
+        s.text(speak("Bye."));
+        s.text(END);
+        for (int i = 0; i < 3; i++) {
+            assertNull(timers.task, "flush " + i + " is still to be spoken");
+            speech(i).chunk(new Audio(new float[RATE / 10], RATE));
+            speech(i).done();
+        }
+        assertEquals(List.of("audio", "Flushed", "audio", "Flushed", "audio", "Flushed"), sink.kinds());
+        assertEquals(2, sink.last("Flushed").get("sequence_id").asInt());
+        assertEquals(2300, millis(timers.delay), "all three tenths sent at once, played one after another");
+    }
+
+    @Test
+    void clearingTheGoodbyeMidSpeechTakesItBackAndDropsIt() {
+        SpeakSession s = open();
+        s.text(speak("Goodbye."));
+        s.text(END);
+        speech(0).chunk(new Audio(new float[RATE / 10], RATE));
+        s.text("{\"type\":\"Clear\"}");
+        speech(0).done();
+        assertEquals(List.of("audio", "EndCancelled", "Cleared"), sink.kinds());
+        assertNull(timers.task, "nothing is timed");
+        assertEquals(-1, sink.closeCode);
+    }
+
+    @Test
+    void aGoodbyeThatFailsClosesAsAnyFailedSpeechDoesWithNoEnd() {
+        SpeakSession s = open();
+        s.text(speak("Goodbye."));
+        s.text(END);
+        speech(0).future.completeExceptionally(new EngineException(EngineException.Reason.NO_ROOM, "no room", null));
+        assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
+        assertNull(sink.last("ConversationEnded"));
+        assertNull(timers.task);
+    }
+
+    @Test
+    void anEndAfterSpeechAfterCloseIsIgnored() {
+        SpeakSession s = open();
+        s.text(speak("Bye."));
+        s.text("{\"type\":\"Close\"}");
+        s.text(END);
+        speech(0).chunk(new Audio(new float[RATE / 10], RATE));
+        speech(0).done();
+        assertEquals(List.of("audio"), sink.kinds(), "no Warning, no Flushed, nothing timed");
+        assertNull(timers.task);
+        assertEquals(SpeakSession.NORMAL, sink.closeCode);
     }
 }
