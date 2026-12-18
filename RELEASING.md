@@ -27,7 +27,8 @@ A run by hand that isn't a dry run must be on a `v*` tag; it publishes as a tag'
 
 Each release attaches Mauna's docs as Markdown, for people who give a project's docs to an assistant:
 `mauna-docs-<version>.zip` (the README, the pages in `docs/` and the changelog, at their paths in the repository) and
-`mauna-docs-<version>.md` (the same pages in one file), each with a `.sha256` that `sha256sum -c` checks.
+`mauna-docs-<version>.md` (the same pages in one file), each with a `.sha256` that `sha256sum -c` checks. Their relative
+links and images are made absolute at the release's tag, so they still work read anywhere else.
 `scripts/docs-bundle.sh <version> <out dir>` makes them, the same bytes each time; the build job runs it, so a dry run
 checks them too. It also writes the release's notes, `notes.md`, from the version's `## <version>` entry in
 `CHANGELOG.md`, and fails without one. It also makes `llms.txt` and `llms-full.txt` for the Mauna page to serve: run it

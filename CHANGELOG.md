@@ -9,6 +9,12 @@
   needs and how to load it, not a 503 that said only to read the server's log
   ([#29](https://github.com/liberation-data/mauna/issues/29)).
 
+### Docs
+
+- The docs download, `mauna-docs-<version>.zip` and `.md`, has its relative links and images made absolute at the
+  release's tag, so they still work read anywhere else. The Mauna page also serves its own Markdown (`index.md`), a
+  sitemap and the latest docs as `docs.zip` ([#19](https://github.com/liberation-data/mauna/issues/19)).
+
 ## 0.3.0
 
 Mauna is built against Fornax4j 0.4.4, and its plugin runs in a Fornax4j 0.4.4 server or later (for 0.4.0 to 0.4.3,

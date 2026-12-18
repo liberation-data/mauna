@@ -39,12 +39,17 @@ jobs:
           done
           grep -qF "releases/download/v$v/mauna-docs-$v.zip" site/index.md || { echo "site/index.md doesn't link mauna-docs-$v.zip"; exit 1; }
           echo "MAUNA_DOCS_VERSION=$v" >> "$GITHUB_ENV"
-      # site/README.md: index.md is the page's own Markdown, and the head points to it and to the sitemap.
+      # site/README.md: index.md is the page's own Markdown, its links absolute and its sections keeping the page's ids,
+      # and the head points to it and to the sitemap.
       - name: The page points to its Markdown and its sitemap
         run: |
           grep -qF '<link rel="alternate" type="text/markdown" href="https://liberation-data.com/mauna/index.md">' site/index.html || { echo "site/index.html's head doesn't link index.md"; exit 1; }
           grep -qF '<loc>https://liberation-data.com/mauna/</loc>' site/sitemap.xml || { echo "site/sitemap.xml doesn't list the page"; exit 1; }
           head -n 1 site/index.md | grep -qxF '# Mauna' || { echo "site/index.md doesn't start with the page's title"; exit 1; }
+          if grep -nP '\]\((?![a-z][a-z0-9+.-]*:)' site/index.md; then echo "site/index.md has a link that isn't absolute"; exit 1; fi
+          for id in $(sed -n 's/.*<section id="\([^"]*\)".*/\1/p' site/index.html); do
+            grep -qE "^##+ .* \{#$id\}$" site/index.md || { echo "site/index.md has no heading with the page's id $id"; exit 1; }
+          done
       # docs.zip: the release's own zip of the docs, the one llms.txt names, checked against the release's SHA-256, so
       # the site never holds a second copy of the docs to keep in step.
       - name: docs.zip is the release's docs
