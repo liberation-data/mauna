@@ -27,14 +27,36 @@ jobs:
       # site/README.md: the site's hero is a copy of the README's, and the two stay the same.
       - name: The site's hero matches docs/brand/hero.jpg
         run: cmp site/hero.jpg docs/brand/hero.jpg
-      # site/README.md: llms.txt, llms-full.txt and the page's docs download are the same release's.
-      - name: The page's docs download is llms.txt's release
+      # site/README.md: llms.txt, llms-full.txt, and the docs download on the page and in index.md, are the same release's.
+      - name: The page's docs downloads are llms.txt's release
         run: |
           v=$(sed -n 's/^These are the docs of Mauna \([0-9.]*\)\. .*/\1/p' site/llms.txt)
           [ -n "$v" ] || { echo "site/llms.txt names no version"; exit 1; }
           grep -qF "releases/download/v$v/mauna-docs-$v.zip" site/index.html || { echo "site/index.html doesn't link mauna-docs-$v.zip"; exit 1; }
           head -n 1 site/llms-full.txt | grep -qxF "# Mauna $v: the docs" || { echo "site/llms-full.txt isn't $v's"; exit 1; }
-          if grep -oE 'mauna-docs-[0-9.]*[0-9]|releases/(download|tag)/v[0-9.]*[0-9]|Mauna [0-9.]*[0-9]' site/index.html | grep -vxF -e "mauna-docs-$v" -e "releases/download/v$v" -e "releases/tag/v$v" -e "Mauna $v"; then echo "site/index.html names another release"; exit 1; fi
+          for page in site/index.html site/index.md; do
+            if grep -oE 'mauna-docs-[0-9.]*[0-9]|releases/(download|tag)/v[0-9.]*[0-9]|Mauna [0-9.]*[0-9]' "$page" | grep -vxF -e "mauna-docs-$v" -e "releases/download/v$v" -e "releases/tag/v$v" -e "Mauna $v"; then echo "$page names another release"; exit 1; fi
+          done
+          grep -qF "releases/download/v$v/mauna-docs-$v.zip" site/index.md || { echo "site/index.md doesn't link mauna-docs-$v.zip"; exit 1; }
+          echo "MAUNA_DOCS_VERSION=$v" >> "$GITHUB_ENV"
+      # site/README.md: index.md is the page's own Markdown, and the head points to it and to the sitemap.
+      - name: The page points to its Markdown and its sitemap
+        run: |
+          grep -qF '<link rel="alternate" type="text/markdown" href="https://liberation-data.com/mauna/index.md">' site/index.html || { echo "site/index.html's head doesn't link index.md"; exit 1; }
+          grep -qF '<loc>https://liberation-data.com/mauna/</loc>' site/sitemap.xml || { echo "site/sitemap.xml doesn't list the page"; exit 1; }
+          head -n 1 site/index.md | grep -qxF '# Mauna' || { echo "site/index.md doesn't start with the page's title"; exit 1; }
+      # docs.zip: the release's own zip of the docs, the one llms.txt names, checked against the release's SHA-256, so
+      # the site never holds a second copy of the docs to keep in step.
+      - name: docs.zip is the release's docs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$MAUNA_DOCS_VERSION
+          dir=$(mktemp -d)
+          gh release download "v$v" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
+            --pattern "mauna-docs-$v.zip" --pattern "mauna-docs-$v.zip.sha256"
+          (cd "$dir" && sha256sum -c "mauna-docs-$v.zip.sha256")
+          cp "$dir/mauna-docs-$v.zip" site/docs.zip
       # site/README.md: the footer's elements strip is a copy of the Liberation Data site's shared/elements-footer/.
       # A copy that differs fails a pull request; on a push it only warns, as when it can't check.
       - name: The elements strip matches its source

@@ -41,10 +41,33 @@ md=mauna-docs-$version.md
 stage=$(mktemp -d)
 trap 'rm -rf "${stage:?}"' EXIT
 
-# The zip: each page's bytes, with a fixed time and mode and in a fixed order, so it is reproducible.
+# A page with its relative links made absolute, at the release's tag, so they still work read anywhere else: an image
+# (by its extension) as its raw file, anything else as its page on GitHub, a link within the page included. Code
+# blocks are left as they are.
+absolute() {
+    PAGE=$1 RAW=$raw BLOB=$repo/blob/v$version perl -ne '
+        BEGIN { ($dir = $ENV{PAGE}) =~ s{[^/]*$}{} }
+        $fence = !$fence if /^\s*(```|~~~)/;
+        unless ($fence) {
+            s{\]\((?![a-z][a-z0-9+.-]*:)([^)\s]*)\)}{"](" . url($1) . ")"}gie;
+            s{\bsrc="(?![a-z][a-z0-9+.-]*:)([^"]+)"}{"src=\"" . url($1) . "\""}gie;
+        }
+        print;
+        sub url {
+            my ($target) = @_;
+            my ($path, $frag) = $target =~ /^([^#]*)(#.*)?$/;
+            $frag //= "";
+            $path = $path eq "" ? $ENV{PAGE} : $dir . $path;
+            1 while $path =~ s{(^|/)(?!\.\./)[^/]+/\.\./}{$1};
+            $path =~ s{(^|/)\./}{$1}g;
+            return ($path =~ /\.(jpe?g|png|gif|svg|webp)$/i ? "$ENV{RAW}/" : "$ENV{BLOB}/") . $path . $frag;
+        }' "$root/$1"
+}
+
+# The zip: each page, with a fixed time and mode and in a fixed order, so it is reproducible.
 for p in "${pages[@]}"; do
     mkdir -p "$stage/pages/$(dirname "$p")"
-    cp "$root/$p" "$stage/pages/$p"
+    absolute "$p" > "$stage/pages/$p"
     chmod 644 "$stage/pages/$p"
     TZ=UTC touch -d '2000-01-01 00:00:00' "$stage/pages/$p"
 done
@@ -64,7 +87,7 @@ mv "$stage/$zip" "$out/$zip"
         echo
         echo "Page: $p"
         echo
-        cat "$root/$p"
+        absolute "$p"
     done
 } > "$out/$md"
 

@@ -25,10 +25,22 @@ hero, its framing or the plate.
 
 Numbers on the page are measured, not targets: say on the page how and where each one was timed.
 
+The site follows Liberation Data's convention for docs that machines can read
+(https://liberation-data.com/docs-for-machines/):
+
+- `index.md` is the page's own Markdown, served at `/mauna/index.md`: its text, with no top bar or footer, every link
+  and image absolute, sections keeping their ids (`## Models {#models}`), and the layers diagram as a Mermaid block.
+  When the page's text changes, change `index.md` to match. The page's head links to it
+  (`<link rel="alternate" type="text/markdown">`) and to the sitemap.
+- `sitemap.xml` lists the page.
+- `docs.zip`, served at `/mauna/docs.zip`, isn't kept here: the Pages workflow takes the zip of the release that
+  `llms.txt` names, `mauna-docs-<version>.zip`, from that release, checks it against the release's SHA-256, and
+  publishes it with the site. The release stays the one copy.
+
 `llms.txt` and `llms-full.txt` are Mauna's docs for assistants, from the latest release: at each release, run
 `scripts/docs-bundle.sh <version> <out dir>` at the release's tag, copy the two here, and change the version in the
 page's docs download links (the zip, the one file and the release), in the line under them, and in the hero's "Latest
-release" line. The Pages workflow checks that they all name the same release.
+release" line, and the same in `index.md`. The Pages workflow checks that they all name the same release.
 
 The footer's elements strip, Liberation Data's projects as the four elements of Embabel Worlds with Earth lit here, is a
 copy of its one source, the Liberation Data site's `shared/elements-footer/`: the HTML between the page's
