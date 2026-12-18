@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 import org.fornax4j.mauna.audio.AudioDecoderUnavailableException;
 import org.fornax4j.mauna.audio.AudioReader;
+import org.fornax4j.mauna.audio.AudioTooLongException;
 import org.fornax4j.mauna.engine.Audio;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.VoiceEngines;
@@ -585,6 +586,11 @@ public final class SpeakSession implements Protocol {
         Audio audio;
         try {
             audio = reader.readFile(file, Duration.ofSeconds((long) WorkingSounds.MAX_SECONDS + 1));
+        } catch (AudioTooLongException e) {
+            // A compressed file is decoded no further than the longest a sound may be: say so, as for a WAV, rather
+            // than in the server's decoder's words.
+            warn("the working sound \"" + name + "\" is over " + (int) WorkingSounds.MAX_SECONDS + " seconds");
+            return;
         } catch (IllegalArgumentException | AudioDecoderUnavailableException e) {
             warn("the working sound \"" + name + "\" isn't read: " + e.getMessage());
             return;

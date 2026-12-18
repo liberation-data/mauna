@@ -15,7 +15,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
+import org.fornax4j.api.plugin.AudioDecodeException;
+import org.fornax4j.api.plugin.DecodedAudio;
 import org.fornax4j.mauna.audio.AudioReader;
+import org.fornax4j.mauna.audio.FakeAudioDecoder;
+import org.fornax4j.mauna.audio.HostAudio;
 import org.fornax4j.mauna.engine.Audio;
 import org.fornax4j.mauna.engine.FakeVoiceEngines;
 import org.fornax4j.mauna.engine.FakeVoiceEngines.FakeSpeech;
@@ -92,11 +96,13 @@ class WorkingSessionTest {
     private final AtomicLong nanos = new AtomicLong();
     private final Ticks ticks = new Ticks();
 
-    private SpeakSession open(WorkingSounds working) {
+    private SpeakSession open(WorkingSounds working) { return open(working, AudioReader.none()); }
+
+    private SpeakSession open(WorkingSounds working, AudioReader reader) {
         SpeakSession s = new SpeakSession(engines, "kokoro", "af_heart",
                 SpeakParams.of(Map.of("encoding", List.of("linear16"), "sample_rate", List.of("" + RATE))), sink,
                 new Stats(), nanos::get, Runnable::run, org.fornax4j.mauna.usage.Usage.Meter.NONE, working,
-                AudioReader.none(), ticks);
+                reader, ticks);
         s.open();
         sink.forget();
         return s;
@@ -407,6 +413,32 @@ class WorkingSessionTest {
                 "a working sound's file is at most 1 MB"), sink.warnings());
         s.text("{\"type\":\"StartWorking\",\"sound\":\"cafe\"}");
         assertTrue(sink.audio().isEmpty());
+    }
+
+    @Test
+    void aCompressedSoundGoesToTheServersDecoderAndOneTooLongIsRefusedAsAWavIs() {
+        byte[] ogg = "OggS\0\2\0\0\0\0\0\0\0\0".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        String add = "{\"type\":\"AddWorkingSound\",\"name\":\"cafe\",\"audio\":\""
+                + Base64.getEncoder().encodeToString(ogg) + "\"}";
+        List<SpeakSession> refusing = new ArrayList<>();   // opened first: opening one forgets what was sent
+        for (var reason : List.of(AudioDecodeException.Reason.TOO_LONG, AudioDecodeException.Reason.TIMED_OUT)) {
+            refusing.add(open(WorkingSounds.DEFAULT, decoding(new FakeAudioDecoder(() -> {
+                throw new AudioDecodeException(reason, "the decoder's own words");
+            }))));
+        }
+        refusing.forEach(r -> r.text(add));
+        assertEquals(List.of("the working sound \"cafe\" is over 30 seconds",
+                "the working sound \"cafe\" isn't read: the decoder's own words"), sink.warnings());
+        sink.forget();
+        SpeakSession s = open(WorkingSounds.DEFAULT, decoding(new FakeAudioDecoder(
+                () -> new DecodedAudio(WorkingSoundsTest.noise(1, 16000).samples(), 16000, 1))));
+        s.text(add);
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"cafe\"}");
+        assertEquals(List.of("audio"), sink.kinds());
+    }
+
+    private static AudioReader decoding(FakeAudioDecoder d) {
+        return new AudioReader(new HostAudio(() -> java.util.Optional.of(d), 1 << 20));
     }
 
     @Test
