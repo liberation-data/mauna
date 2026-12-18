@@ -390,6 +390,64 @@ class WorkingSessionTest {
     }
 
     @Test
+    void speechFlushedBeforeARenewalPausesTheSoundUntilItIsSent() {
+        // Playing, a reply is flushed, and then StartWorking comes again before the reply speaks: the reply is speech
+        // sent before that StartWorking, so it's spoken first, the sound fading under it, and the sound plays on after.
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text(speak("Still looking."));
+        s.text("{\"type\":\"Flush\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        speech(0).chunk(new Audio(new float[FADE], RATE));
+        short[] reply = sink.audio().get(1);
+        assertTrue(peak(reply, 0, 480) > 4 * peak(reply, FADE - 480, FADE), "the sound fades under the reply");
+        at(40);
+        assertEquals(List.of("audio", "audio"), sink.kinds(), "no sound goes between the reply's audio");
+        speech(0).done();
+        at(60);
+        assertEquals(List.of("audio", "audio", "Flushed", "audio"), sink.kinds());
+        assertEquals(LEAD, sink.audio().get(2).length, "it plays on once the reply is sent");
+        assertNotNull(ticks.tick);
+    }
+
+    @Test
+    void switchingSoundsSendsNoFadeWhileTheLastWaitsToBeWritten() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        sink.writes = new CompletableFuture<>();   // the client stops reading
+        for (int i = 0; i < 10; i++) {
+            s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");
+            s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        }
+        assertEquals(2, sink.audio().size(), "one fade, then none until the client reads: " + sink.kinds());
+    }
+
+    @Test
+    void aSoundStillWaitingAfterFifteenSecondsIsDroppedUnheard() {
+        SpeakSession s = open();
+        s.text(speak("Let me check."));
+        s.text("{\"type\":\"Flush\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        at(15_000);
+        assertNull(ticks.tick);
+        speech(0).chunk(new Audio(new float[480], RATE));
+        speech(0).done();
+        at(15_100);
+        assertEquals(List.of("audio", "Flushed"), sink.kinds());
+    }
+
+    @Test
+    void speechFailingWhileItPlaysStopsTheTicks() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text(speak("Found it."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).future.completeExceptionally(new IllegalStateException("boom"));
+        assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
+        assertNull(ticks.tick);
+    }
+
+    @Test
     void theSocketEndingStopsTheTicks() {
         SpeakSession s = open();
         s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");

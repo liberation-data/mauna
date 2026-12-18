@@ -151,6 +151,12 @@ class WorkingSoundsTest {
         Files.write(dir.resolve("typing.wav"), wav(noise(1, 8000)));
         assertTrue(refused(dir).contains("typing.wav can't name a sound"), refused(dir));
         Files.delete(dir.resolve("typing.wav"));
+        Files.write(dir.resolve("cafe.wav"), wav(noise(1, 8000)));
+        Files.write(dir.resolve("CAFE.wav"), wav(noise(1, 8000)));
+        if (Files.list(dir).count() == 2)   // a file system that tells names apart by case
+            assertTrue(refused(dir).contains("two files name the sound \"cafe\""), refused(dir));
+        Files.delete(dir.resolve("cafe.wav"));
+        Files.deleteIfExists(dir.resolve("CAFE.wav"));
         Files.write(dir.resolve("café.wav"), wav(noise(1, 8000)));
         assertTrue(refused(dir).contains("café.wav can't name a sound"), refused(dir));
         assertTrue(assertThrows(IllegalArgumentException.class,

@@ -160,7 +160,7 @@ public final class SpeechRequest {
         int rate = params.sampleRate();
         WorkingBed bed = new WorkingBed(working.loop(sound, rate));
         int n = (int) Math.round(seconds * rate);
-        int fadeOut = Math.min(n / 2, (int) (SpeakSession.FADE.toNanos() * rate / 1_000_000_000L));
+        int fadeOut = Math.min(n / 2, SpeakSession.samples(SpeakSession.FADE, rate));
         float[] clip = new float[n];
         System.arraycopy(bed.next(n - fadeOut), 0, clip, 0, n - fadeOut);
         System.arraycopy(bed.fadeOut(fadeOut), 0, clip, n - fadeOut, fadeOut);

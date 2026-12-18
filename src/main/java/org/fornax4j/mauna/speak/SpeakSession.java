@@ -74,7 +74,10 @@ public final class SpeakSession implements Protocol {
     static final Duration LEAD = Duration.ofMillis(100);
     /** The fade that ends a working sound. */
     static final Duration FADE = Duration.ofMillis(120);
-    /** The longest a working sound plays without a {@code StartWorking} renewing it: a lost stop doesn't loop forever. */
+    /**
+     * How long after a {@code StartWorking} a working sound stops by itself, unless another renews it, its wait for
+     * earlier speech included: a lost stop doesn't loop forever.
+     */
     static final Duration MAX_WORKING = Duration.ofSeconds(15);
     /** The largest audio file a client may add as a working sound. */
     static final int MAX_SOUND_BYTES = 1 << 20;
@@ -449,11 +452,11 @@ public final class SpeakSession implements Protocol {
         }
         f.samples += audio.samples().length;
         float[] samples = audio.samples();
-        // Speech of a flush sent after StartWorking ends the working sound, fading it out under the speech's start.
-        if (bed != null && (f.sequence >= bedFrom || f.sequence < 0)) {
-            if (bedPlaying) samples = bed.fadeUnder(samples.clone(), samplesOf(FADE));
-            stopBed();
-        }
+        // Speech fades a playing working sound out under its start. That of a flush sent after StartWorking ends it;
+        // that of one sent before a StartWorking renewing it, which is spoken first, pauses it until all is sent.
+        if (bed != null && bedPlaying) samples = bed.fadeUnder(samples.clone(), samplesOf(FADE));
+        if (bed != null && (f.sequence >= bedFrom || f.sequence < 0)) stopBed();
+        else bedPlaying = false;
         lastWrite = sink.binary(linear16(samples));
     }
 
@@ -516,7 +519,9 @@ public final class SpeakSession implements Protocol {
         }
         if (bed != null && bedPlaying) {
             if (bed.loop() != loop) {
-                sendBed(bed.fadeOut(samplesOf(FADE)));
+                // Not while its last frame waits to be written: a client that stops reading, switching sounds, would
+                // otherwise have a fade queued for it with each switch.
+                if (bedWrite.isDone()) sendBed(bed.fadeOut(samplesOf(FADE)));
                 bed = new WorkingBed(loop);
             }
         } else {
@@ -654,7 +659,10 @@ public final class SpeakSession implements Protocol {
     }
 
     /** {@code d} in samples at this socket's rate. */
-    private int samplesOf(Duration d) { return (int) (d.toNanos() * params.sampleRate() / 1_000_000_000L); }
+    private int samplesOf(Duration d) { return samples(d, params.sampleRate()); }
+
+    /** {@code d} in samples at {@code rate}. */
+    static int samples(Duration d, int rate) { return (int) (d.toNanos() * rate / 1_000_000_000L); }
 
     /** Closes with 1011: the flush being spoken is recorded as failed. */
     private void fail(String reason, Throwable logged) {

@@ -29,13 +29,14 @@ audio, or a server with working sounds off. Nothing else is sent in answer.
 ### When it plays and stops
 
 - **It waits for speech already flushed.** Speech you flushed before `StartWorking` is spoken first, and the sound
-  begins once that speech has all been sent.
+  begins once that speech has all been sent. If the sound is already playing, it fades out under that speech and plays
+  on once it has been sent.
 - **The next reply ends it.** It plays until speech from a flush sent after `StartWorking` begins. Then it fades out
   over 120 ms under the start of that speech, so there is no gap and no added delay.
 - **`StopWorking`, `Clear` and `Close` end it too.** `StopWorking` and `Close` fade it out; `Clear` stops it at once,
   as it stops speech.
-- **It plays for at most 15 seconds,** then fades out, so a lost `StopWorking` never loops forever. Send `StartWorking`
-  again to keep it going: that renews the 15 seconds.
+- **It stops 15 seconds after `StartWorking`,** fading out, so a lost `StopWorking` never loops forever. Time spent
+  waiting for speech flushed before it counts. Send `StartWorking` again to keep it going: that renews the 15 seconds.
 - **Another sound can take over.** `StartWorking` with another name fades the playing sound out and starts the new one.
 
 ### How it's sent

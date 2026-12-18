@@ -134,6 +134,9 @@ public record WorkingSounds(String defaultSound, double levelDb, Map<String, Aud
                 if (!validName(name) || BUILT_IN.contains(name))
                     throw new IllegalArgumentException("MAUNA_WORKING_SOUNDS: " + file + " can't name a sound: a name is"
                             + " 1 to 32 lower-case letters, digits, - or _, and not typing, ambience or hum");
+                if (sounds.containsKey(name))
+                    throw new IllegalArgumentException("MAUNA_WORKING_SOUNDS: two files name the sound \"" + name
+                            + "\": names are taken in lower case");
                 if (Files.size(f) > MAX_FILE_BYTES)
                     throw new IllegalArgumentException("MAUNA_WORKING_SOUNDS: " + file + " is over "
                             + (MAX_FILE_BYTES >> 20) + " MB");
