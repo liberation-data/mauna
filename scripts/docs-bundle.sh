@@ -53,7 +53,7 @@ absolute() {
             if ($fence eq "") { $fence = $f }
             elsif (substr($f, 0, 1) eq substr($fence, 0, 1) && length($f) >= length($fence) && /^\s*[`~]+\s*$/) { $fence = "" }
         } elsif ($fence eq "") {
-            s{^(\s{0,3}\[[^\]]+\]:\s*)$rel(\S+)}{$1 . url($2)}e;
+            s{^(\s{0,3}\[(?!\^)[^\]]+\]:\s*)$rel(\S+)}{$1 . url($2)}e;
             s{(`+).*?(?<!`)\1(?!`)|\]\($rel([^)\s]*)(\s+"[^"]*")?\)|\b((?:src|href)=)(["\x27])$rel(.*?)\5}{
                 defined $1 ? $& : defined $2 ? "](" . url($2) . ($3 // "") . ")" : $4 . $5 . url($6) . $5
             }ge;

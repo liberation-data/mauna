@@ -58,6 +58,7 @@ cat >> "$copy/docs/compatibility.md" <<'EOF2'
 [a](b.md "t") [![i](i.jpg)](../README.md#x) [here](#h) [m](mailto:a@b.c) [w](https://example.com/)
 <img src="p.png"> <a href='./q/../r.md'>r</a> `[c](c.md)` `` x ` [c2](c2.md) ``
 [ref]: ref.md "T"
+[^1]: A note.
 ````md
 ```
 [f](f.md)
@@ -69,13 +70,14 @@ blob=https://github.com/liberation-data/mauna/blob/v$v raw=https://raw.githubuse
 expected="[a]($blob/docs/b.md \"t\") [![i]($raw/docs/i.jpg)]($blob/README.md#x) [here]($blob/docs/compatibility.md#h) [m](mailto:a@b.c) [w](https://example.com/)
 <img src=\"$raw/docs/p.png\"> <a href='$blob/docs/r.md'>r</a> \`[c](c.md)\` \`\` x \` [c2](c2.md) \`\`
 [ref]: $blob/docs/ref.md \"T\"
+[^1]: A note.
 \`\`\`\`md
 \`\`\`
 [f](f.md)
 \`\`\`
 \`\`\`\`"
-[ "$(unzip -p "$d/copy-out/mauna-docs-$v.zip" docs/compatibility.md | tail -n 8)" = "$expected" ] \
-    || fail "the links weren't made absolute as expected: $(unzip -p "$d/copy-out/mauna-docs-$v.zip" docs/compatibility.md | tail -n 8)"
+[ "$(unzip -p "$d/copy-out/mauna-docs-$v.zip" docs/compatibility.md | tail -n 9)" = "$expected" ] \
+    || fail "the links weren't made absolute as expected: $(unzip -p "$d/copy-out/mauna-docs-$v.zip" docs/compatibility.md | tail -n 9)"
 
 sed -i '1s/^# /#/' "$copy/docs/compatibility.md"
 if "$copy/scripts/docs-bundle.sh" "$v" "$d/copy-out" 2> "$d/err"; then fail "it took a page without its title"; fi

@@ -44,6 +44,7 @@ jobs:
       - name: The page points to its Markdown and its sitemap
         run: |
           grep -qF '<link rel="alternate" type="text/markdown" href="https://liberation-data.com/mauna/index.md">' site/index.html || { echo "site/index.html's head doesn't link index.md"; exit 1; }
+          grep -qF '<link rel="sitemap" type="application/xml" href="https://liberation-data.com/mauna/sitemap.xml">' site/index.html || { echo "site/index.html's head doesn't link sitemap.xml"; exit 1; }
           grep -qF '<loc>https://liberation-data.com/mauna/</loc>' site/sitemap.xml || { echo "site/sitemap.xml doesn't list the page"; exit 1; }
           head -n 1 site/index.md | grep -qxF '# Mauna' || { echo "site/index.md doesn't start with the page's title"; exit 1; }
           if grep -nP '\]\((?![a-z][a-z0-9+.-]*:)' site/index.md; then echo "site/index.md has a link that isn't absolute"; exit 1; fi
