@@ -65,7 +65,7 @@ class MaunaConfigTest {
         String s = new MaunaConfig("127.0.0.1", 0, "secret-key").toString();
         assertFalse(s.contains("secret-key"), s);
         assertEquals("MaunaConfig[host=127.0.0.1, port=0, masterKey=set, listenModel=null, allowedOrigins=[], "
-                + "speakModel=null, speakVoice=null, dataDir=null, maxSocketsPerKey=8, maxSocketsMaster=64, pronunciations=Mauna=Mau-na]", s);
+                + "speakModel=null, speakVoice=null, dataDir=null, maxSocketsPerKey=8, maxSocketsMaster=64, pronunciations=Mauna=Mau-na, workingSounds=WorkingSounds[default=typing, level=-30.0 dB, server=[]]]", s);
     }
 
     @Test
@@ -110,5 +110,19 @@ class MaunaConfigTest {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_PRONOUNCE", "Mauna")));
         assertTrue(e.getMessage().startsWith("MAUNA_SPEAK_PRONOUNCE: "), e.getMessage());
+    }
+
+    @Test
+    void workingSoundsComeFromTheirThreeSettings() {
+        assertEquals(org.fornax4j.mauna.speak.WorkingSounds.DEFAULT, MaunaConfig.fromEnvironment(Map.of()).workingSounds());
+        var w = MaunaConfig.fromEnvironment(Map.of("MAUNA_WORKING_SOUND", "hum", "MAUNA_WORKING_LEVEL", "-36"))
+                .workingSounds();
+        assertEquals("hum", w.defaultSound());
+        assertEquals(-36, w.levelDb());
+        assertTrue(MaunaConfig.fromEnvironment(Map.of("MAUNA_WORKING_SOUND", "off")).toString()
+                .contains("workingSounds=WorkingSounds[default=off, level=-30.0 dB, server=[]]"));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> MaunaConfig.fromEnvironment(Map.of("MAUNA_WORKING_SOUNDS", "/no/such/folder")));
+        assertTrue(e.getMessage().startsWith("MAUNA_WORKING_SOUNDS must be a folder of WAV files"), e.getMessage());
     }
 }

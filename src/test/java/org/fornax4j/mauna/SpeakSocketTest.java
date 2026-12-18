@@ -330,4 +330,35 @@ class SpeakSocketTest {
         assertEquals(List.of("bm_george", "bm_george", "ryan", "ryan"), voiced.voices());
         assertEquals(List.of("kokoro", "kokoro", "qwen3-tts", "qwen3-tts"), voiced.calls().stream().map(FakeVoiceEngines.Call::model).toList());
     }
+
+    @Test
+    void aClientsOwnWorkingSoundPlaysPacedUntilTheReplyThenTheSocketCloses() throws Exception {
+        // A 20 s WAV of noise at 16 kHz is 640 kB: in base64, over the server's 64 KiB text limit, which the speak
+        // socket raises for this.
+        float[] noise = new float[20 * 16000];
+        java.util.SplittableRandom random = new java.util.SplittableRandom(3);
+        for (int i = 0; i < noise.length; i++) noise[i] = (float) (random.nextDouble() * 0.4 - 0.2);
+        String file = java.util.Base64.getEncoder().encodeToString(org.fornax4j.mauna.audio.Wavs.pcm16(16000, 1, noise));
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            Heard heard = new Heard();
+            WebSocket ws = HTTP.newWebSocketBuilder()
+                    .buildAsync(URI.create(m.url().replace("http", "ws") + QUERY), heard).join();
+            assertEquals("Metadata", heard.next());
+            ws.sendText("{\"type\":\"AddWorkingSound\",\"name\":\"rain\",\"audio\":\"" + file + "\"}", true).join();
+            ws.sendText("{\"type\":\"StartWorking\",\"sound\":\"rain\"}", true).join();
+            assertEquals("audio:4800", heard.next());   // the lead: 100 ms at 24 kHz
+            long frames = 0;
+            for (int i = 0; i < 5; i++) if (heard.next().startsWith("audio:")) frames++;
+            assertEquals(5, frames, "paced frames follow, and nothing else");
+            ws.sendText("{\"type\":\"Speak\",\"text\":\"Found it.\"}", true).join();
+            ws.sendText("{\"type\":\"Flush\"}", true).join();
+            String next;
+            do next = heard.next(); while (!next.equals("audio:4800"));   // the reply, the sound fading under it
+            assertEquals("Flushed", heard.next());
+            Thread.sleep(200);
+            assertTrue(heard.heard.isEmpty(), "the sound ended with the reply: " + heard.heard);
+            ws.sendText("{\"type\":\"Close\"}", true).join();
+            assertEquals(1000, heard.closed.get(10, TimeUnit.SECONDS));
+        }
+    }
 }

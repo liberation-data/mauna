@@ -1,0 +1,400 @@
+package org.fornax4j.mauna.speak;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
+import org.fornax4j.mauna.audio.AudioReader;
+import org.fornax4j.mauna.engine.Audio;
+import org.fornax4j.mauna.engine.FakeVoiceEngines;
+import org.fornax4j.mauna.engine.FakeVoiceEngines.FakeSpeech;
+import org.fornax4j.mauna.engine.VoiceModel;
+import org.fornax4j.mauna.http.Reply;
+import org.fornax4j.mauna.socket.Sink;
+import org.fornax4j.mauna.stats.Stats;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+
+/** A speak socket's working sounds (mauna#40): when they play, how they're paced, and what ends them. */
+class WorkingSessionTest {
+
+    private static final int RATE = 24000;
+    /** Samples in {@link SpeakSession#LEAD}, {@link SpeakSession#FRAME} and {@link SpeakSession#FADE} at 24 kHz. */
+    private static final int LEAD = 2400, FRAME = 480, FADE = 2880;
+
+    /** What a session sent: JSON, and audio as samples. */
+    private static final class Recorder implements Sink {
+        final List<Object> sent = new ArrayList<>();
+        int closeCode = -1;
+        /** Set to hold writes back, as a client that stops reading does. */
+        CompletableFuture<Void> writes = CompletableFuture.completedFuture(null);
+
+        @Override public void text(String json) { sent.add(Reply.JSON.readTree(json)); }
+
+        @Override public CompletableFuture<Void> binary(ByteBuffer audio) {
+            ByteBuffer b = audio.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+            short[] s = new short[b.remaining() / 2];
+            b.asShortBuffer().get(s);
+            sent.add(s);
+            return writes;
+        }
+
+        @Override public void close(int code, String reason) { closeCode = code; }
+
+        List<short[]> audio() { return sent.stream().filter(short[].class::isInstance).map(short[].class::cast).toList(); }
+
+        List<String> warnings() {
+            return sent.stream().filter(JsonNode.class::isInstance).map(JsonNode.class::cast)
+                    .filter(j -> j.get("type").asString().equals("Warning"))
+                    .map(j -> j.get("description").asString()).toList();
+        }
+
+        List<String> kinds() {
+            return sent.stream().map(o -> o instanceof JsonNode j ? j.get("type").asString() : "audio").toList();
+        }
+
+        void forget() { sent.clear(); }
+    }
+
+    /** Runs ticks by hand; knows whether they're running. */
+    private static final class Ticks implements SpeakSession.Ticker {
+        Runnable tick;
+        int started;
+
+        @Override
+        public Runnable every(java.time.Duration period, Runnable tick) {
+            assertEquals(SpeakSession.FRAME, period);
+            this.tick = tick;
+            started++;
+            return () -> this.tick = null;
+        }
+
+        void run() { if (tick != null) tick.run(); }
+    }
+
+    private final FakeVoiceEngines engines = new FakeVoiceEngines(
+            List.of(new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true))).scriptingSpeech();
+    private final Recorder sink = new Recorder();
+    private final AtomicLong nanos = new AtomicLong();
+    private final Ticks ticks = new Ticks();
+
+    private SpeakSession open(WorkingSounds working) {
+        SpeakSession s = new SpeakSession(engines, "kokoro", "af_heart",
+                SpeakParams.of(Map.of("encoding", List.of("linear16"), "sample_rate", List.of("" + RATE))), sink,
+                new Stats(), nanos::get, Runnable::run, org.fornax4j.mauna.usage.Usage.Meter.NONE, working,
+                AudioReader.none(), ticks);
+        s.open();
+        sink.forget();
+        return s;
+    }
+
+    private SpeakSession open() { return open(WorkingSounds.DEFAULT); }
+
+    private void at(long millis) {
+        nanos.set(millis * 1_000_000);
+        ticks.run();
+    }
+
+    private FakeSpeech speech(int i) { return engines.speeches().get(i); }
+
+    private static String speak(String text) { return "{\"type\":\"Speak\",\"text\":\"" + text + "\"}"; }
+
+    private static int peak(short[] s, int from, int to) {
+        int p = 0;
+        for (int i = from; i < to; i++) p = Math.max(p, Math.abs(s[i]));
+        return p;
+    }
+
+    @Test
+    void startWorkingSendsTheSoundALeadAheadThenAFrameAtATime() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        assertEquals(List.of(LEAD), sink.audio().stream().map(a -> a.length).toList());
+        assertTrue(peak(sink.audio().get(0), 0, LEAD) > 0);
+        at(0);
+        assertEquals(1, sink.audio().size(), "nothing is due yet");
+        at(20);
+        assertEquals(FRAME, sink.audio().get(1).length);
+        at(60);
+        assertEquals(2 * FRAME, sink.audio().get(2).length);
+        // The hum loops on from where each frame left off.
+        short[] loop = WorkingSounds.DEFAULT.loop("hum", RATE);
+        assertEquals(loop[LEAD], sink.audio().get(1)[0]);
+        assertTrue(sink.warnings().isEmpty());
+    }
+
+    @Test
+    void theNextSpeechFadesItOutUnderItsStartAndEndsIt() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\"}");   // the server's default: typing
+        s.text(speak("Here it is."));
+        s.text("{\"type\":\"Flush\"}");
+        at(40);   // still playing while the reply is made: no gap
+        assertEquals(2, sink.audio().size());
+        speech(0).chunk(new Audio(new float[4800], RATE));
+        short[] first = sink.audio().get(2);
+        assertEquals(4800, first.length);
+        assertEquals(0, peak(first, FADE, 4800), "the sound ends with its fade");
+        speech(0).done();
+        at(200);
+        assertEquals(3, sink.audio().size(), "it sends no more");
+        assertNull(ticks.tick);
+        assertEquals(List.of("audio", "audio", "audio", "Flushed"), sink.kinds());
+    }
+
+    @Test
+    void theFadeUnderSpeechFallsAway() {
+        // Hum is steady, so its fade is seen: loud at the start of the speech, gone by the fade's end.
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text(speak("Here."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).chunk(new Audio(new float[FADE], RATE));
+        short[] fade = sink.audio().get(1);
+        assertTrue(peak(fade, 0, 480) > 4 * peak(fade, FADE - 480, FADE));
+    }
+
+    @Test
+    void speechFlushedBeforeStartWorkingIsSpokenFirstThenTheSoundPlays() {
+        SpeakSession s = open();
+        s.text(speak("Let me check."));
+        s.text("{\"type\":\"Flush\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        at(40);
+        assertTrue(sink.audio().isEmpty(), "it waits for the speech before it");
+        speech(0).chunk(new Audio(new float[2400], RATE));
+        assertEquals(0, peak(sink.audio().get(0), 0, 2400), "that speech isn't faded into: the sound hasn't begun");
+        speech(0).done();
+        assertEquals(List.of("audio", "Flushed"), sink.kinds());
+        at(60);
+        assertEquals(List.of("audio", "Flushed", "audio"), sink.kinds());
+        assertEquals(LEAD, sink.audio().get(1).length, "its pacing starts when it begins playing");
+    }
+
+    @Test
+    void stopWorkingFadesItOut() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text("{\"type\":\"StopWorking\"}");
+        short[] fade = sink.audio().get(1);
+        assertEquals(FADE, fade.length);
+        assertTrue(peak(fade, 0, 480) > 4 * peak(fade, FADE - 480, FADE));
+        assertNull(ticks.tick);
+        at(100);
+        assertEquals(2, sink.audio().size());
+    }
+
+    @Test
+    void soundNoneStopsItToo() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"none\"}");
+        assertEquals(FADE, sink.audio().get(1).length);
+        assertNull(ticks.tick);
+    }
+
+    @Test
+    void stopWorkingBeforeItPlaysSendsNothing() {
+        SpeakSession s = open();
+        s.text(speak("One moment."));
+        s.text("{\"type\":\"Flush\"}");
+        s.text("{\"type\":\"StartWorking\"}");
+        s.text("{\"type\":\"StopWorking\"}");
+        speech(0).chunk(new Audio(new float[480], RATE));
+        speech(0).done();
+        at(100);
+        assertEquals(List.of("audio", "Flushed"), sink.kinds());
+    }
+
+    @Test
+    void clearStopsItAtOnce() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text("{\"type\":\"Clear\"}");
+        assertEquals(List.of("audio", "Cleared"), sink.kinds());
+        assertNull(ticks.tick);
+    }
+
+    @Test
+    void closeFadesItOutThenCloses() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text("{\"type\":\"Close\"}");
+        assertEquals(List.of("audio", "audio"), sink.kinds());
+        assertEquals(FADE, sink.audio().get(1).length);
+        assertEquals(SpeakSession.NORMAL, sink.closeCode);
+    }
+
+    @Test
+    void closeWaitsForTheFadeToBeWritten() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        CompletableFuture<Void> fade = new CompletableFuture<>();
+        sink.writes = fade;
+        s.text("{\"type\":\"Close\"}");
+        assertEquals(-1, sink.closeCode);
+        fade.complete(null);
+        assertEquals(SpeakSession.NORMAL, sink.closeCode);
+    }
+
+    @Test
+    void itStopsByItselfAfterFifteenSecondsUnlessRenewed() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        at(10_000);
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");   // renewed: fifteen seconds from now
+        at(24_980);
+        assertNotNull(ticks.tick);
+        int before = sink.audio().size();
+        at(25_000);
+        assertEquals(before + 1, sink.audio().size());
+        assertEquals(FADE, sink.audio().getLast().length);
+        assertNull(ticks.tick);
+        assertEquals(1, ticks.started, "renewing doesn't start a second timer");
+    }
+
+    @Test
+    void aClientThatStopsReadingGetsNoMoreAndThenOnlyWhatIsDueNow() {
+        SpeakSession s = open();
+        CompletableFuture<Void> stuck = new CompletableFuture<>();
+        sink.writes = stuck;
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        at(20);
+        at(1000);
+        assertEquals(1, sink.audio().size());
+        sink.writes = CompletableFuture.completedFuture(null);
+        stuck.complete(null);
+        at(2000);
+        assertEquals(LEAD + FRAME, sink.audio().get(1).length, "what it missed isn't sent late");
+        at(2020);
+        assertEquals(FRAME, sink.audio().get(2).length);
+    }
+
+    @Test
+    void speechDoesntWaitForTheSoundsFramesToBeWritten() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        sink.writes = new CompletableFuture<>();   // the client is slow to read the sound
+        at(20);
+        s.text(speak("Done."));
+        s.text("{\"type\":\"Flush\"}");
+        assertEquals(1, engines.speeches().size());
+    }
+
+    @Test
+    void anotherSoundTakesOverAfterAFade() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");
+        assertEquals(FADE, sink.audio().get(1).length);
+        at(200);
+        short[] ambience = WorkingSounds.DEFAULT.loop("ambience", RATE);
+        assertEquals(ambience[0], sink.audio().get(2)[0]);
+    }
+
+    @Test
+    void anUnknownSoundOrABadOneIsWarnedOf() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"jingle\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":3}");
+        assertEquals(List.of("there is no working sound \"jingle\": send typing, ambience, hum, or add one with"
+                + " AddWorkingSound", "StartWorking's sound is a name, as a string"), sink.warnings());
+        assertTrue(sink.audio().isEmpty());
+        assertNull(ticks.tick);
+    }
+
+    @Test
+    void aServerWithThemOffRefusesThem() {
+        SpeakSession s = open(WorkingSounds.of("off", null, null));
+        s.text("{\"type\":\"StartWorking\"}");
+        s.text("{\"type\":\"AddWorkingSound\",\"name\":\"cafe\",\"audio\":\"\"}");
+        assertEquals(2, sink.warnings().size());
+        assertEquals("this server plays no working sounds (MAUNA_WORKING_SOUND is off)", sink.warnings().get(0));
+        assertTrue(sink.audio().isEmpty());
+    }
+
+    private static String add(String name, Audio audio) {
+        return "{\"type\":\"AddWorkingSound\",\"name\":\"" + name + "\",\"audio\":\""
+                + Base64.getEncoder().encodeToString(WorkingSoundsTest.wav(audio)) + "\"}";
+    }
+
+    @Test
+    void aClientsOwnSoundPlaysByItsName() {
+        SpeakSession s = open();
+        s.text(add("cafe", WorkingSoundsTest.noise(2, 16000)));
+        assertTrue(sink.sent.isEmpty(), "an added sound is answered only if refused");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"cafe\"}");
+        assertEquals(1, sink.audio().size());
+        assertTrue(peak(sink.audio().get(0), 0, LEAD) > 0);
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"jingle\"}");
+        assertEquals("there is no working sound \"jingle\": send typing, ambience, hum, cafe, or add one with"
+                + " AddWorkingSound", sink.warnings().getFirst());
+    }
+
+    @Test
+    void anAddedSoundIsCheckedBeforeItsKept() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"AddWorkingSound\",\"name\":\"Cafe\",\"audio\":\"\"}");
+        s.text(add("hum", WorkingSoundsTest.noise(1, 8000)));
+        s.text("{\"type\":\"AddWorkingSound\",\"name\":\"cafe\"}");
+        s.text("{\"type\":\"AddWorkingSound\",\"name\":\"cafe\",\"audio\":\"not base64!\"}");
+        s.text("{\"type\":\"AddWorkingSound\",\"name\":\"cafe\",\"audio\":\""
+                + Base64.getEncoder().encodeToString("plain text".getBytes()) + "\"}");
+        s.text(add("cafe", WorkingSoundsTest.noise(0.2, 8000)));
+        s.text(add("cafe", new Audio(new float[8000], 8000)));
+        s.text(add("cafe", WorkingSoundsTest.noise(31, 8000)));
+        s.text("{\"type\":\"AddWorkingSound\",\"name\":\"cafe\",\"audio\":\""
+                + Base64.getEncoder().encodeToString(new byte[SpeakSession.MAX_SOUND_BYTES + 1]) + "\"}");
+        assertEquals(List.of(
+                "AddWorkingSound's name is 1 to 32 lower-case letters, digits, - or _",
+                "\"hum\" is one of the server's sounds: name yours another way",
+                "AddWorkingSound's audio is an audio file, in base64",
+                "AddWorkingSound's audio isn't base64",
+                "the working sound \"cafe\" isn't read: this isn't an audio file Mauna reads: send a WAV file",
+                "the working sound \"cafe\" is under 0.5 seconds",
+                "the working sound \"cafe\" is silent",
+                "the working sound \"cafe\" is over 30 seconds",
+                "a working sound's file is at most 1 MB"), sink.warnings());
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"cafe\"}");
+        assertTrue(sink.audio().isEmpty());
+    }
+
+    @Test
+    void aSocketHoldsEightSoundsAndSixtySecondsOfThem() {
+        SpeakSession s = open();
+        for (int i = 0; i < 8; i++) s.text(add("s" + i, WorkingSoundsTest.noise(1, 8000)));
+        s.text(add("s8", WorkingSoundsTest.noise(1, 8000)));
+        assertEquals(List.of("a socket holds at most 8 added working sounds"), sink.warnings());
+        s.text(add("s0", WorkingSoundsTest.noise(1.5, 8000)));   // replacing one is no more
+        assertEquals(1, sink.warnings().size());
+        sink.forget();
+        SpeakSession t = open();
+        t.text(add("a", WorkingSoundsTest.noise(30, 8000)));
+        t.text(add("b", WorkingSoundsTest.noise(30, 8000)));
+        t.text(add("c", WorkingSoundsTest.noise(1, 8000)));
+        assertEquals(List.of("a socket's added working sounds hold at most 60 seconds in all"), sink.warnings());
+        t.text(add("a", WorkingSoundsTest.noise(20, 8000)));   // a, replaced, makes room
+        t.text(add("c", WorkingSoundsTest.noise(1, 8000)));
+        assertEquals(1, sink.warnings().size());
+    }
+
+    @Test
+    void theSocketEndingStopsTheTicks() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.closed();
+        assertNull(ticks.tick);
+        assertFalse(sink.kinds().contains("Warning"));
+    }
+}

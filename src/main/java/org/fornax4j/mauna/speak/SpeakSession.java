@@ -5,14 +5,20 @@ import java.nio.ByteOrder;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
+import org.fornax4j.mauna.audio.AudioDecoderUnavailableException;
+import org.fornax4j.mauna.audio.AudioReader;
 import org.fornax4j.mauna.engine.Audio;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.VoiceEngines;
@@ -21,6 +27,7 @@ import org.fornax4j.mauna.listen.ModelInfo;
 import org.fornax4j.mauna.socket.Protocol;
 import org.fornax4j.mauna.socket.Serial;
 import org.fornax4j.mauna.socket.Sink;
+import org.fornax4j.mauna.socket.Timers;
 import org.fornax4j.mauna.stats.Stats;
 import org.fornax4j.mauna.stats.Timing;
 import org.fornax4j.mauna.usage.Usage;
@@ -38,6 +45,13 @@ import tools.jackson.databind.node.ObjectNode;
  * touched by one event at a time and needs no lock. The session is {@linkplain State IDLE}, {@code SPEAKING} a piece,
  * {@code WRITING} a piece's audio, or {@code ENDED}. Each piece of speech has a number; output and completions carry
  * theirs, and those of a piece cleared or ended meanwhile are dropped.
+ *
+ * <p>Mauna's own messages fill a voice agent's pauses with a working sound (mauna#40); stock clients never send them.
+ * {@code StartWorking} plays a sound, looped, once the speech sent before it has been sent, until the speech of a later
+ * flush begins, when it fades out under that speech's start; {@code StopWorking}, {@code Clear}, {@code Close} and
+ * {@link #MAX_WORKING} end it too. It is sent paced, {@link #FRAME} at a time and {@link #LEAD} ahead of when it
+ * plays, so speech never queues behind a long stretch of it. {@code AddWorkingSound} adds a client's own sound for the
+ * socket ({@link WorkingSounds}).
  */
 public final class SpeakSession implements Protocol {
 
@@ -51,6 +65,23 @@ public final class SpeakSession implements Protocol {
     static final int MAX_PENDING_CHARS = 64 << 10;
     /** The most sent to the engine in one call: Fornax4j's speakers take up to 4096 characters. */
     static final int MAX_CALL_CHARS = 4000;
+    /** The longest text message the socket takes: an {@code AddWorkingSound}'s audio, in base64. */
+    public static final long MAX_TEXT_BYTES = 1_500_000;
+
+    /** The working sound's frames: each tick sends what is due, about this much. */
+    static final Duration FRAME = Duration.ofMillis(20);
+    /** How far ahead of its playing the working sound is sent: enough to ride out a late tick, little to wait behind. */
+    static final Duration LEAD = Duration.ofMillis(100);
+    /** The fade that ends a working sound. */
+    static final Duration FADE = Duration.ofMillis(120);
+    /** The longest a working sound plays without a {@code StartWorking} renewing it: a lost stop doesn't loop forever. */
+    static final Duration MAX_WORKING = Duration.ofSeconds(15);
+    /** The largest audio file a client may add as a working sound. */
+    static final int MAX_SOUND_BYTES = 1 << 20;
+    /** How many working sounds a client may add to one socket. */
+    static final int MAX_SOUNDS = 8;
+    /** The most seconds of added working sounds one socket holds. */
+    static final double MAX_SOUNDS_SECONDS = 60;
 
     private static final System.Logger LOG = System.getLogger(SpeakSession.class.getName());
 
@@ -78,6 +109,9 @@ public final class SpeakSession implements Protocol {
     private final LongSupplier nanos;
     private final Serial events;
     private final Usage.Meter meter;
+    private final WorkingSounds working;
+    private final AudioReader reader;
+    private final Ticker ticker;
     private final String requestId = UUID.randomUUID().toString();
 
     private State state = State.IDLE;
@@ -101,6 +135,38 @@ public final class SpeakSession implements Protocol {
     private CompletableFuture<Void> lastWrite = CompletableFuture.completedFuture(null);
     /** The write a {@link #written} event is due for: one each, however often a client clears and flushes. */
     private CompletableFuture<Void> awaited;
+
+    /** The client's own working sounds, by name, as loops at this socket's rate. */
+    private final Map<String, short[]> added = new HashMap<>();
+    /** Their files' lengths, in seconds, by name. */
+    private final Map<String, Double> addedSeconds = new HashMap<>();
+    /** The working sound asked for, or null for none. */
+    private WorkingBed bed;
+    /** Flushes from this sequence on end it: those sent before {@code StartWorking} are spoken before it plays. */
+    private int bedFrom;
+    /** Whether it has begun playing, rather than waiting for the speech before it. */
+    private boolean bedPlaying;
+    /** When it began playing, and how many samples of it have been sent since. */
+    private long bedStarted, bedSent;
+    /** When it stops by itself, unless renewed. */
+    private long bedUntil;
+    /** The ticks that send it, to stop. */
+    private Runnable ticks;
+    /** The last of its frames sent: no more is sent while one waits to be written. */
+    private CompletableFuture<Void> bedWrite = CompletableFuture.completedFuture(null);
+
+    /** Runs a working sound's ticks. */
+    @FunctionalInterface
+    interface Ticker {
+        /** Runs {@code tick} every {@code period} until the returned stop is run. */
+        Runnable every(Duration period, Runnable tick);
+
+        /** Mauna's pacing timer. */
+        Ticker TIMERS = (period, tick) -> {
+            var f = Timers.PACING.scheduleAtFixedRate(tick, period.toNanos(), period.toNanos(), TimeUnit.NANOSECONDS);
+            return () -> f.cancel(false);
+        };
+    }
 
     /** One {@code Flush}: its sequence number and the text it speaks, in calls the engine can take. */
     private static final class Flush {
@@ -137,7 +203,19 @@ public final class SpeakSession implements Protocol {
     /** As above, metered: served once it opens, and the characters of each flush counted once it is all spoken. */
     public SpeakSession(VoiceEngines engines, String model, String voice, SpeakParams params, Sink sink, Stats stats,
             LongSupplier nanos, Usage.Meter meter) {
-        this(engines, model, voice, params, sink, stats, nanos, Thread::startVirtualThread, meter);
+        this(engines, model, voice, params, sink, stats, nanos, meter, WorkingSounds.DEFAULT, AudioReader.none());
+    }
+
+    /**
+     * As above, with working sounds.
+     *
+     * @param working the server's working sounds
+     * @param reader  reads the sounds a client adds
+     */
+    public SpeakSession(VoiceEngines engines, String model, String voice, SpeakParams params, Sink sink, Stats stats,
+            LongSupplier nanos, Usage.Meter meter, WorkingSounds working, AudioReader reader) {
+        this(engines, model, voice, params, sink, stats, nanos, Thread::startVirtualThread, meter, working, reader,
+                Ticker.TIMERS);
     }
 
     /** @param events runs the queue: {@code Runnable::run} makes a test step by step */
@@ -148,6 +226,17 @@ public final class SpeakSession implements Protocol {
 
     SpeakSession(VoiceEngines engines, String model, String voice, SpeakParams params, Sink sink, Stats stats,
             LongSupplier nanos, Executor events, Usage.Meter meter) {
+        this(engines, model, voice, params, sink, stats, nanos, events, meter, WorkingSounds.DEFAULT,
+                AudioReader.none(), Ticker.TIMERS);
+    }
+
+    /** @param ticker runs the working sound's ticks: a test runs them by hand */
+    SpeakSession(VoiceEngines engines, String model, String voice, SpeakParams params, Sink sink, Stats stats,
+            LongSupplier nanos, Executor events, Usage.Meter meter, WorkingSounds working, AudioReader reader,
+            Ticker ticker) {
+        this.working = Objects.requireNonNull(working, "working");
+        this.reader = Objects.requireNonNull(reader, "reader");
+        this.ticker = Objects.requireNonNull(ticker, "ticker");
         this.meter = Objects.requireNonNull(meter, "meter");
         this.engines = Objects.requireNonNull(engines, "engines");
         this.model = Objects.requireNonNull(model, "model");
@@ -175,7 +264,10 @@ public final class SpeakSession implements Protocol {
         });
     }
 
-    /** A text message: {@code Speak}, {@code Flush}, {@code Clear} or {@code Close}. */
+    /**
+     * A text message: {@code Speak}, {@code Flush}, {@code Clear} or {@code Close}, or one of Mauna's own:
+     * {@code StartWorking}, {@code StopWorking} or {@code AddWorkingSound}.
+     */
     @Override
     public void text(String text) { events.call(() -> onText(text)); }
 
@@ -206,6 +298,9 @@ public final class SpeakSession implements Protocol {
             case "Flush" -> flush();
             case "Clear" -> clear();
             case "Close" -> close();
+            case "StartWorking" -> startWorking(message.path("sound"));
+            case "StopWorking" -> stopWorking();
+            case "AddWorkingSound" -> addWorkingSound(message.path("name"), message.path("audio"));
             default -> warn("send Speak, Flush, Clear or Close");
         }
     }
@@ -243,6 +338,7 @@ public final class SpeakSession implements Protocol {
      */
     private void close() {
         closing = true;
+        fadeBed();
         List<String> left = pieces(pending.toString());
         pending.setLength(0);
         if (!left.isEmpty()) {
@@ -253,6 +349,7 @@ public final class SpeakSession implements Protocol {
     }
 
     private void clear() {
+        stopBed();
         pending.setLength(0);
         flushes.clear();
         queued = 0;
@@ -275,6 +372,7 @@ public final class SpeakSession implements Protocol {
     /** Ends the session: nothing more is spoken or sent. */
     private void end() {
         if (state == State.ENDED) return;
+        stopBed();
         stop();
         flushes.clear();
         state = State.ENDED;
@@ -350,7 +448,13 @@ public final class SpeakSession implements Protocol {
             stats.observe("speak", model, "first_audio", Duration.ofNanos(f.firstAudio - f.started));
         }
         f.samples += audio.samples().length;
-        lastWrite = sink.binary(linear16(audio.samples()));
+        float[] samples = audio.samples();
+        // Speech of a flush sent after StartWorking ends the working sound, fading it out under the speech's start.
+        if (bed != null && (f.sequence >= bedFrom || f.sequence < 0)) {
+            if (bedPlaying) samples = bed.fadeUnder(samples.clone(), samplesOf(FADE));
+            stopBed();
+        }
+        lastWrite = sink.binary(linear16(samples));
     }
 
     /** The engine's call for a piece ended: on to the next once its audio is written, or close if it failed. */
@@ -381,6 +485,176 @@ public final class SpeakSession implements Protocol {
         state = State.IDLE;
         advance();
     }
+
+    /**
+     * Starts the working sound named, or the server's default for none; {@code none} stops it. Asked for again, it
+     * renews {@link #MAX_WORKING}, and a sound of another name takes over from the one playing after a fade.
+     */
+    private void startWorking(JsonNode sound) {
+        if (!working.on()) {
+            warn("this server plays no working sounds (MAUNA_WORKING_SOUND is off)");
+            return;
+        }
+        if (!sound.isMissingNode() && !sound.isNull() && !sound.isString()) {
+            warn("StartWorking's sound is a name, as a string");
+            return;
+        }
+        String name = sound.isString() ? sound.asString() : working.defaultSound();
+        if (name.equals("none")) {
+            stopWorking();
+            return;
+        }
+        short[] loop = added.get(name);
+        if (loop == null) {
+            if (!working.has(name)) {
+                warn("there is no working sound \"" + name + "\": send " + working.names()
+                        + (added.isEmpty() ? "" : ", " + String.join(", ", new java.util.TreeSet<>(added.keySet())))
+                        + ", or add one with AddWorkingSound");
+                return;
+            }
+            loop = working.loop(name, params.sampleRate());
+        }
+        if (bed != null && bedPlaying) {
+            if (bed.loop() != loop) {
+                sendBed(bed.fadeOut(samplesOf(FADE)));
+                bed = new WorkingBed(loop);
+            }
+        } else {
+            bed = new WorkingBed(loop);
+            bedPlaying = false;
+        }
+        bedFrom = nextSequence;
+        bedUntil = nanos.getAsLong() + MAX_WORKING.toNanos();
+        if (ticks == null) ticks = ticker.every(FRAME, () -> events.post(this::tick));
+        tick();
+    }
+
+    /** Fades out the working sound, if it plays. */
+    private void stopWorking() { fadeBed(); }
+
+    /**
+     * Adds a client's own working sound for this socket: an audio file, in base64, of a format {@code POST /v1/listen}
+     * reads, from {@link WorkingSounds#MIN_SECONDS} to {@link WorkingSounds#MAX_SECONDS} long. Read here, on the
+     * socket's queue, so a {@code StartWorking} after it finds it.
+     */
+    private void addWorkingSound(JsonNode nameNode, JsonNode audioNode) {
+        if (!working.on()) {
+            warn("this server plays no working sounds (MAUNA_WORKING_SOUND is off)");
+            return;
+        }
+        String name = nameNode.isString() ? nameNode.asString() : null;
+        if (!WorkingSounds.validName(name)) {
+            warn("AddWorkingSound's name is 1 to 32 lower-case letters, digits, - or _");
+            return;
+        }
+        if (working.has(name)) {
+            warn("\"" + name + "\" is one of the server's sounds: name yours another way");
+            return;
+        }
+        if (!added.containsKey(name) && added.size() >= MAX_SOUNDS) {
+            warn("a socket holds at most " + MAX_SOUNDS + " added working sounds");
+            return;
+        }
+        if (!audioNode.isString()) {
+            warn("AddWorkingSound's audio is an audio file, in base64");
+            return;
+        }
+        byte[] file;
+        try {
+            file = Base64.getDecoder().decode(audioNode.asString());
+        } catch (IllegalArgumentException e) {
+            warn("AddWorkingSound's audio isn't base64");
+            return;
+        }
+        if (file.length > MAX_SOUND_BYTES) {
+            warn("a working sound's file is at most " + (MAX_SOUND_BYTES >> 20) + " MB");
+            return;
+        }
+        Audio audio;
+        try {
+            audio = reader.readFile(file, Duration.ofSeconds((long) WorkingSounds.MAX_SECONDS + 1));
+        } catch (IllegalArgumentException | AudioDecoderUnavailableException e) {
+            warn("the working sound \"" + name + "\" isn't read: " + e.getMessage());
+            return;
+        }
+        String refused = WorkingSounds.refusal(audio);
+        if (refused != null) {
+            warn("the working sound \"" + name + "\" " + refused);
+            return;
+        }
+        double seconds = (double) audio.samples().length / audio.sampleRate();
+        double others = addedSeconds.values().stream().mapToDouble(Double::doubleValue).sum()
+                - addedSeconds.getOrDefault(name, 0.0);
+        if (others + seconds > MAX_SOUNDS_SECONDS) {
+            warn("a socket's added working sounds hold at most " + (int) MAX_SOUNDS_SECONDS + " seconds in all");
+            return;
+        }
+        added.put(name, WorkingSounds.loop(audio, params.sampleRate(), working.levelDb()));
+        addedSeconds.put(name, seconds);
+    }
+
+    /**
+     * A tick of the working sound's pacing: stops it at {@link #MAX_WORKING}; starts it once the speech before it has
+     * been sent and written; and sends what is due, unless its last frame still waits to be written.
+     */
+    private void tick() {
+        if (bed == null || state == State.ENDED) return;
+        long now = nanos.getAsLong();
+        if (now - bedUntil >= 0) {
+            fadeBed();
+            return;
+        }
+        if (!bedPlaying) {
+            if (state != State.IDLE || current != null || !flushes.isEmpty() || !lastWrite.isDone()) return;
+            bedPlaying = true;
+            bedStarted = now;
+            bedSent = 0;
+        }
+        if (!bedWrite.isDone()) return;
+        long due = (now - bedStarted) * params.sampleRate() / 1_000_000_000L + samplesOf(LEAD);
+        long behind = due - bedSent;
+        if (behind <= 0) return;
+        // A client that fell behind reading lost that sound already: sent late, it would only pile up.
+        int most = samplesOf(LEAD.plus(FRAME));
+        if (behind > most) {
+            bedSent = due - most;
+            behind = most;
+        }
+        sendBed(bed.next((int) behind));
+    }
+
+    /**
+     * Sends a frame of the working sound. Speech doesn't wait for it to be written, as it does for earlier speech: the
+     * pacing already keeps it to {@link #LEAD} ahead, and a tick's frame landing just before each write ends would
+     * hold speech back for as long as the sound plays.
+     */
+    private void sendBed(float[] samples) {
+        bedSent += samples.length;
+        bedWrite = sink.binary(linear16(samples));
+    }
+
+    /**
+     * Ends the working sound with a fade, if it plays; else just ends it. What comes after waits for the fade to be
+     * written, as for speech: a {@code Close} closes the socket only once it is.
+     */
+    private void fadeBed() {
+        if (bed != null && bedPlaying && state != State.ENDED) {
+            sendBed(bed.fadeOut(samplesOf(FADE)));
+            lastWrite = bedWrite;
+        }
+        stopBed();
+    }
+
+    /** Ends the working sound at once, and its ticks. */
+    private void stopBed() {
+        bed = null;
+        bedPlaying = false;
+        if (ticks != null) ticks.run();
+        ticks = null;
+    }
+
+    /** {@code d} in samples at this socket's rate. */
+    private int samplesOf(Duration d) { return (int) (d.toNanos() * params.sampleRate() / 1_000_000_000L); }
 
     /** Closes with 1011: the flush being spoken is recorded as failed. */
     private void fail(String reason, Throwable logged) {

@@ -127,6 +127,52 @@ public final class SpeechRequest {
         return out;
     }
 
+    /**
+     * {@code GET /v1/speak/working}: a working sound, as a clip of {@code seconds} (0.1 to
+     * {@link WorkingSounds#MAX_SECONDS}), for a client that stitches its audio itself. The {@code sound} is a built-in
+     * or server sound's name, or the server's default for none; {@code encoding}, {@code sample_rate} and
+     * {@code container} are as for {@code POST /v1/speak}. It begins with a short fade in and ends with
+     * {@link SpeakSession#FADE}'s fade out, so it can be put between speech as it is. Nothing is metered: no model runs.
+     */
+    public static Answer working(Map<String, List<String>> query, WorkingSounds working) {
+        SpeakParams params;
+        try {
+            params = SpeakParams.rest(query);
+        } catch (IllegalArgumentException e) {
+            return new Refused(Reply.badRequest(e));
+        }
+        if (!working.on())
+            return new Refused(Reply.badRequest("this server plays no working sounds (MAUNA_WORKING_SOUND is off)"));
+        List<String> sounds = query.getOrDefault("sound", List.of());
+        String sound = sounds.isEmpty() ? working.defaultSound() : sounds.getFirst();
+        if (!working.has(sound))
+            return new Refused(Reply.badRequest("there is no working sound \"" + sound + "\": send " + working.names()));
+        List<String> given = query.getOrDefault("seconds", List.of());
+        double seconds;
+        try {
+            seconds = given.isEmpty() ? Double.NaN : Double.parseDouble(given.getFirst().strip());
+        } catch (NumberFormatException e) {
+            seconds = Double.NaN;
+        }
+        if (!(seconds >= 0.1 && seconds <= WorkingSounds.MAX_SECONDS))
+            return new Refused(Reply.badRequest("seconds must be 0.1 to " + (int) WorkingSounds.MAX_SECONDS
+                    + (given.isEmpty() ? "" : ", not \"" + given.getFirst() + "\"")));
+        int rate = params.sampleRate();
+        WorkingBed bed = new WorkingBed(working.loop(sound, rate));
+        int n = (int) Math.round(seconds * rate);
+        int fadeOut = Math.min(n / 2, (int) (SpeakSession.FADE.toNanos() * rate / 1_000_000_000L));
+        float[] clip = new float[n];
+        System.arraycopy(bed.next(n - fadeOut), 0, clip, 0, n - fadeOut);
+        System.arraycopy(bed.fadeOut(fadeOut), 0, clip, n - fadeOut, fadeOut);
+        int fadeIn = Math.min(n / 2, rate / 50);   // 20 ms: no click where it starts
+        for (int i = 0; i < fadeIn; i++) clip[i] *= (float) i / fadeIn;
+        ByteBuffer pcm = SpeakSession.linear16(clip);
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("dg-request-id", UUID.randomUUID().toString());
+        return params.wav() ? new Spoken(wav(pcm, rate), "audio/wav", headers)
+                : new Spoken(bytes(pcm), "audio/l16;rate=" + rate, headers);
+    }
+
     /** linear16 mono in a WAV file's 44-byte header: the format a client can play as it is. */
     static byte[] wav(ByteBuffer pcm, int rate) {
         int n = pcm.remaining();

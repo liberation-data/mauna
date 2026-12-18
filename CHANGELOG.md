@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### New
+
+- Working sounds: a speak socket can fill a voice agent's pauses with a soft sound until its next reply begins
+  (`StartWorking`, `StopWorking`), so a tool call isn't heard as a dropped line. Built in are `typing`, `ambience` and
+  `hum`, generated in code; a client may add its own for its socket (`AddWorkingSound`), and a server its own from a
+  folder of WAV files (`MAUNA_WORKING_SOUNDS`). The sound is sent paced, 100 ms ahead of where it plays, fades out
+  under the reply's first 120 ms, and stops by itself after 15 seconds unless renewed. `MAUNA_WORKING_SOUND` sets the
+  default (or `off`) and `MAUNA_WORKING_LEVEL` the level. `GET /v1/speak/working` returns a clip, for clients that
+  stitch their audio. These are Mauna's own messages: Deepgram's clients never send them. docs/working-sounds.md has
+  the details ([#40](https://github.com/liberation-data/mauna/issues/40)).
+
 ### Other changes
 
 - `GET /v1/models` says whether each model is loaded (`metadata.loaded`). On a Fornax4j server that loads models only
