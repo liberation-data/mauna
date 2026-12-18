@@ -363,4 +363,22 @@ class SpeakSocketTest {
             assertEquals(1000, heard.closed.get(10, TimeUnit.SECONDS));
         }
     }
+
+    @Test
+    void endAfterSpeechSpeaksTheGoodbyeThenEndsTheConversation() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            Heard heard = new Heard();
+            WebSocket ws = HTTP.newWebSocketBuilder()
+                    .buildAsync(URI.create(m.url().replace("http", "ws") + QUERY), heard).join();
+            assertEquals("Metadata", heard.next());
+            ws.sendText("{\"type\":\"Speak\",\"text\":\"Goodbye.\"}", true).join();
+            long sent = System.nanoTime();
+            ws.sendText("{\"type\":\"EndAfterSpeech\",\"reason\":\"caller_done\",\"grace_ms\":200}", true).join();
+            assertEquals("audio:4800", heard.next());   // 0.1 s of speech
+            assertEquals("Flushed", heard.next());
+            assertEquals("ConversationEnded", heard.next());
+            assertEquals(1000, heard.closed.get(10, TimeUnit.SECONDS));
+            assertTrue(System.nanoTime() - sent >= 300_000_000L, "it waited for the speech to play and the grace");
+        }
+    }
 }

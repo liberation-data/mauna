@@ -53,6 +53,13 @@ import tools.jackson.databind.node.ObjectNode;
  * {@link #MAX_WORKING} end it too. It is sent paced, {@link #FRAME} at a time and {@link #LEAD} ahead of when it
  * plays, so speech never queues behind a long stretch of it. {@code AddWorkingSound} adds a client's own sound for the
  * socket ({@link WorkingSounds}).
+ *
+ * <p>{@code EndAfterSpeech} ends the conversation for an app whose agent decided to hang up (mauna#47): what is left is
+ * spoken, as for {@code Close} but answered with {@code Flushed}, and once it has played and a grace window has passed
+ * with nothing cancelling it, the socket sends {@code ConversationEnded} and closes, 1000. {@code CancelEnd}, or any
+ * {@code Speak}, {@code Flush}, {@code Clear} or {@code StartWorking}, takes it back, answered with
+ * {@code EndCancelled}. The speak socket hears nothing of the caller: an app whose listen socket hears the caller in the
+ * grace window sends {@code CancelEnd}.
  */
 public final class SpeakSession implements Protocol {
 
@@ -82,6 +89,12 @@ public final class SpeakSession implements Protocol {
      * earlier speech included: a lost stop doesn't loop forever.
      */
     static final Duration MAX_WORKING = Duration.ofSeconds(15);
+    /** The grace window an {@code EndAfterSpeech} naming none gives the caller to speak before the conversation ends. */
+    static final Duration DEFAULT_GRACE = Duration.ofSeconds(2);
+    /** The longest grace window a client may ask for. */
+    static final Duration MAX_GRACE = Duration.ofSeconds(10);
+    /** The longest {@code reason} an {@code EndAfterSpeech} may give, in characters. */
+    static final int MAX_REASON_CHARS = 64;
     /** The largest audio file a client may add as a working sound. */
     static final int MAX_SOUND_BYTES = 1 << 20;
     /** How many working sounds a client may add to one socket. */
@@ -141,6 +154,28 @@ public final class SpeakSession implements Protocol {
     private CompletableFuture<Void> lastWrite = CompletableFuture.completedFuture(null);
     /** The write a {@link #written} event is due for: one each, however often a client clears and flushes. */
     private CompletableFuture<Void> awaited;
+    /**
+     * When the audio sent so far will have played, on {@link #nanos}' clock, taking each send to start playing when it
+     * is sent, or once the audio before it has played, at real time.
+     */
+    private long playedBy = Long.MIN_VALUE;
+    /** An {@code EndAfterSpeech} waiting to end the conversation, or null. */
+    private Ending ending;
+
+    /**
+     * A conversation's end, asked for: its reason, echoed in {@code ConversationEnded}, its grace window, and once all
+     * its speech is written, the timer that ends it, to cancel.
+     */
+    private static final class Ending {
+        final String reason;
+        final Duration grace;
+        Runnable timer;
+
+        Ending(String reason, Duration grace) {
+            this.reason = reason;
+            this.grace = grace;
+        }
+    }
 
     /** The client's own working sounds, by name, as loops at this socket's rate. */
     private final Map<String, short[]> added = new HashMap<>();
@@ -158,6 +193,15 @@ public final class SpeakSession implements Protocol {
     interface Ticker {
         /** Runs {@code tick} every {@code period} until the returned stop is run. */
         Runnable every(Duration period, Runnable tick);
+
+        /**
+         * Runs {@code task} once, after {@code delay}, unless the returned cancel is run first. By default on Mauna's
+         * pacing timer, as {@link #TIMERS} runs ticks.
+         */
+        default Runnable after(Duration delay, Runnable task) {
+            var f = Timers.PACING.schedule(task, delay.toNanos(), TimeUnit.NANOSECONDS);
+            return () -> f.cancel(false);
+        }
 
         /** Mauna's pacing timer. */
         Ticker TIMERS = (period, tick) -> {
@@ -292,7 +336,17 @@ public final class SpeakSession implements Protocol {
             warn("a text message must be JSON with a type");
             return;
         }
-        switch (message.path("type").asString("")) {
+        String type = message.path("type").asString("");
+        if (ending != null) {
+            switch (type) {
+                case "Speak", "Flush" -> cancelEnd("speech");
+                case "Clear" -> cancelEnd("clear");
+                case "StartWorking" -> cancelEnd("working");
+                case "Close" -> dropEnd();   // closes as asked, with no ConversationEnded: the client chose to
+                default -> { }
+            }
+        }
+        switch (type) {
             case "Speak" -> speak(message.path("text"));
             case "Flush" -> flush();
             case "Clear" -> clear();
@@ -300,6 +354,11 @@ public final class SpeakSession implements Protocol {
             case "StartWorking" -> startWorking(message.path("sound"));
             case "StopWorking" -> stopWorking();
             case "AddWorkingSound" -> addWorkingSound(message.path("name"), message.path("audio"));
+            case "EndAfterSpeech" -> endAfterSpeech(message.path("reason"), message.path("grace_ms"));
+            case "CancelEnd" -> {
+                if (ending == null) warn("no conversation end is pending: CancelEnd follows an EndAfterSpeech");
+                else cancelEnd("client");
+            }
             default -> warn("send Speak, Flush, Clear or Close");
         }
     }
@@ -371,6 +430,7 @@ public final class SpeakSession implements Protocol {
     /** Ends the session: nothing more is spoken or sent. */
     private void end() {
         if (state == State.ENDED) return;
+        dropEnd();
         stopBed();
         stop();
         flushes.clear();
@@ -384,13 +444,22 @@ public final class SpeakSession implements Protocol {
     private void advance() {
         while (state == State.IDLE) {
             boolean done = current == null && flushes.isEmpty();
-            if (done && !closing) return;
+            if (done && !closing && (ending == null || ending.timer != null)) return;
             if (!lastWrite.isDone()) {
                 state = State.WRITING;
                 if (awaited != lastWrite) {
                     awaited = lastWrite;
                     lastWrite.whenComplete((ok, x) -> events.post(this::written));
                 }
+                return;
+            }
+            if (done && !closing) {
+                // An end asked for: all its speech written, it waits for that to play, then the grace window.
+                long now = nanos.getAsLong();
+                long toPlay = playedBy == Long.MIN_VALUE ? 0 : Math.max(0, playedBy - now);   // none sent: none
+                long wait = toPlay + ending.grace.toNanos();
+                Ending e = ending;   // a timer that fires after its end was taken back, or replaced, ends nothing
+                e.timer = ticker.after(Duration.ofNanos(wait), () -> events.post(() -> conversationEnded(e)));
                 return;
             }
             if (done) {
@@ -451,7 +520,7 @@ public final class SpeakSession implements Protocol {
         // that of one sent before a StartWorking renewing it, which is spoken first, pauses it until all is sent.
         float[] samples = player.underSpeech(f.sequence, audio.samples());
         if (player.none()) stopTicks();
-        lastWrite = sink.binary(linear16(samples));
+        lastWrite = play(samples);
     }
 
     /** The engine's call for a piece ended: on to the next once its audio is written, or close if it failed. */
@@ -474,7 +543,7 @@ public final class SpeakSession implements Protocol {
         state = State.IDLE;
         // Speech shorter than the working sound's fade under it: the rest of the fade follows it, so it ends silent.
         float[] rest = player.restOfFade();
-        if (rest != null) lastWrite = sink.binary(linear16(rest));
+        if (rest != null) lastWrite = play(rest);
         advance();   // waits, as WRITING, for the piece's audio to be written
     }
 
@@ -615,7 +684,7 @@ public final class SpeakSession implements Protocol {
      * hold speech back for as long as the sound plays.
      */
     private void sendBed(float[] samples) {
-        bedWrite = sink.binary(linear16(samples));
+        bedWrite = play(samples);
     }
 
     /**
@@ -651,6 +720,77 @@ public final class SpeakSession implements Protocol {
 
     /** {@code d} in samples at {@code rate}. */
     static int samples(Duration d, int rate) { return (int) (d.toNanos() * rate / 1_000_000_000L); }
+
+    /**
+     * Sends audio, and counts it toward {@link #playedBy}: what is sent plays once the audio before it has, or from
+     * now if that has.
+     */
+    private CompletableFuture<Void> play(float[] samples) {
+        long now = nanos.getAsLong();
+        playedBy = Math.max(playedBy, now) + samples.length * 1_000_000_000L / params.sampleRate();
+        return sink.binary(linear16(samples));
+    }
+
+    /**
+     * Asks for the conversation to end once what is left has been spoken and played and the grace window has passed:
+     * {@code reason}, the app's own short word, is echoed in {@code ConversationEnded}; {@code grace_ms} is 0 to
+     * {@link #MAX_GRACE}, {@link #DEFAULT_GRACE} if left out. Text not yet flushed is flushed, and answered with
+     * {@code Flushed}; a working sound fades out.
+     */
+    private void endAfterSpeech(JsonNode reasonNode, JsonNode graceNode) {
+        if (ending != null) {
+            warn("a conversation end is already pending: send CancelEnd first to change it");
+            return;
+        }
+        String reason = "ended";
+        if (!reasonNode.isMissingNode() && !reasonNode.isNull()) {
+            if (!reasonNode.isString() || reasonNode.asString().isBlank()
+                    || characters(reasonNode.asString()) > MAX_REASON_CHARS) {
+                warn("EndAfterSpeech's reason is a word or two, as a string of at most " + MAX_REASON_CHARS
+                        + " characters");
+                return;
+            }
+            reason = reasonNode.asString();
+        }
+        Duration grace = DEFAULT_GRACE;
+        if (!graceNode.isMissingNode() && !graceNode.isNull()) {
+            if (!graceNode.isIntegralNumber() || graceNode.asLong() < 0 || graceNode.asLong() > MAX_GRACE.toMillis()) {
+                warn("EndAfterSpeech's grace_ms is a whole number of milliseconds from 0 to " + MAX_GRACE.toMillis());
+                return;
+            }
+            grace = Duration.ofMillis(graceNode.asLong());
+        }
+        ending = new Ending(reason, grace);
+        fadeBed();
+        if (pending.length() > 0) flush();
+        else advance();
+    }
+
+    /** Takes back a pending end, telling the client why: {@code EndCancelled} with {@code cause}. */
+    private void cancelEnd(String cause) {
+        dropEnd();
+        ObjectNode m = Reply.JSON.createObjectNode();
+        m.put("type", "EndCancelled");
+        m.put("cause", cause);
+        sink.text(Reply.JSON.writeValueAsString(m));
+    }
+
+    /** Forgets a pending end, and its timer if it has one. */
+    private void dropEnd() {
+        if (ending != null && ending.timer != null) ending.timer.run();
+        ending = null;
+    }
+
+    /** {@code e}'s timer ran out: if it is still the end asked for, {@code ConversationEnded}, then the socket closes. */
+    private void conversationEnded(Ending e) {
+        if (ending != e || state == State.ENDED) return;
+        ObjectNode m = Reply.JSON.createObjectNode();
+        m.put("type", "ConversationEnded");
+        m.put("reason", ending.reason);
+        sink.text(Reply.JSON.writeValueAsString(m));
+        end();
+        sink.close(NORMAL, "");
+    }
 
     /** Closes with 1011: the flush being spoken is recorded as failed. */
     private void fail(String reason, Throwable logged) {
