@@ -135,6 +135,31 @@ class ListenSocketTest {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/v1/listen?encoding=linear16&sample_rate=16000",
+            "/v1/realtime?intent=transcription", "/v1/speak?encoding=linear16&sample_rate=24000"})
+    void aSocketTakesNoCompressionWhenTheClientOffersIt(String route) throws Exception {
+        // Node's built-in WebSocket sometimes drops a compressed message that arrives with the close (1006).
+        FakeVoiceEngines both = new FakeVoiceEngines(List.of(
+                new VoiceModel("whisper", Set.of(VoiceModel.Kind.TRANSCRIPTION), true),
+                new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)));
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), both);
+                java.net.Socket s = new java.net.Socket("127.0.0.1", m.port())) {
+            s.setSoTimeout(10_000);
+            s.getOutputStream().write(("GET " + route + " HTTP/1.1\r\nHost: 127.0.0.1:" + m.port() + "\r\n"
+                    + "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                    + "Sec-WebSocket-Version: 13\r\n"
+                    + "Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n\r\n")
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream(),
+                    java.nio.charset.StandardCharsets.US_ASCII));
+            String status = in.readLine();
+            assertTrue(status.startsWith("HTTP/1.1 101 "), status);
+            for (String line = in.readLine(); line != null && !line.isEmpty(); line = in.readLine())
+                assertFalse(line.toLowerCase(java.util.Locale.ROOT).startsWith("sec-websocket-extensions:"), line);
+        }
+    }
+
     @Test
     void subprotocolsAreNoKeyForAPostToTheListenRoute() throws Exception {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit"), engines);

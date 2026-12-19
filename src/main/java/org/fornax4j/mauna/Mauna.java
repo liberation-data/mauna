@@ -832,6 +832,9 @@ public final class Mauna implements AutoCloseable {
             boolean upgraded;
             try {
                 upgraded = sockets.upgrade((req, resp, cb) -> {
+                    // No permessage-deflate: Node's built-in WebSocket sometimes drops a compressed message that
+                    // arrives with the close, closing 1006 without the stream's last Results and Metadata.
+                    resp.setExtensions(List.of());
                     // As the client spelt it: a browser matches the accepted name exactly.
                     accept.ifPresent(name -> subprotocols(request).stream().filter(p -> p.equalsIgnoreCase(name))
                             .findFirst().ifPresent(resp::setAcceptedSubProtocol));

@@ -23,6 +23,8 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram or OpenAI
 - **Keys:** the master key, or a per-user key.
 - **Tokens:** a short-lived token from `POST /v1/auth/grant`.
 
+**WebSocket compression.** Mauna's sockets (`/v1/listen`, `/v1/speak` and `/v1/realtime`) take none: a client that offers `permessage-deflate` gets a socket without it. Node's built-in WebSocket sometimes dropped a compressed message that came with the close.
+
 **Pre-recorded transcription: `POST /v1/listen`.**
 - **The body** is the audio: a WAV file, or raw `linear16` with `encoding`, `sample_rate` and `channels`.
 - **Compressed audio** (MP3, FLAC, and Opus or Vorbis in Ogg or WebM), and a WAV holding μ-law or A-law, is decoded by the Fornax4j server Mauna runs in: the one `mauna` embeds, or the `fornax server` it is a plugin of. The server decodes in a confined worker process, on Linux with Landlock (kernel 6.7 or later). An hour of audio at most; a longer one is a 413.
