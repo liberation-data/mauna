@@ -2,6 +2,7 @@ package org.fornax4j.mauna.listen;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -15,6 +16,7 @@ import java.util.function.LongSupplier;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.ListenEvent;
 import org.fornax4j.mauna.engine.ListenOptions;
+import org.fornax4j.mauna.engine.Transcript;
 import org.fornax4j.mauna.engine.TranscriptionStream;
 import org.fornax4j.mauna.engine.VoiceEngines;
 import org.fornax4j.mauna.socket.Serial;
@@ -39,6 +41,10 @@ import org.fornax4j.mauna.usage.Usage;
  * methods ({@link #feed}, {@link #finish}, {@link #closing}, {@link #end}, {@link #lag}, {@link #state} and the rest)
  * hold no lock: call them only on the queue, from a client's message, an event, a finish's {@code then} or a posted
  * task.
+ *
+ * <p>A final with no speech behind it ({@link StrayWords}: the "Thank you." Whisper writes for a hum or a breath)
+ * reaches the protocol as an empty final, with the same times and end of speech, unless the client asked to
+ * {@linkplain #keepStrayWords keep them}; the summary counts them.
  */
 public final class StreamDriver {
 
@@ -131,6 +137,11 @@ public final class StreamDriver {
     private final ArrayDeque<long[]> arrivals = new ArrayDeque<>();
     private long samples;
     private int finals;
+    /** Finals sent empty, as stray words ({@link StrayWords}). */
+    private int strays;
+    private boolean keepStrayWords;
+    /** How the sound changes, for {@link StrayWords}; null before the stream opens, or when stray words are kept. */
+    private SoundChange sound;
     /** Where the latest final ends, in seconds of the stream: the audio after it had no final yet. */
     private double finalEnd;
 
@@ -197,6 +208,7 @@ public final class StreamDriver {
             this.model = model;
             this.sampleRate = options.sampleRate();
             this.handler = Objects.requireNonNull(handler, "handler");
+            if (!keepStrayWords && sampleRate >= 8000) sound = new SoundChange(sampleRate);
             try {
                 stream = engines.listen(model, options, e -> events.post(() -> event(e)));
             } catch (EngineException e) {
@@ -253,6 +265,7 @@ public final class StreamDriver {
         while (arrivals.size() > 1 && arrivals.peekFirst()[0] < keep) arrivals.removeFirst();
         // A client sending tiny messages would otherwise add one per message: the oldest go first.
         while (arrivals.size() > MAX_ARRIVALS) arrivals.removeFirst();
+        if (sound != null) sound.feed(mono);
         stream.feed(mono);
     }
 
@@ -278,6 +291,12 @@ public final class StreamDriver {
         state = State.CLOSING;
         return true;
     }
+
+    /**
+     * Sends finals as the engine gives them, stray words and all ({@link StrayWords}), rather than empty: for a client
+     * that judges them itself. Call it before the stream opens.
+     */
+    public void keepStrayWords() { keepStrayWords = true; }
 
     /** Where the stream is. */
     public State state() { return state; }
@@ -313,6 +332,12 @@ public final class StreamDriver {
         if (event instanceof ListenEvent.Failed f) {
             failed(f.error());
             return;
+        }
+        if (!keepStrayWords && event instanceof ListenEvent.Final f
+                && StrayWords.stray(f.transcript(), StrayWords.change(f.transcript(), sound))) {
+            strays++;
+            event = new ListenEvent.Final(new Transcript("", f.transcript().language(), List.of()), f.start(), f.end(),
+                    f.endOfSpeech());
         }
         handler.event(event);
     }
@@ -355,8 +380,10 @@ public final class StreamDriver {
     private void summarise(Ending how) {
         double heard = seconds();
         meter.heard(heard);
-        String summary = String.format(Locale.ROOT, "%s %s: %.1f s of audio over %d ms, %d finals; %s",
-                statsName, model, heard, (nanos.getAsLong() - opened) / 1_000_000, finals, how.words());
+        String summary = String.format(Locale.ROOT, "%s %s: %.1f s of audio over %d ms, %d finals%s %s",
+                statsName, model, heard, (nanos.getAsLong() - opened) / 1_000_000, finals,
+                (strays == 0 ? "" : String.format(Locale.ROOT, " (%d sent empty as no speech)", strays)) + ";",
+                how.words());
         double unfinished = heard - finalEnd;
         if (!how.asked() && unfinished >= UNFINISHED_MIN_SECONDS)
             summary += String.format(Locale.ROOT, ", with the last %.1f s of audio not yet in a final", unfinished);

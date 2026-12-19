@@ -110,7 +110,7 @@ route; `speakAsync` streams through the server's own (`stream_format: "sse"`). M
 | `interim_results=true` | `ListenOptions.interim` |
 | `endpointing=<ms>` | `ListenOptions.endpointingMs`, held to Fornax4j's 100 to 10000 ms; `endpointing=false` is null |
 | `keyterm=<term>`, `keywords=<term>:<n>` | `ListenOptions.vocabulary`: the first terms that fit its 500 characters |
-| `utterance_end_ms=<ms>` | Mauna's own, timed in audio: sends `UtteranceEnd` once the audio fed runs that long past the last word heard |
+| `utterance_end_ms=<ms>` | Mauna's own, timed in audio: sends `UtteranceEnd` once the audio fed runs that long past the last word heard: with endpointing on, the last word a final kept, with no interim's words still awaiting their final; with it off, interims' words count too |
 | `replace=<find>:<replace>` | Applied by Mauna to the text of each `Results` |
 | `punctuate`, `smart_format` | Mauna's text formatting (the models already punctuate) |
 | `KeepAlive` | Mauna resets the socket's idle timer |
@@ -118,7 +118,7 @@ route; `speakAsync` streams through the server's own (`stream_format: "sse"`). M
 | `CloseStream` | `finish()`, then the final `Metadata`, then the socket closes |
 | `SpeechStarted` event | Sent as `SpeechStarted` when `vad_events=true` |
 | `Partial` event | `Results` with `is_final: false` |
-| `Final` event | `Results` with `is_final: true`, and `speech_final` = `endOfSpeech` |
+| `Final` event | `Results` with `is_final: true`, and `speech_final` = `endOfSpeech`; empty if its words have no speech behind them, unless `stray_words=keep` |
 | `SpeechEnded` event | Checks whether `UtteranceEnd` is due |
 | `Failed` event | The socket closes with 1011 |
 | Missing confidence | 1.0 |

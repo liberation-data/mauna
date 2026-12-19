@@ -21,6 +21,12 @@
 
 ### Other changes
 
+- A live stream no longer sends the word or two Whisper writes for a hum, a breath or a click as a final: such a final
+  (only sound tags such as `[Music]`, or one or two words over a steady sound, or none heard with a probability of at
+  least 0.35 over at least 100 ms) is sent empty, with its times and `speech_final` kept, so a voice agent doesn't
+  answer a word nobody said. With endpointing on, only words a final kept now count toward `UtteranceEnd`. `stray_words=keep` on
+  `/v1/listen` sends them as before. The stream's summary counts them
+  ([#58](https://github.com/liberation-data/mauna/issues/58)).
 - `GET /v1/models` says whether each model is loaded (`metadata.loaded`). On a Fornax4j server that loads models only
   when told to, a request to a model not loaded is now a 409 (`MODEL_NOT_LOADED`) naming the model, the memory it
   needs and how to load it, not a 503 that said only to read the server's log

@@ -37,7 +37,11 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * <p>{@code UtteranceEnd} is timed in audio, not on a clock: once the audio fed runs {@code utterance_end_ms} past the
  * last word heard, with no word since. Deepgram's is the same gap in its word timings, and audio time makes it the same
- * whether the client sends in real time or faster.
+ * whether the client sends in real time or faster. With endpointing on, only words a final kept count as heard: an
+ * interim's words hold an {@code UtteranceEnd} back until their final comes, but don't bring one, so when that final is
+ * sent empty, as words with no speech behind them ({@link StrayWords}), no {@code UtteranceEnd} follows that a client
+ * could take as the end of an utterance the interim said. With endpointing off no final need come at the end of
+ * speech, so an interim's words count as heard.
  */
 public final class ListenSession implements Protocol {
 
@@ -80,8 +84,12 @@ public final class ListenSession implements Protocol {
     private double speechEndedAt = Double.NaN;
 
     private byte[] leftover = new byte[0];
+    /** The end of the last word heard: one a final kept, or with endpointing off an interim's too. */
     private double lastWordEnd = -1;
+    /** Words heard since the last {@code UtteranceEnd}, as above: one is due once the gap after them is there. */
     private boolean wordsSinceUtteranceEnd;
+    /** Interims sent words since the last final: no {@code UtteranceEnd} until that final comes. */
+    private boolean interimWords;
     /** Finishes under way (Finalize or CloseStream): the finals they bring carry {@code from_finalize}. */
     private int finalizing;
 
@@ -129,6 +137,7 @@ public final class ListenSession implements Protocol {
         this.sink = Objects.requireNonNull(sink, "sink");
         this.driver = new StreamDriver(LOG, engines, model, sink, stats, "listen.stream",
                 nanos, events, meter, idleClock, IDLE_REASON);
+        if (params.keepStrayWords()) driver.keepStrayWords();
         this.created = clock.instant().toString();
         this.modelUuid = ModelInfo.uuid(model);
         this.frameBytes = 2 * params.common().channels();
@@ -254,7 +263,10 @@ public final class ListenSession implements Protocol {
                     awaitingFirstPartial = false;
                     driver.lag("speech_to_first_partial", speechStartedAt);
                 }
-                heard(p.text(), p.end());
+                // With endpointing on, a final follows every turn and judges these words; with it off, none
+                // may come until Finalize, so the interim's words count as heard, as Deepgram's do.
+                if (params.endpointingMs() == null) heard(p.text(), p.end());
+                else if (!p.text().isBlank()) interimWords = true;
                 sink.text(results(p.text(), List.of(), p.start(), p.end(), false, false));
             }
             case ListenEvent.Final f -> {
@@ -265,9 +277,12 @@ public final class ListenSession implements Protocol {
                     driver.lag("end_of_speech_to_final", Double.isNaN(speechEndedAt) ? f.end() : speechEndedAt);
                 else
                     driver.lag("final_lag", f.end());
+                // The final stands for its interims: their words count only if it kept them.
+                interimWords = false;
                 heard(f.transcript().text(), f.end());
                 sink.text(results(f.transcript().text(), f.transcript().words(), f.start(), f.end(), true,
                         f.endOfSpeech()));
+                utteranceEndIfDue();
             }
             case ListenEvent.SpeechEnded e -> {
                 speechEndedAt = e.at();
@@ -284,7 +299,8 @@ public final class ListenSession implements Protocol {
     }
 
     private void utteranceEndIfDue() {
-        if (driver.state() == StreamDriver.State.ENDED || params.utteranceEndMs() == null || !wordsSinceUtteranceEnd)
+        if (driver.state() == StreamDriver.State.ENDED || params.utteranceEndMs() == null || !wordsSinceUtteranceEnd
+                || interimWords)
             return;
         double now = driver.seconds();
         if (now - lastWordEnd < params.utteranceEndMs() / 1000.0) return;

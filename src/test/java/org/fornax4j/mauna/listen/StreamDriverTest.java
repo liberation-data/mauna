@@ -382,6 +382,98 @@ class StreamDriverTest {
         assertEquals(List.of("test.stream whisper: 2.0 s of audio over 0 ms, 1 finals; ended as asked"), asked);
     }
 
+    /** Whisper's "Thank you." for a hum, as it came through the listen socket. */
+    private static ListenEvent.Final hum() {
+        return new ListenEvent.Final(new Transcript("Thank you.", "en", List.of(
+                new Transcript.Word("thank", 0.70, 0.70, 0.185), new Transcript.Word("you", 0.70, 0.72, 0.977))),
+                0.0, 0.74, true);
+    }
+
+    @Test
+    void aFinalWithNoSpeechBehindItReachesTheProtocolEmptyWithItsTimesAndIsCounted() {
+        List<String> summaries = summariesLogged(() -> {
+            StreamDriver d = opened();
+            d.feed(new float[16000]);
+            stream().emit(hum());
+            d.finalSent(0.74);
+            d.end(StreamDriver.NORMAL, "", ASKED);
+        });
+        assertEquals(List.of(new ListenEvent.Final(new Transcript("", "en", List.of()), 0.0, 0.74, true)), handled);
+        assertEquals(List.of("test.stream whisper: 1.0 s of audio over 0 ms, 1 finals (1 sent empty as no speech); "
+                + "ended as asked"), summaries);
+    }
+
+    /** A steady 110 Hz hum, as a fan makes: the first seven harmonics. */
+    private static float[] humming(double seconds) {
+        float[] x = new float[(int) (seconds * 16000)];
+        for (int i = 0; i < x.length; i++)
+            for (int k = 1; k <= 7; k++) x[i] += (float) (0.03 * Math.sin(2 * Math.PI * 110 * k * i / 16000.0) / k);
+        return x;
+    }
+
+    /** Noise, which changes all the time, as speech does. */
+    private static float[] noise(double seconds) {
+        java.util.Random random = new java.util.Random(1);
+        float[] x = new float[(int) (seconds * 16000)];
+        for (int i = 0; i < x.length; i++) x[i] = (float) (0.05 * random.nextGaussian());
+        return x;
+    }
+
+    /** Whisper's "and" for that hum: a word it was sure of, over 400 ms. */
+    private static ListenEvent.Final and() {
+        return new ListenEvent.Final(new Transcript("and", "en", List.of(new Transcript.Word("and", 0.63, 1.03, 0.876))),
+                0.17, 1.03, true);
+    }
+
+    @Test
+    void aShortFinalOverASteadySoundIsSentEmptyAndOverChangingSoundIsNot() {
+        StreamDriver d = opened();
+        d.feed(humming(1.2));
+        stream().emit(and());
+        d.feed(noise(1.2));
+        ListenEvent.Final later = new ListenEvent.Final(new Transcript("and", "en",
+                List.of(new Transcript.Word("and", 1.5, 1.9, 0.876))), 1.3, 2.3, true);
+        stream().emit(later);
+        assertEquals(List.of(new ListenEvent.Final(new Transcript("", "en", List.of()), 0.17, 1.03, true), later),
+                handled);
+    }
+
+    @Test
+    void audioTooSlowToMeasureIsJudgedOnItsWordsAlone() {
+        StreamDriver d = driver();
+        d.open(new ListenOptions(4000, "en", List.of(), null, true), handled::add);
+        d.feed(new float[4000]);
+        stream().emit(and());   // sure of, over plenty of time: kept, with no sound to call it steady
+        stream().emit(hum());   // no word heard: sent empty
+        assertEquals(List.of(and(), new ListenEvent.Final(new Transcript("", "en", List.of()), 0.0, 0.74, true)),
+                handled);
+    }
+
+    @Test
+    void aClientThatKeepsStrayWordsGetsTheFinalAsTheEngineGaveIt() {
+        List<String> summaries = summariesLogged(() -> {
+            StreamDriver d = driver();
+            d.keepStrayWords();
+            d.open(OPTIONS, handled::add);
+            d.feed(humming(1.2));
+            stream().emit(hum());
+            d.end(StreamDriver.NORMAL, "", ASKED);
+        });
+        assertEquals(List.of(hum()), handled);
+        assertEquals(List.of("test.stream whisper: 1.2 s of audio over 0 ms, 0 finals; ended as asked"), summaries);
+    }
+
+    @Test
+    void aFinalWithSpeechAndPartialsGoThroughAsTheyCame() {
+        StreamDriver d = opened();
+        ListenEvent.Partial partial = new ListenEvent.Partial("Thank", 0, 0.5);
+        ListenEvent.Final yes = new ListenEvent.Final(new Transcript("Yes.", "en",
+                List.of(new Transcript.Word("yes", 0.38, 0.78, 0.691))), 0, 1.13, false);
+        stream().emit(partial);
+        stream().emit(yes);
+        assertEquals(List.of(partial, yes), handled);
+    }
+
     @Test
     void theTailOfATurnGoesUnmentioned() {
         List<String> summaries = summariesLogged(() -> {

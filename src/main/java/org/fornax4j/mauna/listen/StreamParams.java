@@ -16,9 +16,11 @@ import java.util.Objects;
  * @param utteranceEndMs {@code utterance_end_ms}: a gap after the last word that sends {@code UtteranceEnd}; null for
  *                       none
  * @param vadEvents      {@code vad_events}: send {@code SpeechStarted}
+ * @param keepStrayWords {@code stray_words=keep}, Mauna's own: send a final with no speech behind it as the model gave
+ *                       it, rather than empty ({@link StrayWords})
  */
 public record StreamParams(ListenParams common, boolean interim, Integer endpointingMs, Integer utteranceEndMs,
-        boolean vadEvents) {
+        boolean vadEvents, boolean keepStrayWords) {
 
     /** Deepgram's endpointing when a client doesn't say. */
     static final int DEFAULT_ENDPOINTING_MS = 10;
@@ -30,8 +32,8 @@ public record StreamParams(ListenParams common, boolean interim, Integer endpoin
     /**
      * From the socket's query.
      *
-     * @throws IllegalArgumentException for audio Mauna can't take live (only raw linear16 with its sample_rate), or a
-     *                                  number that isn't one
+     * @throws IllegalArgumentException for audio Mauna can't take live (only raw linear16 with its sample_rate), a
+     *                                  number that isn't one, or a {@code stray_words} other than keep or empty
      */
     public static StreamParams of(Map<String, List<String>> query) {
         ListenParams common = ListenParams.of(query);
@@ -50,8 +52,12 @@ public record StreamParams(ListenParams common, boolean interim, Integer endpoin
                 : endpointing.equalsIgnoreCase("true") ? Integer.valueOf(DEFAULT_ENDPOINTING_MS)
                 : milliseconds("endpointing", endpointing);
         String utteranceEnd = first(query, "utterance_end_ms");
+        String strayWords = first(query, "stray_words");
+        if (strayWords != null && !strayWords.equalsIgnoreCase("keep") && !strayWords.equalsIgnoreCase("empty"))
+            throw new IllegalArgumentException("stray_words must be keep or empty, not \"" + strayWords + "\"");
         return new StreamParams(common, flag(query, "interim_results"), endpointingMs,
-                utteranceEnd == null ? null : milliseconds("utterance_end_ms", utteranceEnd), flag(query, "vad_events"));
+                utteranceEnd == null ? null : milliseconds("utterance_end_ms", utteranceEnd), flag(query, "vad_events"),
+                "keep".equalsIgnoreCase(strayWords));
     }
 
     private static Integer milliseconds(String name, String value) {
