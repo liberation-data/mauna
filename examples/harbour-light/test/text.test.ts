@@ -68,7 +68,7 @@ describe('the chat stream', () => {
         expect(data).toEqual(['{"a":1}', '{"b":2}'])
     })
 
-    it('gives text as it comes and tool calls assembled at the end', async () => {
+    it('gives text as it comes, a tool call\'s start once its name comes, and the calls assembled at the end', async () => {
         const chunks = [
             { choices: [{ delta: { content: 'Let me ' } }] },
             { choices: [{ delta: { content: 'look.' } }] },
@@ -81,8 +81,30 @@ describe('the chat stream', () => {
         expect(await collect(chatEvents(data()))).toEqual([
             { kind: 'text', text: 'Let me ' },
             { kind: 'text', text: 'look.' },
+            { kind: 'tool_call_started', name: 'look_up_catalogue' },
             { kind: 'tool_calls', calls: [{ id: 'c1', type: 'function', function: { name: 'look_up_catalogue', arguments: '{}' } }] },
         ])
+    })
+
+    it("gives a tool call's start once its name is whole, as its arguments come or the next call begins", async () => {
+        const chunks = [
+            { choices: [{ delta: { tool_calls: [{ index: 0, id: 'p', function: { name: 'price_', arguments: '' } }] } }] },
+            { choices: [{ delta: { tool_calls: [{ index: 0, function: { name: 'stay' } }] } }] },
+            { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{' } }] } }] },
+            { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '}' } }] } }] },
+            { choices: [{ delta: { tool_calls: [{ index: 1, id: 'q', function: { name: 'look_up_catalogue' } }] } }] },
+            { choices: [{ delta: { tool_calls: [{ index: 2, id: 'r', function: { name: 'charge_card_on_file', arguments: '{}' } }] } }] },
+        ]
+        async function* data() {
+            for (const c of chunks) yield JSON.stringify(c)
+        }
+        const events = await collect(chatEvents(data()))
+        expect(events.slice(0, -1)).toEqual([
+            { kind: 'tool_call_started', name: 'price_stay' },
+            { kind: 'tool_call_started', name: 'look_up_catalogue' },
+            { kind: 'tool_call_started', name: 'charge_card_on_file' },
+        ])
+        expect(events.at(-1)).toMatchObject({ kind: 'tool_calls', calls: [{ id: 'p' }, { id: 'q' }, { id: 'r' }] })
     })
 
     it('throws an error the stream reports', async () => {

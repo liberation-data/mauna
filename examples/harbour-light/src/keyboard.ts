@@ -1,4 +1,4 @@
-// The sound of her typing while the card on file is charged: a sound effect, not a model. By default it is a recording
+// The sound of her typing while she prices the stay or charges the card on file: a sound effect, not a model. By default it is a recording
 // (public/sounds/typing.ogg, or VITE_TYPING_SOUND), looped while she types and faded in and out. If the recording
 // won't load, the clacks are made here with Web Audio, from short bursts of filtered noise at uneven intervals.
 
