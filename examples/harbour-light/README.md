@@ -29,8 +29,8 @@ screen.
   offer of the suite, takes the suite. A tap as her last word ends (under 0.3 s of her reply left to play) answers
   her: she isn't cut off.
 - **Totals from the app, not the model.** Asked for the extras, she prices the stay with a tool, `price_stay`, which
-  works the total out from the catalogue, and asks to put it on the card on file. The booking card fills in with the
-  extras from your words.
+  works the total out from the catalogue, and asks to put it on the card on file. While she prices it, a keyboard
+  clacks until she speaks. The booking card fills in with the extras from your words.
 - **The card on file.** Told yes, the model charges the whole stay to the card on file: the dates, guests and room
   from the booking card, which she is shown, and the add-ons. The tool refuses a charge missing any of them, and
   always declines; it is made up, with no card or processor behind it. The booking card becomes exactly the charged
@@ -61,7 +61,8 @@ Qwen3 4B was the smallest model tried that kept to the demo's script: 10 runs in
 0.6B and Qwen2.5 1.5B didn't keep to it, and Ministral 3 3B kept to it 4 runs in 5.
 
 Among the chat model's tools, `look_up_catalogue` gives the rooms and add-ons with their prices. Until the
-conversation has looked it up, the app requires the model to call it before replying, so no price is made up.
+conversation has looked it up, the app looks it up itself before her reply and puts the call and its answer in the
+history, as if she had made it, so no price is made up and her first reply doesn't wait for her to write the call.
 
 ## Run it
 
@@ -122,6 +123,11 @@ audio to the moment the reply's first audio played, on an AMD Ryzen AI Max+ 395 
 nothing else on the GPU and other work on the CPU (load average about 10 on 32 threads). Of that time, about 0.5 s is
 the pause that ends the turn.
 
+Those dry runs came before the app looked the catalogue up for her: her first reply no longer waits for her to write
+the call. In the end-to-end run below, on the same laptop with nothing else on the GPU (CPU load about 4), her first
+reply starts 1.9 to 2.0 s after the guest stops, and as she prices the stay or charges the card, the typing sound
+starts about 1.8 s after, when she begins the call.
+
 Her pace is Kokoro's own speed setting, which Mauna's speak takes as `speed` and Fornax4j passes to the model, so
 her pitch is untouched. Kokoro shortens speech by less than the factor asked: at 1.15 a reply takes 7 to 9%
 less time, at 1.3 about 16% less.
@@ -160,7 +166,7 @@ starts playing), `price` (when the sentence quoting the Presidential Suite's pri
 where in it the price ends, as a share of its text), `on-file` (when the sentence asking to put it on the card on
 file starts playing, with `endsAt`, where its "file" ends), `another` (when the sentence asking for another card starts
 playing, with `endsAt`, where its "ano" ends), `speech-ended` (`interrupted` if cut off), `booking`,
-`processing-started` and `processing-ended` (the typing sound), `declined` (when the card shows Declined, with the
+`processing-started` (with `what`, `price` or `charge`; a price that turns into a charge gives a second, for the charge) and `processing-ended` (the typing sound), `declined` (when the card shows Declined, with the
 total) and `call-ended`.
 
 `npm run dry-run` uses them: it plays five recorded lines into the app as its microphone in a headless Chromium at

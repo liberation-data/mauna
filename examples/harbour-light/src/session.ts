@@ -8,8 +8,10 @@ import { applyUpdate, EMPTY_BOOKING, total } from './booking.ts'
 import { dollars, room } from './catalogue.ts'
 import type { Booking, LineKind } from './booking.ts'
 import type { ChatClient } from './chat.ts'
+import { CHARGE_TOOL, PRICE_TOOL } from './payment.ts'
 import { Conversation } from './conversation.ts'
 import type { Turn } from './conversation.ts'
+import { now } from './cues.ts'
 import type { CueSink } from './cues.ts'
 import { RECEPTIONIST_PROMPT } from './prompts.ts'
 import type { Sound } from './keyboard.ts'
@@ -70,9 +72,15 @@ export interface SessionState {
     readonly latencies: readonly number[]
     /** Whether the guest's line is being read to see if it ends the call: she isn't writing a reply yet. */
     readonly checking: boolean
-    /** Whether the card on file is being charged: the keyboard clacks, and she is quiet, until she says how it went. */
-    readonly processing: boolean
+    /**
+     * What she is typing, the keyboard clacking while she is quiet: pricing the stay, or charging the card on file,
+     * until she speaks again. Null when she isn't.
+     */
+    readonly processing: Processing | null
 }
+
+/** What she types for: pricing a stay, or charging the card on file. */
+export type Processing = 'price' | 'charge'
 
 export interface SessionDeps {
     readonly ear: Ear
@@ -80,9 +88,9 @@ export interface SessionDeps {
     readonly chat: ChatClient
     readonly cue?: CueSink
     readonly today?: () => Date
-    /** The keyboard, played while the card on file is charged. */
+    /** The keyboard, played while she prices the stay or charges the card on file. */
     readonly keyboard?: Sound
-    /** The least time the keyboard plays before she speaks again, in ms. */
+    /** The least time the keyboard plays for a charge before she speaks again, in ms. */
     readonly processingMs?: number
 }
 
@@ -92,7 +100,7 @@ export const PROCESSING_MS = 1500
 /** A tap with no more than this left of her reply to play answers it, rather than cutting in. */
 export const REPLY_TAIL_MS = 300
 
-const INITIAL: SessionState = { phase: 'idle', turns: [], partial: '', writing: '', booking: EMPTY_BOOKING, error: null, latencies: [], checking: false, processing: false }
+const INITIAL: SessionState = { phase: 'idle', turns: [], partial: '', writing: '', booking: EMPTY_BOOKING, error: null, latencies: [], checking: false, processing: null }
 
 export class Session {
     private readonly deps: SessionDeps
@@ -112,6 +120,8 @@ export class Session {
     private charged: { readonly before: Booking } | null = null
     /** How many turns the latest queued booking update reads, so a line is read for the card once. */
     private readUpTo = 0
+    /** While the keyboard plays: when it started, and the index of the first piece of hers that stops it. */
+    private typing: { readonly at: number; readonly from: number } | null = null
 
     constructor(deps: SessionDeps) {
         this.deps = deps
@@ -233,8 +243,8 @@ export class Session {
         this.deps.voice.begin({
             onPieceStart: (piece, index, at) => {
                 if (this.reply?.reply !== reply) return
-                // The keyboard stops as she speaks again after the charge (or speaks at all).
-                if (index === 0 || (reply.declinedFrom !== undefined && index >= reply.declinedFrom)) this.stopProcessing()
+                // The keyboard stops as she speaks again after the tool call; what she said before it may play over it.
+                if (this.typing && index >= this.typing.from) this.stopProcessing()
                 if (index === 0) {
                     const latency = at - speechEndedAt
                     this.set({ phase: 'speaking', latencies: [...this.state.latencies, latency] })
@@ -279,15 +289,22 @@ export class Session {
                     }
                 },
                 today: this.deps.today?.(),
+                // She types as soon as she begins pricing the stay or charging the card, while she writes the call.
+                onToolStarted: (name) => {
+                    if (this.reply?.reply !== reply) return
+                    if (name === CHARGE_TOOL.function.name) this.startProcessing('charge', reply)
+                    else if (name === PRICE_TOOL.function.name) this.startProcessing('price', reply)
+                },
                 // The card becomes the stay she charged at once, before she says it, and stays so.
                 onCharge: (booking) => {
                     if (this.reply?.reply !== reply || this.charged) return
                     this.charged = { before: this.state.booking }
-                    this.set({ booking, processing: true })
+                    this.set({ booking })
                     this.cue('booking', { roomId: booking.roomId, addOnIds: booking.addOnIds })
-                    // She puts it through: the keyboard clacks until she speaks again, and at least its least time.
-                    this.deps.keyboard?.start()
-                    this.cue('processing-started')
+                    // She puts it through: the keyboard clacks until she speaks again, and at least its least time from
+                    // when it began, which was as she began the call where the chat server says so.
+                    this.startProcessing('charge', reply)
+                    const since = now() - (this.typing?.at ?? now())
                     held = []
                     setTimeout(() => {
                         const pieces = held ?? []
@@ -295,7 +312,7 @@ export class Session {
                         if (this.reply?.reply !== reply) return
                         for (const piece of pieces) this.deps.voice.say(piece)
                         if (heldEnd) this.deps.voice.end()
-                    }, this.deps.processingMs ?? PROCESSING_MS)
+                    }, Math.max(0, (this.deps.processingMs ?? PROCESSING_MS) - since))
                 },
             })
         } catch (error) {
@@ -338,11 +355,31 @@ export class Session {
         this.set({ phase: 'idle', writing: '', turns: [...this.conversation.turns()] })
     }
 
+    /**
+     * The keyboard starts, for `what`, and plays until she speaks a piece after those already written. Already playing,
+     * it plays on, over what she wrote since; a price becomes a charge, whose least time counts from now.
+     */
+    private startProcessing(what: Processing, reply: Reply): void {
+        if (this.state.processing && this.typing) {
+            if (what === 'charge' && this.state.processing !== 'charge') {
+                this.typing = { at: now(), from: reply.pieces.length }
+                this.set({ processing: what })
+                this.cue('processing-started', { what })
+            } else this.typing = { ...this.typing, from: reply.pieces.length }
+            return
+        }
+        this.typing = { at: now(), from: reply.pieces.length }
+        this.deps.keyboard?.start()
+        this.set({ processing: what })
+        this.cue('processing-started', { what })
+    }
+
     /** The keyboard stops: she speaks, or the reply is over. */
     private stopProcessing(): void {
         if (!this.state.processing) return
+        this.typing = null
         this.deps.keyboard?.stop()
-        this.set({ processing: false })
+        this.set({ processing: null })
         this.cue('processing-ended')
     }
 

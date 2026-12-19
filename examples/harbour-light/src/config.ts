@@ -18,7 +18,7 @@ export const config = {
     /** How long a silence ends the guest's turn, in ms. */
     endpointing: Number(env.VITE_ENDPOINTING ?? 500),
     /**
-     * The typing sound, as a URL the page can fetch, to play while the card on file is charged: by default our own
+     * The typing sound, as a URL the page can fetch, to play while she prices the stay or charges the card on file: by default our own
      * recording, public/sounds/typing.ogg. If it won't load, the app makes its own key clicks.
      */
     typingSound: env.VITE_TYPING_SOUND || `${env.BASE_URL}sounds/typing.ogg`,

@@ -172,18 +172,18 @@ describe('a turn', () => {
         ])
     })
 
-    it('asks the model to look the catalogue up first, until it has', async () => {
+    it('looks the catalogue up for her before her first reply, and only then', async () => {
         const { ear, voice, chat, session } = setup()
         session.tap()
         await tick()
         ear.hear('A room?')
         await tick()
-        expect(chat.requests[0].tool_choice).toBe('required')
-        chat.open.push({ kind: 'tool_calls', calls: [{ id: 'c', type: 'function', function: { name: 'look_up_catalogue', arguments: '{}' } }] })
-        chat.open.close()
-        await tick()
-        expect(chat.requests[1].tool_choice).toBe('auto')
-        expect(chat.requests[1].messages.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'c' })
+        expect(chat.requests).toHaveLength(1)
+        expect(chat.requests[0].tool_choice).toBe('auto')
+        const lookedUp = chat.requests[0].messages.slice(-2)
+        expect(lookedUp[0]).toMatchObject({ role: 'assistant', content: null, tool_calls: [{ id: 'catalogue', function: { name: 'look_up_catalogue' } }] })
+        expect(lookedUp[1]).toMatchObject({ role: 'tool', tool_call_id: 'catalogue' })
+        expect(JSON.parse((lookedUp[1] as { content: string }).content).rooms).toHaveLength(3)
         chat.text('Yes.')
         chat.open.close()
         await tick()
@@ -193,7 +193,9 @@ describe('a turn', () => {
         await tick()
         ear.hear('And?')
         await tick()
-        expect(chat.requests.at(-1)!.tool_choice).toBe('auto')
+        const later = chat.requests.at(-1)!.messages
+        expect(later.filter((m) => m.role === 'tool')).toHaveLength(1)
+        expect(later.at(-1)).toMatchObject({ role: 'user' })
     })
 
     it('ends listening early on a tap, and goes idle if nothing was said', async () => {
@@ -327,10 +329,10 @@ describe('cutting in', () => {
         expect(voice.stops).toBe(1)
         expect(session.current.phase).toBe('listening')
         expect(session.current.turns).toEqual([{ who: 'guest', text: 'Hello?' }])
-        // The model is asked to look the catalogue up again: the cut-off reply's lookup was dropped.
+        // The catalogue is looked up again: the cut-off reply's lookup was dropped.
         ear.hear('Hi')
         await tick()
-        expect(chat.requests.at(-1)!.tool_choice).toBe('required')
+        expect(chat.requests.at(-1)!.messages.filter((m) => m.role === 'tool')).toHaveLength(1)
     })
 })
 
@@ -469,9 +471,10 @@ describe('a reply', () => {
         const chat = new FakeChat()
         const said: string[] = []
         let ended = 0
-        const done = runReply(chat, [], { say: (p) => said.push(p), end: () => ended++ }, { lookUpFirst: true })
+        const done = runReply(chat, [], { say: (p) => said.push(p), end: () => ended++ })
         await tick()
         chat.text('One moment.')
+        chat.open.push({ kind: 'tool_call_started', name: 'look_up_catalogue' })
         chat.open.push({ kind: 'tool_calls', calls: [{ id: 'c', type: 'function', function: { name: 'look_up_catalogue', arguments: '' } }] })
         chat.open.close()
         await tick()
@@ -483,6 +486,29 @@ describe('a reply', () => {
         expect(reply.toolMessages[0]).toMatchObject({ role: 'assistant', content: 'One moment.' })
         expect(JSON.parse(reply.toolMessages[1].content as string).rooms).toHaveLength(3)
         expect(ended).toBe(1)
+    })
+
+    it('speaks what she wrote before a tool call as the call begins, and says which tool it is', async () => {
+        const chat = new FakeChat()
+        const said: string[] = []
+        const started: string[] = []
+        const done = runReply(chat, [], { say: (p) => said.push(p), end: () => {} }, { onToolStarted: (name) => started.push(`${name} after ${said.length}`) })
+        await tick()
+        // No sentence end yet: the segmenter would hold it until the round is over.
+        chat.text('Let me add those up')
+        await tick()
+        expect(said).toEqual([])
+        chat.open.push({ kind: 'tool_call_started', name: 'price_stay' })
+        await tick()
+        expect(said).toEqual(['Let me add those up'])
+        expect(started).toEqual(['price_stay after 1'])
+        chat.open.push({ kind: 'tool_calls', calls: [{ id: 'p', type: 'function', function: { name: 'price_stay', arguments: '{"room":"garden","nights":1,"add_ons":[]}' } }] })
+        chat.open.close()
+        await tick()
+        chat.text('That’s $210.')
+        chat.open.close()
+        await done
+        expect(said).toEqual(['Let me add those up', 'That’s $210.'])
     })
 
     it('answers a call to a tool it doesn’t have with an error', async () => {
@@ -572,7 +598,18 @@ describe('the card on file', () => {
      * and says so: `lead`, if any, before the charge, then `text` (the decline line).
      */
     async function bookIt(
-        options: { before?: (s: ReturnType<typeof setup>) => void; stay?: unknown; stillWriting?: boolean; processingMs?: number; lead?: string; text?: string } = {},
+        options: {
+            before?: (s: ReturnType<typeof setup>) => void
+            stay?: unknown
+            stillWriting?: boolean
+            processingMs?: number
+            lead?: string
+            text?: string
+            /** Run once she has begun the charge, its name streamed, before its arguments come. */
+            begun?: (s: ReturnType<typeof setup>) => Promise<void>
+            /** Run once the guest has said yes, before anything else of her reply. */
+            first?: (s: ReturnType<typeof setup>) => Promise<void>
+        } = {},
     ) {
         const s = setup(options.processingMs ?? 0)
         s.chat.bookings.push(JSON.stringify({ latest_line: 'adds an extra', check_in: 'friday', nights: 2, guests: null, room: 'presidential', add_ons: EXTRAS }))
@@ -593,10 +630,17 @@ describe('the card on file', () => {
         s.ear.hear('Yes.')
         await tick()
         await tick()
+        await options.first?.(s)
         if (options.lead) {
             s.chat.text(options.lead)
             await tick()
-            s.voice.play(2)
+            // A lead with no sentence end yet goes to the voice only as the charge begins.
+            if (s.voice.said.length > s.voice.started) s.voice.play(2)
+        }
+        if (options.begun) {
+            s.chat.open.push({ kind: 'tool_call_started', name: 'charge_card_on_file' })
+            await tick()
+            await options.begun(s)
         }
         s.chat.open.push({ kind: 'tool_calls', calls: [charging('c', options.stay ?? STAY)] })
         s.chat.open.close()
@@ -656,7 +700,7 @@ describe('the card on file', () => {
     })
 
     /** The extras line is still being read for the card when the guest says yes. */
-    async function yesWhileRead(priceFirst = false) {
+    async function yesWhileRead(priceFirst = false, begun = false) {
         const s = setup()
         let release = () => {}
         s.chat.held = new Promise<void>((resolve) => (release = resolve))
@@ -686,6 +730,7 @@ describe('the card on file', () => {
             await tick()
         }
         // Shown the card as it was, she charges only what it had.
+        if (begun) s.chat.open.push({ kind: 'tool_call_started', name: 'charge_card_on_file' })
         s.chat.open.push({ kind: 'tool_calls', calls: [charging('c', { ...STAY, add_ons: [] })] })
         s.chat.open.close()
         await tick()
@@ -735,6 +780,29 @@ describe('the card on file', () => {
         expect(s.session.current.booking).toEqual({ ...CHARGED, payment: 'none' })
     })
 
+    it('keeps the keyboard playing from a refused charge through what she says before charging again', async () => {
+        const s = await yesWhileRead(false, true)
+        expect(s.keyboard.playing).toBe(true)
+        s.release()
+        for (let i = 0; i < 4; i++) await tick()
+        s.chat.text('Let me try that again.')
+        s.chat.open.push({ kind: 'tool_call_started', name: 'charge_card_on_file' })
+        await tick()
+        s.chat.open.push({ kind: 'tool_calls', calls: [charging('d', STAY)] })
+        s.chat.open.close()
+        await tick()
+        await tick()
+        s.chat.text(DECLINE)
+        s.chat.open.close()
+        for (let i = 0; i < 4; i++) await tick()
+        expect(s.voice.said[0]).toBe('Let me try that again.')
+        s.voice.play(2)
+        expect(s.keyboard.playing).toBe(true)
+        s.voice.play(3)
+        expect(s.keyboard.playing).toBe(false)
+        expect(s.keyboard.starts).toBe(1)
+    })
+
     it('charges nothing if the guest cuts in while the charge waits, and the card still gets the read', async () => {
         const s = await yesWhileRead()
         s.session.tap()
@@ -759,7 +827,7 @@ describe('the card on file', () => {
         expect(JSON.parse(answer.content!)).toEqual({ status: 'refused', error: 'Nothing was charged: the charge needs check_in, a date that is not in the past (YYYY-MM-DD).' })
         expect(answer.content).not.toContain('$')
         expect(session['charged']).toBeNull()
-        expect(session.current.processing).toBe(false)
+        expect(session.current.processing).toBeNull()
         voice.play(2)
         voice.play(3)
         expect(session.current.booking).toMatchObject({ roomId: 'presidential', payment: 'none' })
@@ -823,7 +891,7 @@ describe('the card on file', () => {
         s.chat.open.close()
         await tick()
         await tick()
-        const answers = s.chat.requests.filter((r) => !r.response_format).at(-1)!.messages.filter((m) => m.role === 'tool')
+        const answers = s.chat.requests.filter((r) => !r.response_format).at(-1)!.messages.filter((m) => m.role === 'tool' && m.tool_call_id !== 'catalogue')
         expect(answers.map((m) => m.content)).toEqual(['{"status":"declined","total":"$420"}', '{"status":"declined","total":"$420"}'])
         expect(s.session.current.booking).toMatchObject({ roomId: 'garden', addOnIds: [] })
     })
@@ -831,7 +899,7 @@ describe('the card on file', () => {
     it('plays the keyboard while the charge goes through, holds her words its least time, and stops as she speaks', async () => {
         const { voice, keyboard, cues, session } = await bookIt({ processingMs: 60 })
         expect(keyboard.playing).toBe(true)
-        expect(session.current.processing).toBe(true)
+        expect(session.current.processing).toBe('charge')
         // Written, but held: she says nothing until the keyboard has played its least time.
         expect(voice.said).toEqual([])
         expect(cues.map((c) => c.cue)).toContain('processing-started')
@@ -842,9 +910,102 @@ describe('the card on file', () => {
         expect(keyboard.playing).toBe(true)
         voice.play(2)
         expect(keyboard.playing).toBe(false)
-        expect(session.current.processing).toBe(false)
+        expect(session.current.processing).toBeNull()
         expect(cues.filter((c) => c.cue.startsWith('processing')).map((c) => c.cue)).toEqual(['processing-started', 'processing-ended'])
         expect(keyboard.starts).toBe(1)
+    })
+
+    it('starts the keyboard as she begins the charge, and holds her words only what is left of its least time', async () => {
+        const { voice, keyboard, cues, session } = await bookIt({
+            processingMs: 60,
+            begun: async ({ keyboard, session }) => {
+                expect(keyboard.playing).toBe(true)
+                expect(session.current.processing).toBe('charge')
+                await new Promise((resolve) => setTimeout(resolve, 80))
+            },
+        })
+        // The least time went by while she wrote the call: her words go to the voice at once.
+        expect(voice.said).toHaveLength(2)
+        expect(keyboard.starts).toBe(1)
+        expect(cues.filter((c) => c.cue === 'processing-started')).toEqual([{ cue: 'processing-started', detail: { what: 'charge' } }])
+        voice.play(2)
+        expect(keyboard.playing).toBe(false)
+    })
+
+    it('keeps the keyboard playing through what she said before the charge, and stops it as she speaks after', async () => {
+        const { voice, keyboard } = await bookIt({ lead: 'One moment', begun: async () => {} })
+        // "One moment" went to the voice as the charge began, and plays over the keyboard.
+        expect(voice.said[0]).toBe('One moment')
+        voice.play(2)
+        expect(keyboard.playing).toBe(true)
+        voice.play(3)
+        expect(keyboard.playing).toBe(false)
+    })
+
+    it('turns the keyboard from a price to a charge, playing over what she says between, and holds her words from the charge', async () => {
+        const { voice, keyboard, cues, session } = await bookIt({
+            processingMs: 60,
+            first: async ({ chat }) => {
+                chat.open.push({ kind: 'tool_call_started', name: 'price_stay' })
+                await tick()
+                chat.open.push({ kind: 'tool_calls', calls: [{ id: 'p', type: 'function', function: { name: 'price_stay', arguments: JSON.stringify({ room: 'presidential', nights: 2, add_ons: EXTRAS }) } }] })
+                chat.open.close()
+                await tick()
+                await tick()
+                chat.text('That comes to $11,300.')
+                await tick()
+                await new Promise((resolve) => setTimeout(resolve, 80))
+            },
+            begun: async () => {},
+        })
+        expect(cues.filter((c) => c.cue === 'processing-started').map((c) => c.detail)).toEqual([{ what: 'price' }, { what: 'charge' }])
+        expect(session.current.processing).toBe('charge')
+        // The price she says before the charge plays over the keyboard; the decline waits the charge's least time.
+        expect(voice.said).toEqual(['That comes to $11,300.'])
+        voice.play(2)
+        expect(keyboard.playing).toBe(true)
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        voice.play(3)
+        expect(keyboard.playing).toBe(false)
+        expect(keyboard.starts).toBe(1)
+    })
+
+    it('plays the keyboard while she prices the stay, from when she begins the call until she speaks', async () => {
+        const { ear, chat, voice, keyboard, cues, session } = setup(60)
+        session.tap()
+        await tick()
+        ear.hear('All the extras, please.')
+        await tick()
+        chat.open.push({ kind: 'tool_call_started', name: 'price_stay' })
+        await tick()
+        expect(keyboard.playing).toBe(true)
+        expect(session.current.processing).toBe('price')
+        chat.open.push({ kind: 'tool_calls', calls: [{ id: 'p', type: 'function', function: { name: 'price_stay', arguments: JSON.stringify({ room: 'presidential', nights: 2, add_ons: EXTRAS }) } }] })
+        chat.open.close()
+        await tick()
+        await tick()
+        chat.text('That’s $11,300.')
+        chat.open.close()
+        await tick()
+        await tick()
+        // Nothing held for a price: she speaks as soon as it is written, and the keyboard stops as she does.
+        expect(voice.said).toEqual(['That’s $11,300.'])
+        voice.play(2)
+        expect(keyboard.playing).toBe(false)
+        expect(session.current.processing).toBeNull()
+        expect(cues.filter((c) => c.cue === 'processing-started')).toEqual([{ cue: 'processing-started', detail: { what: 'price' } }])
+    })
+
+    it('plays no keyboard while she looks the catalogue up', async () => {
+        const { ear, chat, keyboard, session } = setup()
+        session.tap()
+        await tick()
+        ear.hear('All the extras, please.')
+        await tick()
+        chat.open.push({ kind: 'tool_call_started', name: 'look_up_catalogue' })
+        await tick()
+        expect(keyboard.playing).toBe(false)
+        expect(session.current.processing).toBeNull()
     })
 
     it('stops the keyboard as she speaks after the charge, even if she spoke before it', async () => {
@@ -853,14 +1014,14 @@ describe('the card on file', () => {
         // "One moment." played before the charge; the decline line is the first piece after it.
         voice.play(3)
         expect(keyboard.playing).toBe(false)
-        expect(session.current.processing).toBe(false)
+        expect(session.current.processing).toBeNull()
     })
 
     it('stops the keyboard, and says nothing held, if the guest cuts in while it plays', async () => {
         const { voice, keyboard, session } = await bookIt({ processingMs: 60 })
         session.tap()
         expect(keyboard.playing).toBe(false)
-        expect(session.current.processing).toBe(false)
+        expect(session.current.processing).toBeNull()
         await new Promise((resolve) => setTimeout(resolve, 80))
         expect(voice.said).toEqual([])
     })
@@ -869,7 +1030,7 @@ describe('the card on file', () => {
         const { voice, keyboard, session } = await bookIt({ processingMs: 60 })
         voice.handlers!.onError(new Error('gone'))
         expect(keyboard.playing).toBe(false)
-        expect(session.current).toMatchObject({ processing: false, phase: 'idle' })
+        expect(session.current).toMatchObject({ processing: null, phase: 'idle' })
         await new Promise((resolve) => setTimeout(resolve, 80))
         expect(voice.said).toEqual([])
     })
@@ -882,14 +1043,14 @@ describe('the card on file', () => {
         expect(voice.ended).toBe(true)
         voice.handlers!.onFinished()
         expect(keyboard.playing).toBe(false)
-        expect(session.current.processing).toBe(false)
+        expect(session.current.processing).toBeNull()
     })
 
     it('stops the keyboard on Start over', async () => {
         const { keyboard, session } = await bookIt({ processingMs: 60 })
         session.reset()
         expect(keyboard.playing).toBe(false)
-        expect(session.current.processing).toBe(false)
+        expect(session.current.processing).toBeNull()
     })
 
     it('starts over from an empty card, with nothing charged, while she says it', async () => {
