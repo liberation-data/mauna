@@ -27,6 +27,9 @@
   answer a word nobody said. With endpointing on, only words a final kept now count toward `UtteranceEnd`. `stray_words=keep` on
   `/v1/listen` sends them as before. The stream's summary counts them
   ([#58](https://github.com/liberation-data/mauna/issues/58)).
+- Mauna's sockets no longer take WebSocket compression (`permessage-deflate`) when a client offers it. Node's built-in
+  WebSocket sometimes dropped a compressed message that came with the close, so about one stream in ten closed 1006
+  without its last `Results` and `Metadata` ([#59](https://github.com/liberation-data/mauna/issues/59)).
 - `GET /v1/models` says whether each model is loaded (`metadata.loaded`). On a Fornax4j server that loads models only
   when told to, a request to a model not loaded is now a 409 (`MODEL_NOT_LOADED`) naming the model, the memory it
   needs and how to load it, not a 503 that said only to read the server's log
