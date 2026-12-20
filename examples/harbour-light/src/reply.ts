@@ -37,8 +37,8 @@ const MAX_TOOL_ROUNDS = 2
 /**
  * Streams the desk's reply to `messages`. Each finished piece goes to `sink` as it is written; `onText` sees the
  * reply so far. Tool calls are answered and the model asked again, at most twice. Aborting `signal` stops it
- * where it is, throwing the abort; `reply` keeps what was written. With `lookUpFirst`, the model must call the
- * catalogue before it says anything.
+ * where it is, throwing the abort; `reply` keeps what was written. With `lookUpFirst`, the catalogue is looked up
+ * before the first round, as a call she made, so no price is made up and no round of hers goes to fetching it.
  */
 export async function runReply(
     chat: ChatClient,
@@ -61,11 +61,17 @@ export async function runReply(
         today?: Date
         /** The card on file was charged: the booking card as charged. */
         onCharge?: (card: Booking) => void
+        /**
+         * She has begun a tool call, its name written and the rest of its arguments still to come; what she wrote
+         * before it has gone to `sink`. Called only by a chat server that streams a call as it is written.
+         */
+        onToolStarted?: (name: string) => void
         reply?: Reply
         lookUpFirst?: boolean
     } = {},
 ): Promise<Reply> {
     const reply = options.reply ?? { toolMessages: [], pieces: [], text: '' }
+    if (options.lookUpFirst && !reply.toolMessages.length) reply.toolMessages.push(...catalogueLookedUp())
     const say = (piece: string) => {
         const words = speakable(piece)
         if (!words) return
@@ -81,13 +87,18 @@ export async function runReply(
         const segmenter = new Segmenter()
         let written = ''
         let calls: readonly ToolCall[] = []
-        // Until the catalogue is in the history, the first round must look it up, so no price is made up.
-        const choice = round === 0 && options.lookUpFirst ? ('required' as const) : ('auto' as const)
-        const tools = round < rounds ? { tools: [CATALOGUE_TOOL, PRICE_TOOL, CHARGE_TOOL], tool_choice: choice } : {}
+        const tools = round < rounds ? { tools: [CATALOGUE_TOOL, PRICE_TOOL, CHARGE_TOOL], tool_choice: 'auto' as const } : {}
         const request = { messages: [...messages.slice(0, -1), ...note, ...messages.slice(-1), ...reply.toolMessages], ...tools, max_tokens: 400, temperature: 0.3 }
         for await (const event of chat.stream(request, options.signal)) {
             if (event.kind === 'tool_calls') {
                 calls = event.calls
+                continue
+            }
+            if (event.kind === 'tool_call_started') {
+                // Text before a call is finished once the call begins: it goes to the voice now, not after the call.
+                const before = segmenter.flush()
+                if (before) say(before)
+                options.onToolStarted?.(event.name)
                 continue
             }
             // Text from an earlier round (before a tool call) and this round's are one reply, a space apart.
@@ -133,6 +144,18 @@ export async function runReply(
             reply.toolMessages.push({ role: 'tool', tool_call_id: call.id, content: answer(call, options.today ?? new Date()) })
         }
     }
+}
+
+/**
+ * The catalogue looked up, as the call and its answer go in the history: what the model sees had it called the tool
+ * itself, without the round it would take to write the call.
+ */
+export function catalogueLookedUp(): ChatMessage[] {
+    const id = 'catalogue'
+    return [
+        { role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name: CATALOGUE_TOOL.function.name, arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: id, content: lookUpCatalogue() },
+    ]
 }
 
 /** The answer to a tool call other than a charge: the catalogue, a stay's price, or that there is no such tool. */

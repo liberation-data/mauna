@@ -21,9 +21,13 @@ export interface ChatRequest {
     readonly temperature?: number
 }
 
-/** One streamed piece of a reply: text to show and speak, or the finished tool calls. */
+/**
+ * One streamed piece of a reply: text to show and speak; a tool call begun, as soon as its name is written whole,
+ * before the rest of its arguments; or the finished tool calls.
+ */
 export type ChatEvent =
     | { readonly kind: 'text'; readonly text: string }
+    | { readonly kind: 'tool_call_started'; readonly name: string }
     | { readonly kind: 'tool_calls'; readonly calls: readonly ToolCall[] }
 
 export interface ChatClient {
@@ -77,9 +81,18 @@ export async function* sseData(body: ReadableStream<Uint8Array>): AsyncIterable<
     }
 }
 
-/** Streamed chunks as events: each text delta at once, the tool calls assembled from their pieces at the end. */
+/**
+ * Streamed chunks as events: each text delta at once, each tool call's start once its name is whole (its arguments
+ * come on without more of it, or another call begins), and the tool calls assembled from their pieces at the end.
+ */
 export async function* chatEvents(data: AsyncIterable<string>): AsyncIterable<ChatEvent> {
-    const calls: { id: string; name: string; arguments: string }[] = []
+    const calls: { id: string; name: string; arguments: string; started: boolean }[] = []
+    // A name may come in pieces: its start is told once the name is whole, so the name told is the tool's.
+    const start = function* (call: (typeof calls)[number] | undefined): Iterable<ChatEvent> {
+        if (!call || call.started || !call.name) return
+        call.started = true
+        yield { kind: 'tool_call_started', name: call.name }
+    }
     for await (const payload of data) {
         const chunk = JSON.parse(payload)
         if (chunk.error) throw new Error(`chat: ${chunk.error.message ?? JSON.stringify(chunk.error)}`)
@@ -87,12 +100,15 @@ export async function* chatEvents(data: AsyncIterable<string>): AsyncIterable<Ch
         if (typeof delta.content === 'string' && delta.content) yield { kind: 'text', text: delta.content }
         for (const piece of delta.tool_calls ?? []) {
             const at = piece.index ?? calls.length
-            const call = (calls[at] ??= { id: '', name: '', arguments: '' })
+            if (!calls[at]) yield* start(calls.at(-1))
+            const call = (calls[at] ??= { id: '', name: '', arguments: '', started: false })
             if (piece.id) call.id = piece.id
             if (piece.function?.name) call.name += piece.function.name
+            else if (piece.function?.arguments) yield* start(call)
             if (piece.function?.arguments) call.arguments += piece.function.arguments
         }
     }
+    for (const call of calls) yield* start(call)
     if (calls.length) {
         yield {
             kind: 'tool_calls',

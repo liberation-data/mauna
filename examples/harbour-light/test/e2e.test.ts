@@ -65,7 +65,7 @@ describe('the e2e run', () => {
     it("times the charge's reply from the typing sound's least time to her first audio after the charge", () => {
         // The typing sound stops as she speaks: 'processing-ended' comes with her first audio after the charge.
         const quiet = [
-            { cue: 'processing-started' as const, t: 10000 },
+            { cue: 'processing-started' as const, t: 10000, what: 'charge' },
             { cue: 'processing-ended' as const, t: 14409 },
             { cue: 'speech-started' as const, t: 14409 },
         ]
@@ -73,10 +73,17 @@ describe('the e2e run', () => {
         // She spoke before the charge: her reply's 'speech-started' came first, and none follows the typing sound.
         const spokeFirst = [
             { cue: 'speech-started' as const, t: 9000 },
-            { cue: 'processing-started' as const, t: 10000 },
+            { cue: 'processing-started' as const, t: 10000, what: 'charge' },
             { cue: 'processing-ended' as const, t: 14409 },
         ]
         expect(chargeLatency(spokeFirst, 1500)).toBe(2909)
-        expect(chargeLatency([{ cue: 'processing-started' as const, t: 10000 }], 1500)).toBeNull()
+        expect(chargeLatency([{ cue: 'processing-started' as const, t: 10000, what: 'charge' }], 1500)).toBeNull()
+        // The keyboard played earlier while she priced the stay: only the charge's counts.
+        const pricedFirst = [
+            { cue: 'processing-started' as const, t: 5000, what: 'price' },
+            { cue: 'processing-ended' as const, t: 6000 },
+            ...quiet,
+        ]
+        expect(chargeLatency(pricedFirst, 1500)).toBe(2909)
     })
 })

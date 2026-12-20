@@ -27,6 +27,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DeepgramClient } from '@deepgram/sdk'
 import { total } from '../src/booking.ts'
+import { replyTimelines, timedChat } from './chat-timing.ts'
+import type { ChatSpan } from './chat-timing.ts'
 import { fornaxChat } from '../src/chat.ts'
 import { now } from '../src/cues.ts'
 import type { Cue, CueName } from '../src/cues.ts'
@@ -52,22 +54,25 @@ const TIMING = process.env.TIMING === '1'
  * is about the worst measured on a quiet CPU plus a margin, or the target where it is met.
  *
  * - plain: a reply with no tool call, from the guest's speech ending. 3.0 s, met (1.6 s measured).
- * - tool: a reply that calls a tool first (looking up the rooms, pricing the stay), from the guest's speech ending:
- *   4.0 s, 3.33 s measured plus 20%. Making these faster is #45, an improvement, not this run's to enforce.
+ * - tool: a reply that needs a tool (her first, with the rooms looked up for her before it rather than by her, and
+ *   pricing the stay), from the guest's speech ending: 4.0 s; 1.9–2.0 s and 3.6–3.7 s measured. While she prices the stay,
+ *   the typing sound plays from when she begins the call, about 1.8 s after the guest stops.
  * - charge: the reply after the card is charged, from the end of the typing sound's least time: the app plays it for
- *   at least PROCESSING_MS (1.5 s) on purpose, as she puts the card through: 3.5 s, met (0.2 s measured).
+ *   at least PROCESSING_MS (1.5 s) on purpose, from when she begins the charge, as she puts the card through: 3.5 s,
+ *   met (0.9 s measured).
  */
 export const LIMITS = { plain: 3000, tool: 4000, charge: 3500 } as const
 /** The kind of each of her four replies, in the script's order. */
 export const REPLY_KINDS = ['tool', 'plain', 'tool', 'charge'] as const
 
 /**
- * The charge's reply: from the end of the typing sound's least time (`processingMs` after 'processing-started') to her
+ * The charge's reply: from the end of the typing sound's least time (`processingMs` after the charge's
+ * 'processing-started', which comes as she begins the call where the chat server streams it) to her
  * first audio after the charge, which is when the typing sound stops ('processing-ended'); null if either is missing.
  * ('speech-started' can't be used: it is the reply's first audio, before the charge if she spoke first.)
  */
 export function chargeLatency(cues: readonly Cue[], processingMs = PROCESSING_MS): number | null {
-    const started = cues.find((c) => c.cue === 'processing-started')
+    const started = cues.find((c) => c.cue === 'processing-started' && c.what === 'charge')
     const ended = started && cues.find((c) => c.cue === 'processing-ended' && c.t >= started.t)
     return started && ended ? ended.t - (started.t + processingMs) : null
 }
@@ -374,6 +379,7 @@ async function wordSaid(piece: string, word: RegExp, part: number, share: number
 
 async function call(lines: Int16Array[]): Promise<void> {
     const cues: Cue[] = []
+    const spans: ChatSpan[] = []
     const loadAtStart = loadavg()[0]
     const playback = new ClockPlayback()
     const ear = new WavEar(lines)
@@ -381,7 +387,7 @@ async function call(lines: Int16Array[]): Promise<void> {
     const session = new Session({
         ear,
         voice,
-        chat: fornaxChat(FORNAX, CHAT_MODEL),
+        chat: timedChat(fornaxChat(FORNAX, CHAT_MODEL), spans),
         cue: (name, detail = {}) => cues.push({ cue: name, t: now(), ...detail }),
     })
     /** Each reply she finished, its audio and what she said, for hearing back. */
@@ -431,6 +437,8 @@ async function call(lines: Int16Array[]): Promise<void> {
     for (const turn of state.turns) console.log(`  ${turn.who}: ${turn.text}${turn.cutOff ? ' [cut off]' : ''}`)
     console.log(`  latencies: ${state.latencies.map((l) => `${Math.round(l)} ms`).join(', ')}; the charge after the typing sound's least time: ${chargeMs === null ? 'none' : `${Math.round(chargeMs)} ms`}`)
     // the CPU's load skews GPU timing on a machine whose CPU and GPU share a power limit: said with the times
+    console.log("  where each reply's time went, in ms from the guest's speech ending:")
+    for (const line of replyTimelines(cues, spans)) console.log(`    ${line}`)
     console.log(`  CPU load (1-minute average): ${loadAtStart.toFixed(2)} at the start, ${load.toFixed(2)} at the end, ${cpus().length} threads`)
     console.log('checks:')
     check(ear.played === SCRIPT.length, `the guest said all ${SCRIPT.length} lines (${ear.played})`)

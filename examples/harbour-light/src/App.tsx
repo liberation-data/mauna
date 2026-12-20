@@ -230,7 +230,7 @@ function TalkBar({ session, state }: { readonly session: Session; readonly state
             )}
             <div className="hl-talk-row">
                 <p id="hl-talk-status" className="hl-talk-status" aria-live="polite">
-                    {state.processing ? 'Putting it through. (The typing is a sound effect.)' : talk.status}
+                    {state.processing ? `${state.processing === 'charge' ? 'Putting it through.' : 'Adding it up.'} (The typing is a sound effect.)` : talk.status}
                 </p>
                 <Button
                     intent="default"
