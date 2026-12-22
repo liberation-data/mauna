@@ -294,12 +294,20 @@ tasks.named('check') { dependsOn pluginTest }
 
 // Each test task's temp files go to its own folder under build/, emptied first: nothing lands in the machine's
 // /tmp, which other teams share, and a test that leaves a file behind fails the run, naming it (mauna#68).
+// What a task's tools leave in its temp folder by design, by task: none but compatTest's.
+def tempLeftoversIgnored = [
+        compatTest: [~/uv-\p{XDigit}+\.lock/],   // uv keeps its project lock in TMPDIR
+]
 tasks.withType(Test).configureEach { t ->
     def tmp = layout.buildDirectory.dir("test-tmp/${t.name}").get().asFile
-    systemProperty 'java.io.tmpdir', tmp.absolutePath
-    environment 'TMPDIR', tmp.absolutePath   // the SDK scripts compatTest starts
-    environment 'NODE_DISABLE_COMPILE_CACHE', '1'   // npm would keep its compile cache in TMPDIR
+    // As a provider, as pluginTest's jar is: the path then isn't an input that ties the task to this checkout.
+    jvmArgumentProviders.add({ ["-Djava.io.tmpdir=${tmp}".toString()] } as CommandLineArgumentProvider)
+    // A worker killed mid-run (a timeout, MemoryMax) would leave its /tmp/hsperfdata_<user> entry behind.
+    jvmArgs '-XX:-UsePerfData'
+    // The processes a test starts (compatTest's SDK scripts): TMPDIR on Linux and macOS, TMP and TEMP on Windows.
+    ['TMPDIR', 'TMP', 'TEMP'].each { environment it, tmp.absolutePath }
     def name = t.name   // not t.name in the actions: the configuration cache refuses the task there
+    def ignored = tempLeftoversIgnored.get(t.name, [])
     // java.nio's walk, not Groovy's deleteDir or eachFileRecurse: those follow a symlink a test left, emptying and
     // listing the folder it points to
     doFirst {
@@ -311,7 +319,7 @@ tasks.withType(Test).configureEach { t ->
     doLast {
         def left = Files.walk(tmp.toPath())
                 .withCloseable { s -> s.skip(1).map { tmp.toPath().relativize(it).toString() }.toList() }
-        left = left.findAll { !(it ==~ /uv-\p{XDigit}+\.lock/) }   // uv leaves its project lock in TMPDIR, by design
+        left = left.findAll { f -> !ignored.any { f ==~ it } }
         if (!left.isEmpty())
             throw new GradleException("${name} left ${left.size()} temp file(s) behind in ${tmp}: "
                     + left.sort().take(20).join(', ') + ". A test cleans up what it makes (@TempDir, try/finally).")
@@ -332,6 +340,7 @@ tasks.register('compatTest', Test) {
     useJUnitPlatform { includeTags 'compat' }
     testLogging { events 'passed', 'failed'; exceptionFormat 'full'; showStandardStreams = true }
     outputs.upToDateWhen { false }
+    environment 'NODE_DISABLE_COMPILE_CACHE', '1'   // npm would keep its compile cache in the task's temp folder
 }
 
 // The format check keeps to the house style rather than restyling: no unused imports, no tab indents, no trailing
