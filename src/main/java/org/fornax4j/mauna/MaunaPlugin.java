@@ -45,7 +45,7 @@ public final class MaunaPlugin implements ServerPlugin {
     /** The plugins file's settings Mauna takes, as {@code plugin.mauna.NAME}: its environment variables' names. */
     static final Set<String> SETTINGS = Set.of("MAUNA_API_KEY", "MAUNA_LISTEN_MODEL", "MAUNA_SPEAK_MODEL",
             "MAUNA_SPEAK_VOICE", "MAUNA_DATA_DIR", "MAUNA_MAX_SOCKETS_PER_KEY", "MAUNA_MAX_SOCKETS_MASTER",
-            "MAUNA_SPEAK_PRONOUNCE", "MAUNA_WORKING_SOUND", "MAUNA_WORKING_LEVEL", "MAUNA_WORKING_SOUNDS");
+            "MAUNA_SPEAK_PRONOUNCE", "MAUNA_SPEAK_SPEED", "MAUNA_WORKING_SOUND", "MAUNA_WORKING_LEVEL", "MAUNA_WORKING_SOUNDS");
 
     /** The environment variables the default data folder is found from ({@link MaunaConfig#defaultDataDir}). */
     private static final List<String> PLATFORM = List.of("HOME", "XDG_DATA_HOME", "LOCALAPPDATA");

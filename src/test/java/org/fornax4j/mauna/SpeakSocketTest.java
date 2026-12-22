@@ -381,4 +381,23 @@ class SpeakSocketTest {
             assertTrue(System.nanoTime() - sent >= 300_000_000L, "it waited for the speech to play and the grace");
         }
     }
+
+    @Test
+    void theConfiguredSpeedIsSpokenAtUnlessTheClientAsksForOne() throws Exception {
+        MaunaConfig config = new MaunaConfig("127.0.0.1", 0, null, null, Set.of(), null, null, null, 8, 64, null, null,
+                1.2f);
+        try (Mauna m = Mauna.start(config, engines)) {
+            for (String query : List.of(QUERY, QUERY + "&speed=", QUERY + "&speed=0.8")) {
+                Heard heard = new Heard();
+                WebSocket ws = HTTP.newWebSocketBuilder().buildAsync(URI.create(m.url().replace("http", "ws")
+                        + query), heard).join();
+                assertEquals("Metadata", heard.next());
+                ws.sendText("{\"type\":\"Speak\",\"text\":\"Hi.\"}", true).join();
+                ws.sendText("{\"type\":\"Flush\"}", true).join();
+                assertEquals("audio:4800", heard.next());
+                ws.sendClose(1000, "").join();
+            }
+        }
+        assertEquals(List.of(1.2f, 1.2f, 0.8f), engines.speeds());
+    }
 }

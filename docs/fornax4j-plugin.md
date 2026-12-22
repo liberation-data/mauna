@@ -72,6 +72,7 @@ own (see the [README](../README.md#build-and-run)), read the same way, with the 
 | `MAUNA_LISTEN_MODEL` | The server's model that transcribes for clients that name one of Deepgram's (`nova-3`). |
 | `MAUNA_SPEAK_MODEL` | The server's model that speaks for clients that name no voice. |
 | `MAUNA_SPEAK_VOICE` | The voice it speaks in. |
+| `MAUNA_SPEAK_SPEED` | How fast speech is when a client asks no `speed` (0.7 to 1.5). |
 | `MAUNA_SPEAK_PRONOUNCE` | How to say words a voice would say wrong (`Mauna=Mau-na`, the default), or `none`. |
 | `MAUNA_WORKING_SOUND`, `MAUNA_WORKING_LEVEL`, `MAUNA_WORKING_SOUNDS` | The working sounds a speak socket plays while a voice agent is busy: the default sound (or `off`), their level, and a folder of the server's own ([Working sounds](working-sounds.md)). |
 | `MAUNA_DATA_DIR` | Where Mauna keeps per-user keys and usage. By default the same folder as on its own, found from the server's environment, so the keys made with `mauna keys` work in both. |

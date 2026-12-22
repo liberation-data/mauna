@@ -65,7 +65,7 @@ class MaunaConfigTest {
         String s = new MaunaConfig("127.0.0.1", 0, "secret-key").toString();
         assertFalse(s.contains("secret-key"), s);
         assertEquals("MaunaConfig[host=127.0.0.1, port=0, masterKey=set, listenModel=null, allowedOrigins=[], "
-                + "speakModel=null, speakVoice=null, dataDir=null, maxSocketsPerKey=8, maxSocketsMaster=64, pronunciations=Mauna=Mau-na, workingSounds=WorkingSounds[default=typing, level=-30.0 dB, server=[]]]", s);
+                + "speakModel=null, speakVoice=null, dataDir=null, maxSocketsPerKey=8, maxSocketsMaster=64, pronunciations=Mauna=Mau-na, workingSounds=WorkingSounds[default=typing, level=-30.0 dB, server=[]], speakSpeed=0.0]", s);
     }
 
     @Test
@@ -124,5 +124,22 @@ class MaunaConfigTest {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> MaunaConfig.fromEnvironment(Map.of("MAUNA_WORKING_SOUNDS", "/no/such/folder")));
         assertTrue(e.getMessage().startsWith("MAUNA_WORKING_SOUNDS must be a folder of WAV files"), e.getMessage());
+    }
+
+    @Test
+    void readsTheSpeakSpeedWithinItsRange() {
+        assertEquals(0f, MaunaConfig.defaults().speakSpeed());
+        assertEquals(1.15f, MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_SPEED", " 1.15 ")).speakSpeed());
+        assertEquals(0.7f, MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_SPEED", "0.7")).speakSpeed());
+        assertEquals(1.5f, MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_SPEED", "1.5")).speakSpeed());
+        assertEquals(0f, MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_SPEED", " ")).speakSpeed());
+        for (String bad : java.util.List.of("0.69", "1.51", "0", "fast", "NaN")) {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_SPEED", bad)), bad);
+            assertTrue(e.getMessage().contains("MAUNA_SPEAK_SPEED") && e.getMessage().contains("0.7 to 1.5"),
+                    e.getMessage());
+        }
+        assertThrows(IllegalArgumentException.class, () -> new MaunaConfig("127.0.0.1", 0, null, null,
+                java.util.Set.of(), null, null, null, 8, 64, null, null, 2f));
     }
 }

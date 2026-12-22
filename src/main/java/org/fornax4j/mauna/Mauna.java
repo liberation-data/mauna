@@ -384,6 +384,8 @@ public final class Mauna implements AutoCloseable {
         private final RefusalLog refusals = new RefusalLog();
         private final Usage usage;
         private final WorkingSounds workingSounds;
+        /** The speed for a speak client that asks none, or 0 for the model's own pace. */
+        private final float speakSpeed;
         /** Reads the working sounds a speak socket's client adds, as {@code POST /v1/listen} reads its audio. */
         private final AudioReader reader;
 
@@ -405,7 +407,9 @@ public final class Mauna implements AutoCloseable {
             this.prerecorded = new Prerecorded(engines, config.listenModel(), InstantSource.system(), stats, host);
             this.reader = new AudioReader(host);
             this.workingSounds = config.workingSounds();
-            this.speech = new SpeechRequest(engines, config.speakModel(), config.speakVoice(), stats);
+            this.speakSpeed = config.speakSpeed();
+            this.speech = new SpeechRequest(engines, config.speakModel(), config.speakVoice(), config.speakSpeed(),
+                    stats);
             this.auth = auth;
             this.guard = guard;
         }
@@ -750,7 +754,7 @@ public final class Mauna implements AutoCloseable {
             SpeakParams params;
             ModelChoice.Speaker speaker;
             try {
-                params = SpeakParams.of(query(request));
+                params = SpeakParams.of(query(request)).orSpeed(speakSpeed);
                 speaker = ModelChoice.speaker(params.model(), speakModel, speakVoice, engines.models());
             } catch (RuntimeException e) {
                 return refuse(response, callback, e, "the speak socket");
