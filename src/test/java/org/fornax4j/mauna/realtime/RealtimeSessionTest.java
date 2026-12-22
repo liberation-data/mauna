@@ -988,6 +988,24 @@ class RealtimeSessionTest {
     }
 
     @Test
+    void wordsInOtherScriptsAmongTextWithNoSpacesKeepTheirSpacing() {
+        // a Latin word inside Chinese is one word, with no space either side
+        assertEquals(List.of("我用", "iPhone", "拍照", "。", "completed: 我用iPhone拍照。"), heard(true, par("我用iPh"),
+                par("我用iPhone"), par("我用iPhone拍照"), par("我用iPhone拍照。"), "我用iPhone拍照。"));
+        // Japanese kanji and kana alike, by the character; Korean puts spaces between words
+        assertEquals(List.of("東京", "に", "行", "きます。", "completed: 東京に行きます。"), heard(true, par("東京"),
+                par("東京に"), par("東京に行"), par("東京に行き"), "東京に行きます。"));
+        assertEquals(List.of("안녕하세요", " 반갑습니다.", "completed: 안녕하세요 반갑습니다."), heard(true,
+                par("안녕하세요 반갑"), par("안녕하세요 반갑습니다."), "안녕하세요 반갑습니다."));
+    }
+
+    @Test
+    void anIdeographicSpaceAtTheStartOfADeltaIsKept() {
+        assertEquals(List.of("你好", "\u3000世", "界", "completed: 你好\u3000世界"), heard(true, par("你好"),
+                par("你好\u3000世"), par("你好\u3000世界"), "你好\u3000世界"));
+    }
+
+    @Test
     void windowCutsInTextWithNoSpacesSendNoCharacterTwice() {
         // the finals are joined with spaces, which the guesses before them didn't have
         assertEquals(List.of("我们走吧", "了。", "completed: 我们 走 吧了。"), heard(true, par("我们走吧"),

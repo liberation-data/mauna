@@ -378,7 +378,8 @@ public final class RealtimeSession implements Protocol {
     /** Sends the words of {@code stable} past as many as the deltas stand for; they then stand for {@code stable}. */
     private void advance(List<String> stable) {
         if (stable.size() <= heard.size()) return;
-        String words = String.join("", stable.subList(heard.size(), stable.size())).stripLeading();
+        String words = String.join("", stable.subList(heard.size(), stable.size()));
+        if (words.startsWith(" ")) words = words.substring(1);   // only the space words() keeps: not an ideographic one
         // the space before them, if the text has one there; after a final sent empty, one from what was sent for it
         boolean space = !sent.isEmpty() && (heard.isEmpty() || stable.get(heard.size()).startsWith(" "));
         heard = stable;
