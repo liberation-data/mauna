@@ -551,6 +551,60 @@ class RealtimeSessionTest {
         for (JsonNode d : sink.messages) assertEquals(0, d.get("content_index").asInt());
     }
 
+    /** The deltas' texts, in order. */
+    private List<String> deltas() {
+        return sink.of("conversation.item.input_audio_transcription.delta").stream()
+                .map(m -> m.get("delta").asString()).toList();
+    }
+
+    @Test
+    void deltasGoOnAfterAFinalPartWayThroughAnItemRewritesTheirWords() {
+        RealtimeSession s = open();
+        s.text(MANUAL);
+        s.text(append(2.0));
+        sink.messages.clear();
+        stream().emit(new ListenEvent.Partial("the cat sat", 0, 0.5));
+        // the 30 s window ends a final before the commit, and the final hears "hat"
+        stream().emit(fin("the hat sat", 0, 0.6, false));
+        stream().emit(new ListenEvent.Partial("on the", 0.6, 0.9));
+        stream().emit(new ListenEvent.Partial("on the mat", 0.6, 1.0));
+        stream().onFinish(() -> stream().emit(fin("on the mat.", 0.6, 1.1, false)));
+        s.text(COMMIT);
+        assertEquals(List.of("the cat sat", " on the", " mat", "."), deltas());
+        String transcript = sink.last().get("transcript").asString();
+        assertEquals("the hat sat on the mat.", transcript);
+        // past the final that rewrote them, the deltas build what the transcript says
+        assertEquals(transcript.substring("the hat sat".length()), String.join("", deltas().subList(1, 4)));
+    }
+
+    @Test
+    void aFinalPartWayThroughAnItemSendsTheWordsItAddsPastTheDeltas() {
+        RealtimeSession s = open();
+        s.text(MANUAL);
+        s.text(append(2.0));
+        sink.messages.clear();
+        stream().emit(new ListenEvent.Partial("the cat", 0, 0.5));
+        stream().emit(fin("the hat sat down", 0, 0.8, false));
+        stream().emit(new ListenEvent.Partial("again", 0.8, 1.0));
+        assertEquals(List.of("the cat", " sat down", " again"), deltas());
+    }
+
+    @Test
+    void deltasGoOnAfterAFinalSentEmptyPartWayThroughAnItem() {
+        RealtimeSession s = open();
+        s.text(append(3.0));
+        sink.messages.clear();
+        // a hum's "Thank you." as partials, its final sent empty while no speech is under way
+        stream().emit(new ListenEvent.Partial("Thank you.", 0, 0.5));
+        stream().emit(fin("", 0, 0.6, false));
+        stream().emit(new ListenEvent.SpeechStarted(1.0));
+        stream().emit(new ListenEvent.Partial("how are", 1.0, 1.3));
+        stream().emit(new ListenEvent.SpeechEnded(1.6));
+        stream().emit(fin("how are you", 1.0, 2.0, true));
+        assertEquals(List.of("Thank you.", " how are", " you"), deltas());
+        assertEquals("how are you", sink.last().get("transcript").asString());
+    }
+
     @Test
     void manualTurnsEndAtACommitWithTheFinalsItsFinishBrings() {
         RealtimeSession s = open();

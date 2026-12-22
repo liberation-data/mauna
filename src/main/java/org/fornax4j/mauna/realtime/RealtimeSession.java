@@ -42,8 +42,10 @@ import tools.jackson.databind.node.ObjectNode;
  * <p>Turns are items, each with an id. With turn detection on, the engine's endpointing ends one: its finals so far are
  * the item's transcript. With it off ({@code turn_detection: null}) the client's {@code commit} ends one, by finishing
  * the stream for what it has heard. A delta is sent only for text that extends what the item has sent already: the
- * engine's partials are whole guesses that may rewrite earlier words, and OpenAI's deltas only ever add. The
- * {@code completed} event carries the whole transcript, which clients are told to trust.
+ * engine's partials are whole guesses that may rewrite earlier words, and OpenAI's deltas only ever add. A final part
+ * way through an item fixes its words for good, so one that rewrites what the deltas sent becomes what later deltas
+ * extend, and they go on from it. The {@code completed} event carries the whole transcript, which clients are told to
+ * trust.
  */
 public final class RealtimeSession implements Protocol {
 
@@ -95,6 +97,11 @@ public final class RealtimeSession implements Protocol {
     private final List<String> finals = new ArrayList<>();
     /** The text its deltas have sent. */
     private String sent = "";
+    /**
+     * What the item's deltas stand for: the hypothesis they last extended to, or its finals once a final rewrote what
+     * they sent. Later deltas extend this, and {@link #sent} only differs from it after such a final.
+     */
+    private String heard = "";
     /** Whether {@code speech_started} went out for the item, and its {@code speech_stopped} not yet. */
     private boolean speaking;
     private boolean awaitingFirstPartial;
@@ -341,7 +348,7 @@ public final class RealtimeSession implements Protocol {
                     driver.lag("final_lag", f.end());
                 String text = f.transcript().text().strip();
                 if (!text.isEmpty()) finals.add(text);
-                extend(join(finals, ""));
+                settle(join(finals, ""));
                 // An end of speech with no speech heard for this item and no text ends speech a commit took already:
                 // no item of its own.
                 if (f.endOfSpeech() && config.vad() && (speaking || !finals.isEmpty())) {
@@ -354,15 +361,41 @@ public final class RealtimeSession implements Protocol {
         }
     }
 
-    /** Sends the part of {@code hypothesis} past what the item has sent, if it extends it; never takes text back. */
+    /** Sends the part of {@code hypothesis} past what the deltas stand for, if it extends it; never takes text back. */
     private void extend(String hypothesis) {
-        if (hypothesis.length() <= sent.length() || !hypothesis.startsWith(sent)) return;
+        if (hypothesis.length() <= heard.length() || !hypothesis.startsWith(heard)) return;
+        String delta = hypothesis.substring(heard.length());
+        // after a final sent empty, the deltas stand for nothing yet the client has words: a space between
+        if (heard.isEmpty() && !sent.isEmpty()) delta = " " + delta;
+        heard = hypothesis;
+        delta(delta);
+    }
+
+    /**
+     * Takes the item's finals so far, which no later event changes. If they rewrite what the deltas stand for, the
+     * deltas can't take it back: the words of {@code finals} past as many as the deltas sent go out, and later deltas
+     * extend {@code finals}, so they go on rather than wait for a hypothesis that starts with words no longer heard.
+     */
+    private void settle(String finals) {
+        if (finals.startsWith(heard)) {
+            extend(finals);
+            return;
+        }
+        String[] words = words(finals);
+        int had = words(sent).length;
+        heard = finals;
+        if (words.length > had) delta(" " + String.join(" ", Arrays.copyOfRange(words, had, words.length)));
+    }
+
+    private static String[] words(String text) { return text.isBlank() ? new String[0] : text.strip().split("\\s+"); }
+
+    private void delta(String text) {
         ObjectNode m = event("conversation.item.input_audio_transcription.delta");
         m.put("item_id", itemId);
         m.put("content_index", 0);
-        m.put("delta", hypothesis.substring(sent.length()));
+        m.put("delta", text);
         send(m);
-        sent = hypothesis;
+        sent += text;
     }
 
     /**
@@ -402,6 +435,7 @@ public final class RealtimeSession implements Protocol {
         itemStart = at;
         finals.clear();
         sent = "";
+        heard = "";
         speaking = false;
     }
 
