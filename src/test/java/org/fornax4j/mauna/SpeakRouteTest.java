@@ -212,4 +212,17 @@ class SpeakRouteTest {
                     HttpResponse.BodyHandlers.ofByteArray()).statusCode());
         }
     }
+
+    @Test
+    void theConfiguredSpeedIsSpokenAtUnlessTheRequestAsksForOne() throws Exception {
+        FakeVoiceEngines fake = engines();
+        MaunaConfig config = new MaunaConfig("127.0.0.1", 0, null, null, Set.of(), null, null, null, 8, 64, null, null,
+                0.9f);
+        try (Mauna m = Mauna.start(config, fake)) {
+            assertEquals(200, post(m, "/v1/speak", null, "{\"text\":\"Hi\"}").statusCode());
+            assertEquals(200, post(m, "/v1/speak?speed=1.5", null, "{\"text\":\"Hi\"}").statusCode());
+            assertEquals(400, post(m, "/v1/speak?speed=1.6", null, "{\"text\":\"Hi\"}").statusCode());
+        }
+        assertEquals(List.of(0.9f, 1.5f), fake.speeds());
+    }
 }

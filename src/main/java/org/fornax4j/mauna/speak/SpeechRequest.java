@@ -42,17 +42,25 @@ public final class SpeechRequest {
     private final VoiceEngines engines;
     private final String speakModel;
     private final String speakVoice;
+    private final float speakSpeed;
     private final Stats stats;
 
     /**
      * @param speakModel the configured model that speaks, or null to choose one
      * @param speakVoice its voice, or null for its default
+     * @param speakSpeed the configured speed for a request that asks none, or 0 for the model's own pace
      */
-    public SpeechRequest(VoiceEngines engines, String speakModel, String speakVoice, Stats stats) {
+    public SpeechRequest(VoiceEngines engines, String speakModel, String speakVoice, float speakSpeed, Stats stats) {
         this.engines = Objects.requireNonNull(engines, "engines");
         this.speakModel = speakModel;
         this.speakVoice = speakVoice;
+        this.speakSpeed = speakSpeed;
         this.stats = Objects.requireNonNull(stats, "stats");
+    }
+
+    /** With no configured speed: the model's own pace unless a request asks for one. */
+    public SpeechRequest(VoiceEngines engines, String speakModel, String speakVoice, Stats stats) {
+        this(engines, speakModel, speakVoice, 0, stats);
     }
 
     /** Answers one request: its query and its body; the text's characters counted against {@code meter}. */
@@ -62,7 +70,7 @@ public final class SpeechRequest {
         String text;
         ModelChoice.Speaker speaker;
         try {
-            params = SpeakParams.rest(query);
+            params = SpeakParams.rest(query).orSpeed(speakSpeed);
             text = text(body);
             speaker = ModelChoice.speaker(params.model(), speakModel, speakVoice, engines.models());
         } catch (IllegalArgumentException e) {

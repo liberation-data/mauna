@@ -24,7 +24,17 @@ public record SpeakParams(String model, int sampleRate, float speed, boolean wav
      * the socket's handshake and on {@code POST /v1/speak} alike, rather than clamp it, so Mauna does too. A local model
      * may speak further out, but a client written for Deepgram never asks it to, and one that does would fail there.
      */
-    static final float MIN_SPEED = 0.7f, MAX_SPEED = 1.5f;
+    public static final float MIN_SPEED = 0.7f, MAX_SPEED = 1.5f;
+
+    /** Whether {@code speed} is one Deepgram takes, {@link #MIN_SPEED} to {@link #MAX_SPEED}: never NaN. */
+    public static boolean speedInRange(double speed) {
+        return speed >= MIN_SPEED && speed <= MAX_SPEED;
+    }
+
+    /** These, with {@code speed} if the client asked for none; the same if it did. */
+    public SpeakParams orSpeed(float speed) {
+        return this.speed != 0 ? this : new SpeakParams(model, sampleRate, speed, wav);
+    }
 
     /**
      * From the socket's query.
@@ -75,7 +85,7 @@ public record SpeakParams(String model, int sampleRate, float speed, boolean wav
             } catch (NumberFormatException e) {
                 throw new InvalidQueryParameterException("Failed to deserialize query parameters: invalid float literal");
             }
-            if (!(speed >= MIN_SPEED && speed <= MAX_SPEED))
+            if (!speedInRange(speed))
                 throw new IllegalArgumentException("'speed' must be within documented range.");
         }
         return new SpeakParams(first(query, "model"), sampleRate, speed, wav);

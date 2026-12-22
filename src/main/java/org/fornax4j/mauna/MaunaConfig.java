@@ -1,6 +1,8 @@
 package org.fornax4j.mauna;
 
 import org.fornax4j.mauna.engine.Pronunciations;
+import org.fornax4j.mauna.http.Numbers;
+import org.fornax4j.mauna.speak.SpeakParams;
 import org.fornax4j.mauna.speak.WorkingSounds;
 import org.fornax4j.mauna.socket.SocketLimit;
 
@@ -35,10 +37,13 @@ import java.util.stream.Collectors;
  *                  ({@link Pronunciations#DEFAULT}: Mauna's own name); null for the default
  * @param workingSounds the working sounds a speak socket may play while a voice agent is busy, or null for
  *                  {@link WorkingSounds#DEFAULT}
+ * @param speakSpeed how fast speech is for a client that asks no {@code speed}, {@link SpeakParams#MIN_SPEED} to
+ *                  {@link SpeakParams#MAX_SPEED}, 1 being the model's own pace; 0, the default, asks the model for
+ *                  none. A client's {@code speed} wins
  */
 public record MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins,
         String speakModel, String speakVoice, Path dataDir, int maxSocketsPerKey, int maxSocketsMaster,
-        Pronunciations pronunciations, WorkingSounds workingSounds) {
+        Pronunciations pronunciations, WorkingSounds workingSounds, float speakSpeed) {
 
     /** Loopback, so nothing beyond this machine can connect unless the operator says so. */
     public static final String DEFAULT_HOST = "127.0.0.1";
@@ -61,12 +66,23 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
             throw new IllegalArgumentException("maxSocketsMaster must be 0 or more, not " + maxSocketsMaster);
         if (pronunciations == null) pronunciations = Pronunciations.DEFAULT;
         if (workingSounds == null) workingSounds = WorkingSounds.DEFAULT;
+        if (speakSpeed != 0 && !SpeakParams.speedInRange(speakSpeed))
+            throw new IllegalArgumentException("speakSpeed must be " + SpeakParams.MIN_SPEED + " to "
+                    + SpeakParams.MAX_SPEED + ", or 0 for the model's own pace, not " + speakSpeed);
         // Browsers send an origin's scheme and host in lower case.
         allowedOrigins = allowedOrigins.stream().map(o -> o.toLowerCase(java.util.Locale.ROOT))
                 .collect(Collectors.toUnmodifiableSet());
         for (String o : allowedOrigins)
             if (!o.equals("*") && !o.matches("https?://[^/\\s]+"))
                 throw new IllegalArgumentException("an allowed origin is * or scheme://host[:port], not \"" + o + "\"");
+    }
+
+    /** With no speed set: the model's own pace unless a client asks for one. */
+    public MaunaConfig(String host, int port, String masterKey, String listenModel, Set<String> allowedOrigins,
+            String speakModel, String speakVoice, Path dataDir, int maxSocketsPerKey, int maxSocketsMaster,
+            Pronunciations pronunciations, WorkingSounds workingSounds) {
+        this(host, port, masterKey, listenModel, allowedOrigins, speakModel, speakVoice, dataDir, maxSocketsPerKey,
+                maxSocketsMaster, pronunciations, workingSounds, 0);
     }
 
     /** With the default working sounds ({@link WorkingSounds#DEFAULT}). */
@@ -119,13 +135,14 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
      * {@code MAUNA_SPEAK_VOICE}, {@code MAUNA_DATA_DIR}, {@code MAUNA_MAX_SOCKETS_PER_KEY},
      * {@code MAUNA_MAX_SOCKETS_MASTER}, {@code MAUNA_SPEAK_PRONOUNCE} ({@link Pronunciations#parse}), and
      * {@code MAUNA_WORKING_SOUND}, {@code MAUNA_WORKING_LEVEL} and {@code MAUNA_WORKING_SOUNDS} ({@link WorkingSounds#of}),
-     * each falling back to its default when unset or empty.
+     * and {@code MAUNA_SPEAK_SPEED}, each falling back to its default when unset or empty.
      * The data folder's default is the platform's place for an app's data ({@link #defaultDataDir}).
      *
      * @throws IllegalArgumentException for a {@code MAUNA_PORT} that isn't a port number, an origin that isn't one, or
      *         a socket limit that isn't a whole number from 0, pronunciations that aren't {@code word=spelling} pairs, or
      *         working sounds {@link WorkingSounds#of} refuses: an unknown default sound, a level out of range, or a
-     *         sounds folder that isn't one or holds a file that can't be a sound
+     *         sounds folder that isn't one or holds a file that can't be a sound, or a speed that isn't a number from
+     *         {@link SpeakParams#MIN_SPEED} to {@link SpeakParams#MAX_SPEED}
      */
     public static MaunaConfig fromEnvironment(Map<String, String> env) {
         String host = value(env, "MAUNA_HOST");
@@ -147,7 +164,20 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
                 limit(env, "MAUNA_MAX_SOCKETS_PER_KEY", SocketLimit.DEFAULT_PER_KEY),
                 limit(env, "MAUNA_MAX_SOCKETS_MASTER", SocketLimit.DEFAULT_MASTER), pronunciations(env),
                 WorkingSounds.of(value(env, "MAUNA_WORKING_SOUND"), value(env, "MAUNA_WORKING_LEVEL"),
-                        value(env, "MAUNA_WORKING_SOUNDS")));
+                        value(env, "MAUNA_WORKING_SOUNDS")), speed(env));
+    }
+
+    private static float speed(Map<String, String> env) {
+        String set = value(env, "MAUNA_SPEAK_SPEED");
+        if (set == null) return 0;
+        try {
+            float speed = (float) Numbers.decimal(set.strip());   // as speed= reads it, so both take the same
+            if (SpeakParams.speedInRange(speed)) return speed;
+        } catch (NumberFormatException e) {
+            // refused below, as one out of range is
+        }
+        throw new IllegalArgumentException("MAUNA_SPEAK_SPEED must be a number from " + SpeakParams.MIN_SPEED + " to "
+                + SpeakParams.MAX_SPEED + ", 1 being the model's own pace, not \"" + set + "\"");
     }
 
     private static Pronunciations pronunciations(Map<String, String> env) {
@@ -206,6 +236,6 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
                 + ", listenModel=" + listenModel + ", allowedOrigins=" + allowedOrigins.stream().sorted().toList()
                 + ", speakModel=" + speakModel + ", speakVoice=" + speakVoice + ", dataDir=" + dataDir
                 + ", maxSocketsPerKey=" + maxSocketsPerKey + ", maxSocketsMaster=" + maxSocketsMaster
-                + ", pronunciations=" + pronunciations + ", workingSounds=" + workingSounds + "]";
+                + ", pronunciations=" + pronunciations + ", workingSounds=" + workingSounds + ", speakSpeed=" + speakSpeed + "]";
     }
 }

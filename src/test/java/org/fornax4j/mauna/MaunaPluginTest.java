@@ -53,6 +53,15 @@ class MaunaPluginTest {
     }
 
     @Test
+    void theSpeakSpeedIsASetting() {
+        assertEquals(1.2f, MaunaPlugin.config(Map.of("MAUNA_SPEAK_SPEED", "1.2"), LOOPBACK, Map.of()).speakSpeed());
+        assertEquals(0f, MaunaPlugin.config(Map.of(), LOOPBACK, Map.of()).speakSpeed());
+        var e = assertThrows(IllegalArgumentException.class,
+                () -> MaunaPlugin.config(Map.of("MAUNA_SPEAK_SPEED", "2"), LOOPBACK, Map.of()));
+        assertTrue(e.getMessage().startsWith("MAUNA_SPEAK_SPEED must be a number from 0.7 to 1.5"), e.getMessage());
+    }
+
+    @Test
     void workingSoundsAreSettings() {
         MaunaConfig c = MaunaPlugin.config(Map.of("MAUNA_WORKING_SOUND", "hum", "MAUNA_WORKING_LEVEL", "-40"),
                 LOOPBACK, Map.of());
