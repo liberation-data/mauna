@@ -1028,4 +1028,44 @@ class RealtimeSessionTest {
                 heard(true, par("the cat sat."), par("the cat sat. The"), fin("the cat sat", 0, 1, false),
                         par("the dog"), par("the dog ran"), "the dog ran"));
     }
+
+    @Test
+    void theDeltasOfAnItemThatOnlyGrowsAddUpToItsTranscript() {
+        // Partials growing a code point at a time to the final, each once or twice, then the final, in a manual turn
+        // and with VAD, two items a socket: outside a final changing what was sent, the deltas add up to completed.
+        List<String> texts = List.of("", "   ", "\u3000", "hello", "Hello there, how are you doing today?",
+                "one  two   three", "line one\nline two\n\nthree", "tab\there \t mixed", "今天天气很好。", "你好\u3000世界",
+                "你好 \u3000世界", "a\u3000 b", "x\u2003y \u2003z", "สวัสดีครับ ไปไหนมา", "ລາວ ພາສາ", "ខ្មែរ", "မြန်မာ",
+                "東京に行きます。コーヒーを", "我用iPhone拍照。", "안녕하세요 반갑습니다.", "e\u0301te\u0301 cafe\u0301!",
+                "字\u0301 字", "👍🏽 ok 👨‍👩‍👧 fine 🎉🎉", "𠀋𠀌 is Han", "(quoted) — \"yes\"... ok?!", "mixed 中文 and English, ภาษาไทย too.");
+        for (String text : texts)
+            for (int times = 1; times <= 2; times++)
+                for (boolean manual : new boolean[] {true, false}) {
+                    List<Object> item = new ArrayList<>();
+                    if (!manual) item.add(new ListenEvent.SpeechStarted(0));
+                    for (int i = 0; i < text.length(); ) {
+                        i = text.offsetByCodePoints(i, 1);
+                        for (int t = 0; t < times; t++) item.add(par(text.substring(0, i)));
+                    }
+                    if (manual) item.add(text);
+                    else {
+                        item.add(new ListenEvent.SpeechEnded(0.9));
+                        item.add(fin(text, 0, 1, true));
+                    }
+                    List<Object> events = new ArrayList<>(item);
+                    events.addAll(item);   // a second item, the same: its deltas start from nothing
+                    List<String> out = heard(manual, events.toArray());
+                    String what = (manual ? "manual " : "VAD ") + times + "x " + text + ": " + out;
+                    StringBuilder deltas = new StringBuilder();
+                    int items = 0;
+                    for (String o : out) {
+                        if (!o.startsWith("completed: ")) { deltas.append(o); continue; }
+                        assertEquals(text.strip(), o.substring("completed: ".length()), what);
+                        assertEquals(text.strip(), deltas.toString(), what);
+                        deltas.setLength(0);
+                        items++;
+                    }
+                    assertEquals(2, items, what);
+                }
+    }
 }
