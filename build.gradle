@@ -297,15 +297,18 @@ tasks.withType(Test).configureEach { t ->
     def tmp = layout.buildDirectory.dir("test-tmp/${t.name}").get().asFile
     systemProperty 'java.io.tmpdir', tmp.absolutePath
     environment 'TMPDIR', tmp.absolutePath   // the SDK scripts compatTest starts
+    environment 'NODE_DISABLE_COMPILE_CACHE', '1'   // npm would keep its compile cache in TMPDIR
+    def name = t.name   // not t.name in the actions: the configuration cache refuses the task there
     doFirst {
-        project.delete(tmp)
+        tmp.deleteDir()
         tmp.mkdirs()
     }
     doLast {
         def left = []
         tmp.eachFileRecurse { left << tmp.toPath().relativize(it.toPath()).toString() }
+        left.removeAll { it ==~ /uv-\p{XDigit}+\.lock/ }   // uv leaves its project lock in TMPDIR, by design
         if (!left.isEmpty())
-            throw new GradleException("${t.name} left ${left.size()} temp file(s) behind in ${tmp}: "
+            throw new GradleException("${name} left ${left.size()} temp file(s) behind in ${tmp}: "
                     + left.sort().take(20).join(', ') + ". A test cleans up what it makes (@TempDir, try/finally).")
     }
 }
