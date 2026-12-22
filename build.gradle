@@ -291,6 +291,25 @@ def pluginTest = tasks.register('pluginTest', Test) {
 }
 tasks.named('check') { dependsOn pluginTest }
 
+// Each test task's temp files go to its own folder under build/, emptied first: nothing lands in the machine's
+// /tmp, which other teams share, and a test that leaves a file behind fails the run, naming it (mauna#68).
+tasks.withType(Test).configureEach { t ->
+    def tmp = layout.buildDirectory.dir("test-tmp/${t.name}").get().asFile
+    systemProperty 'java.io.tmpdir', tmp.absolutePath
+    environment 'TMPDIR', tmp.absolutePath   // the SDK scripts compatTest starts
+    doFirst {
+        project.delete(tmp)
+        tmp.mkdirs()
+    }
+    doLast {
+        def left = []
+        tmp.eachFileRecurse { left << tmp.toPath().relativize(it.toPath()).toString() }
+        if (!left.isEmpty())
+            throw new GradleException("${t.name} left ${left.size()} temp file(s) behind in ${tmp}: "
+                    + left.sort().take(20).join(', ') + ". A test cleans up what it makes (@TempDir, try/finally).")
+    }
+}
+
 test {
     useJUnitPlatform { excludeTags 'compat' }
     testLogging { events 'failed'; exceptionFormat 'full' }
