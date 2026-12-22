@@ -716,6 +716,22 @@ class RealtimeSessionTest {
     }
 
     @Test
+    void theItemAfterAClearSendsItsDeltasFromNothing() {
+        RealtimeSession s = open();
+        s.text(MANUAL);
+        s.text(append(1.0));
+        stream().emit(new ListenEvent.Partial("the cat", 0, 0.4));
+        stream().emit(new ListenEvent.Partial("the cat sat", 0, 0.8));
+        s.text(CLEAR);
+        s.text(append(1.0));
+        sink.messages.clear();
+        stream().emit(new ListenEvent.Partial("a dog", 1.0, 1.4));
+        stream().emit(new ListenEvent.Partial("a dog ran", 1.0, 1.8));
+        assertEquals(List.of("a dog"), sink.of("conversation.item.input_audio_transcription.delta").stream()
+                .map(m -> m.get("delta").asString()).toList());
+    }
+
+    @Test
     void aClearBeforeAnyAudioIsClearedAtOnce() {
         RealtimeSession s = open();
         s.text(CLEAR);
