@@ -47,6 +47,7 @@ A pending end is cancelled, and Mauna sends `EndCancelled` with its `cause`, by:
 | `Speak` or `Flush`: the agent has more to say | `speech` |
 | `Clear` | `clear` |
 | `StartWorking`: the agent went back to work | `working` |
+| The caller heard on a joined listen socket ([below](#join-your-sockets-and-mauna-cancels-it)) | `caller_speech` |
 
 The message then does what it always does. One refused with a `Warning`, such as a `Speak` whose `text` isn't a
 string, takes nothing back, and nor does `StartWorking` with the sound `none`, which only stops one. Other messages,
@@ -57,11 +58,53 @@ a `Warning`.
 and an `EndAfterSpeech` after `Close` is ignored, as any message is. If speaking the goodbye fails, the socket closes
 with 1011, as for any failed speech, and no `ConversationEnded` comes.
 
-## Your app cancels it when the caller speaks
+## Join your sockets, and Mauna cancels it
 
 **The speak socket can't hear the caller.** The caller is heard on your listen socket (`/v1/listen`) or your
-Realtime session, which Mauna doesn't link to your speak socket. So when your listen side hears the caller while an
-end is pending, your app sends `CancelEnd` itself.
+Realtime session (`/v1/realtime`). Join them to your speak socket with the same `conversation=<id>` on each, under the
+same key, and Mauna does the rest:
+
+- **The caller's speech cancels a pending end.** Speech heard on the listen side, the start of speech or a transcript
+  with words, cancels it, and the speak socket sends `EndCancelled` with the cause `caller_speech`. The start of speech
+  counts whether or not you asked for `vad_events`, which only says whether you're sent `SpeechStarted`. A final sent
+  empty, as one Whisper writes for a hum is ([Compatibility](compatibility.md)), cancels nothing; but a hum loud enough
+  to start speech does, as it would in your own app.
+- **The end closes the listen socket too.** When the conversation ends, the listen socket sends
+  `{"type":"ConversationEnded","reason":"..."}` with the same reason and closes with 1000. It stops listening there:
+  no last transcript and no closing `Metadata` follow. The Realtime socket does the same.
+- **The id is your own:** 1 to 128 letters, digits, `.`, `_`, `:` or `-`, such as a random UUID. Anything else is
+  refused with a 400 before the socket opens; an empty `conversation=` is taken as none, as any empty parameter is. A
+  conversation is the key's: the same id under another key is another conversation, and a key and the tokens it mints
+  share their conversations. Inside a Fornax4j server, each of its keys opens Mauna as the master key does
+  ([Keys](fornax4j-plugin.md#keys)), so all of them, `MAUNA_API_KEY` and the tokens they mint share one set of
+  conversations; on a Mauna without keys, everyone does. So if you hand a key's tokens to several callers, or a
+  server's keys to several apps, make each id one they can't guess, not a call number: anyone who shares the
+  conversations and knows an id can join that conversation, and end it.
+- **Any number of sockets may join,** so a listen socket that reconnects can join again before the old one has gone.
+  Sockets without `conversation` work exactly as before, and a socket that closes leaves its conversation.
+
+```js
+const conversation = crypto.randomUUID()
+const listen = new WebSocket(`${MAUNA}/v1/listen?encoding=linear16&sample_rate=16000&conversation=${conversation}`,
+  ['token', token])
+const speak = new WebSocket(`${MAUNA}/v1/speak?encoding=linear16&sample_rate=24000&conversation=${conversation}`,
+  ['token', token])
+
+speak.onmessage = (e) => {
+  if (typeof e.data !== 'string') return play(e.data)
+  const msg = JSON.parse(e.data)
+  if (msg.type === 'ConversationEnded') hangUp(msg.reason)   // the listen socket is closing too
+}
+```
+
+If your app plays the agent through a speaker the caller's microphone hears, with no echo cancellation, the agent's
+own goodbye may be heard as the caller and cancel the end. Phones and WebRTC cancel echo; if yours doesn't, cancel
+the end yourself, as below, and only on speech you know is the caller's.
+
+## Or cancel it yourself
+
+Without `conversation`, when your listen side hears the caller while an end is pending, your app sends `CancelEnd`
+itself.
 
 If your app already stops a reply when the caller talks over it, it already knows when the caller speaks: send
 `CancelEnd` at the same moment.
@@ -98,9 +141,6 @@ speak.onmessage = (e) => {
 }
 ```
 
-Mauna doesn't yet join the two sockets so that the caller's speech cancels the end by itself
-([#56](https://github.com/liberation-data/mauna/issues/56)).
-
 ## Giving your agent an `end_call` tool
 
 Offer the agent's language model a tool it calls when the conversation is over, and have your app send
@@ -130,5 +170,5 @@ Offer the agent's language model a tool it calls when the conversation is over, 
   a `StartWorking` takes the end back, so the call never ends: end the turn there instead.
 - **Keep the grace short.** One to three seconds is enough for "wait, one more thing", and short enough that a caller
   who has said goodbye isn't left waiting on the line.
-- **If the caller speaks in the grace window,** send `CancelEnd` and answer them as usual. The model can call
-  `end_call` again later.
+- **If the caller speaks in the grace window,** the end is cancelled, by Mauna if your sockets are joined or by your
+  `CancelEnd`; answer them as usual. The model can call `end_call` again later.

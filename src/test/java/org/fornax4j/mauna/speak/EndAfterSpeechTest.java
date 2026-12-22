@@ -20,6 +20,9 @@ import org.fornax4j.mauna.engine.FakeVoiceEngines;
 import org.fornax4j.mauna.engine.FakeVoiceEngines.FakeSpeech;
 import org.fornax4j.mauna.engine.VoiceModel;
 import org.fornax4j.mauna.http.Reply;
+import org.fornax4j.mauna.auth.Principal;
+import org.fornax4j.mauna.auth.Scope;
+import org.fornax4j.mauna.socket.Conversations;
 import org.fornax4j.mauna.socket.Sink;
 import org.fornax4j.mauna.stats.Stats;
 import org.fornax4j.mauna.usage.Usage;
@@ -357,5 +360,124 @@ class EndAfterSpeechTest {
         assertEquals(List.of("audio"), sink.kinds(), "no Warning, no Flushed, nothing timed");
         assertNull(timers.task);
         assertEquals(SpeakSession.NORMAL, sink.closeCode);
+    }
+
+    private final Conversations conversations = new Conversations();
+    private static final Principal CALLER = new Principal("k1", Set.of(Scope.SPEAK, Scope.LISTEN), "k1");
+
+    /** A speak socket joined to conversation {@code c1}, and the place of a listen socket in it, with what it's told. */
+    private Conversations.Seat joined(SpeakSession s, List<String> ended) {
+        s.join(conversations, CALLER, "c1");
+        return conversations.listener(CALLER, "c1", ended::add);
+    }
+
+    @Test
+    void theCallerHeardOnAJoinedListenSocketCancelsAPendingEnd() {
+        SpeakSession s = open();
+        List<String> ended = new ArrayList<>();
+        Conversations.Seat listen = joined(s, ended);
+        listen.heardCaller();   // no end is pending: nothing to cancel, nothing said
+        assertEquals(List.of(), sink.kinds());
+        s.text(speak("Goodbye."));
+        s.text(END);
+        speech(0).chunk(new Audio(new float[RATE], RATE));
+        speech(0).done();
+        assertNotNull(timers.task);
+        listen.heardCaller();   // "wait, one more thing"
+        assertEquals("caller_speech", sink.last("EndCancelled").get("cause").asString());
+        assertNull(timers.task, "the end's timer is cancelled");
+        assertEquals(1, timers.cancelled);
+        listen.heardCaller();
+        assertEquals(1, sink.kinds().stream().filter("EndCancelled"::equals).count(), "cancelled once");
+        assertEquals(-1, sink.closeCode);
+        assertEquals(List.of(), ended);
+    }
+
+    @Test
+    void theConversationsEndTellsItsListenSockets() {
+        SpeakSession s = open();
+        List<String> ended = new ArrayList<>();
+        joined(s, ended);
+        s.text(speak("Goodbye."));
+        s.text(END);
+        speech(0).chunk(new Audio(new float[RATE], RATE));
+        speech(0).done();
+        timers.fire();
+        assertEquals(List.of("caller_done"), ended);
+        assertEquals(SpeakSession.NORMAL, sink.closeCode);
+    }
+
+    @Test
+    void aSocketThatClosesWithoutEndingTheConversationEndsNothingElse() {
+        SpeakSession s = open();
+        List<String> ended = new ArrayList<>();
+        Conversations.Seat listen = joined(s, ended);
+        s.text(END);
+        s.text("{\"type\":\"Close\"}");   // closed as asked: no ConversationEnded, here or on the listen socket
+        assertEquals(List.of(), ended);
+        listen.heardCaller();
+        assertTrue(sink.kinds().stream().noneMatch("EndCancelled"::equals), sink.kinds().toString());
+    }
+
+    @Test
+    void anotherKeysConversationOfTheSameIdIsAnotherConversation() {
+        SpeakSession s = open();
+        s.join(conversations, CALLER, "c1");
+        List<String> ended = new ArrayList<>();
+        Conversations.Seat other = conversations.listener(new Principal("k2", Set.of(Scope.LISTEN), "k2"), "c1",
+                ended::add);
+        s.text(speak("Goodbye."));
+        s.text(END);
+        speech(0).chunk(new Audio(new float[RATE], RATE));
+        speech(0).done();
+        other.heardCaller();
+        assertTrue(sink.kinds().stream().noneMatch("EndCancelled"::equals), "another key's caller cancels nothing");
+        timers.fire();
+        assertEquals(List.of(), ended, "and isn't told of this one's end");
+    }
+
+    @Test
+    void aSocketLeavesItsConversationHoweverItEnds() {
+        SpeakSession gone = open();
+        gone.join(conversations, CALLER, "c1");
+        gone.closed();   // the client went
+        assertEquals(0, conversations.size());
+        SpeakSession failed = open();
+        failed.join(conversations, CALLER, "c1");
+        failed.text(speak("Hello."));
+        failed.text("{\"type\":\"Flush\"}");
+        speech(0).future.completeExceptionally(new EngineException(EngineException.Reason.NO_ROOM, "no room", null));
+        assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
+        assertEquals(0, conversations.size());
+        SpeakSession ended = open();
+        ended.join(conversations, CALLER, "c1");
+        ended.text(END);
+        timers.fire();   // nothing to say: the grace runs out, and the conversation ends
+        assertEquals(SpeakSession.NORMAL, sink.closeCode);
+        assertEquals(0, conversations.size());
+    }
+    @Test
+    void anEndRefusedWithAWarningIsNotCancelledByTheCaller() {
+        SpeakSession s = open();
+        Conversations.Seat listen = joined(s, new ArrayList<>());
+        s.text("{\"type\":\"EndAfterSpeech\",\"grace_ms\":-1}");
+        assertEquals(List.of("Warning"), sink.kinds());
+        listen.heardCaller();
+        assertEquals(List.of("Warning"), sink.kinds(), "no end was pending: nothing to cancel");
+    }
+
+    @Test
+    void anEndsTimerThatFiresAfterTheCallerCancelledItEndsNothing() {
+        SpeakSession s = open();
+        List<String> ended = new ArrayList<>();
+        Conversations.Seat listen = joined(s, ended);
+        s.text(END);
+        Runnable late = timers.task;   // the grace ran out on the pacing thread as the caller spoke
+        assertNotNull(late);
+        listen.heardCaller();
+        late.run();
+        assertEquals(List.of("EndCancelled"), sink.kinds());
+        assertEquals(-1, sink.closeCode);
+        assertEquals(List.of(), ended);
     }
 }

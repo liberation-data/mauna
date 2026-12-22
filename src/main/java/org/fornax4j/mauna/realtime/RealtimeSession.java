@@ -15,6 +15,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
+import org.fornax4j.mauna.auth.Principal;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.ListenEvent;
 import org.fornax4j.mauna.engine.ListenOptions;
@@ -22,6 +23,7 @@ import org.fornax4j.mauna.engine.VoiceEngines;
 import org.fornax4j.mauna.engine.VoiceModel;
 import org.fornax4j.mauna.http.Reply;
 import org.fornax4j.mauna.listen.StreamDriver;
+import org.fornax4j.mauna.socket.Conversations;
 import org.fornax4j.mauna.socket.Protocol;
 import org.fornax4j.mauna.socket.Sink;
 import org.fornax4j.mauna.socket.Timers;
@@ -198,6 +200,14 @@ public final class RealtimeSession implements Protocol {
         }
         JsonNode e = event;
         driver.fromClient(() -> onEvent(type, e));
+    }
+
+    /**
+     * Joins the socket to a conversation ({@link Conversations}): before it opens, as its route makes it. The caller's
+     * speech it hears cancels a pending end on the conversation's speak sockets; the conversation's end closes it.
+     */
+    public void join(Conversations conversations, Principal caller, String id) {
+        driver.join(conversations, caller, id);
     }
 
     /** Closes the socket as idle, once the client has sent nothing for {@link #IDLE} while it listens. */

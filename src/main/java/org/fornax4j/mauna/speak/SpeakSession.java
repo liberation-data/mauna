@@ -20,11 +20,13 @@ import java.util.function.LongSupplier;
 import org.fornax4j.mauna.audio.AudioDecoderUnavailableException;
 import org.fornax4j.mauna.audio.AudioReader;
 import org.fornax4j.mauna.audio.AudioTooLongException;
+import org.fornax4j.mauna.auth.Principal;
 import org.fornax4j.mauna.engine.Audio;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.VoiceEngines;
 import org.fornax4j.mauna.http.Reply;
 import org.fornax4j.mauna.listen.ModelInfo;
+import org.fornax4j.mauna.socket.Conversations;
 import org.fornax4j.mauna.socket.Protocol;
 import org.fornax4j.mauna.socket.Serial;
 import org.fornax4j.mauna.socket.Sink;
@@ -59,7 +61,9 @@ import tools.jackson.databind.node.ObjectNode;
  * with nothing cancelling it, the socket sends {@code ConversationEnded} and closes, 1000. {@code CancelEnd}, or any
  * {@code Speak}, {@code Flush}, {@code Clear} or {@code StartWorking}, takes it back, answered with
  * {@code EndCancelled}. The speak socket hears nothing of the caller: an app whose listen socket hears the caller in the
- * grace window sends {@code CancelEnd}.
+ * grace window sends {@code CancelEnd}, or joins its sockets in a conversation ({@link Conversations}, mauna#56), so
+ * that the caller's speech on its listen socket cancels the end by itself ({@code EndCancelled} with the cause
+ * {@code caller_speech}), and the conversation's end closes its listen socket too.
  */
 public final class SpeakSession implements Protocol {
 
@@ -162,6 +166,8 @@ public final class SpeakSession implements Protocol {
     private long playedBy = Long.MIN_VALUE;
     /** An {@code EndAfterSpeech} waiting to end the conversation, or null. */
     private Ending ending;
+    /** Its place in a conversation ({@link #join}), or null for none. */
+    private Conversations.Seat seat;
 
     /**
      * A conversation's end, asked for: its reason, echoed in {@code ConversationEnded}, its grace window, and once all
@@ -432,9 +438,23 @@ public final class SpeakSession implements Protocol {
         if (state != State.ENDED) state = State.IDLE;
     }
 
+    /**
+     * Joins the socket to a conversation ({@link Conversations}): before it opens, as its route makes it. The caller's
+     * speech a listen socket of the conversation hears cancels a pending end; the end, once it comes, closes them.
+     */
+    public void join(Conversations conversations, Principal caller, String id) {
+        seat = conversations.speaker(caller, id, () -> events.post(this::callerSpoke));
+    }
+
+    /** A listen socket of its conversation heard the caller: a pending end is taken back, as {@code CancelEnd} does. */
+    private void callerSpoke() {
+        if (state != State.ENDED && ending != null) cancelEnd("caller_speech");
+    }
+
     /** Ends the session: nothing more is spoken or sent. */
     private void end() {
         if (state == State.ENDED) return;
+        if (seat != null) seat.leave();
         dropEnd();
         stopBed();
         stop();
@@ -794,6 +814,7 @@ public final class SpeakSession implements Protocol {
         m.put("type", "ConversationEnded");
         m.put("reason", ending.reason);
         sink.text(Reply.JSON.writeValueAsString(m));
+        if (seat != null) seat.ended(ending.reason);
         end();
         sink.close(NORMAL, "");
     }

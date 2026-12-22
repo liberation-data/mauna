@@ -44,7 +44,7 @@ public final class SocketLimit {
      */
     public Runnable take(String keyId, String name) {
         int limit = keyId != null ? perKey : master;
-        String holder = keyId != null ? "key:" + keyId : name;
+        String holder = holder(keyId, name);
         boolean[] taken = {false};
         open.compute(holder, (k, n) -> {
             int now = n == null ? 0 : n;
@@ -63,5 +63,11 @@ public final class SocketLimit {
     public int limit(String keyId) { return keyId != null ? perKey : master; }
 
     /** How many sockets a holder has open: for tests. */
-    int open(String keyId, String name) { return open.getOrDefault(keyId != null ? "key:" + keyId : name, 0); }
+    int open(String keyId, String name) { return open.getOrDefault(holder(keyId, name), 0); }
+
+    /**
+     * Who holds a socket: its per-user key, which the tokens it minted share, or else its name ({@code master},
+     * {@code anonymous}). A name is never {@code key:}-prefixed, so the two can't collide.
+     */
+    static String holder(String keyId, String name) { return keyId != null ? "key:" + keyId : name; }
 }

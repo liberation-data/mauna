@@ -13,10 +13,12 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.fornax4j.mauna.audio.AudioDecoder;
+import org.fornax4j.mauna.auth.Principal;
 import org.fornax4j.mauna.engine.ListenEvent;
 import org.fornax4j.mauna.engine.ListenOptions;
 import org.fornax4j.mauna.engine.VoiceEngines;
 import org.fornax4j.mauna.http.Reply;
+import org.fornax4j.mauna.socket.Conversations;
 import org.fornax4j.mauna.socket.Protocol;
 import org.fornax4j.mauna.socket.Sink;
 import org.fornax4j.mauna.socket.Timers;
@@ -166,6 +168,14 @@ public final class ListenSession implements Protocol {
     /** A text message: {@code KeepAlive}, {@code Finalize} or {@code CloseStream}. */
     @Override
     public void text(String message) { driver.fromClient(() -> onControl(message)); }
+
+    /**
+     * Joins the socket to a conversation ({@link Conversations}): before it opens, as its route makes it. The caller's
+     * speech it hears cancels a pending end on the conversation's speak sockets; the conversation's end closes it.
+     */
+    public void join(Conversations conversations, Principal caller, String id) {
+        driver.join(conversations, caller, id);
+    }
 
     /**
      * Closes the socket with 1011, as Deepgram does, once the client has sent nothing for {@link #IDLE} while it

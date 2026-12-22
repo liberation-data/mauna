@@ -262,6 +262,29 @@ class RealtimeRouteTest {
         }
     }
 
+    /**
+     * A query Jetty can't decode, such as a stray {@code %}, is the client's mistake: a 400, as any parameter Mauna
+     * can't read is, not a 500 and an error in the server's log.
+     */
+    @Test
+    void aQueryThatCantBeDecodedIsRefusedWith400() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
+            for (String path : List.of("/v1/realtime?model=gpt%zz", "/v1/realtime?conversation=a%zz",
+                    "/v1/listen?conversation=a%zz", "/v1/speak?conversation=a%zz")) {
+                try (java.net.Socket s = new java.net.Socket("127.0.0.1", m.port())) {
+                    s.setSoTimeout(10_000);
+                    s.getOutputStream().write(("GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + m.port()
+                            + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                            + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+                            .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    String status = new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream(),
+                            java.nio.charset.StandardCharsets.US_ASCII)).readLine();
+                    assertTrue(status.startsWith("HTTP/1.1 400"), path + ": " + status);
+                }
+            }
+        }
+    }
+
     @Test
     void aPlainGetIsToldToUpgrade() throws Exception {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines)) {
