@@ -1043,4 +1043,23 @@ class ListenSessionTest {
         speak.leave();
         assertEquals(0, conversations.size());
     }
+    @Test
+    void aStreamTheConversationEndedIsMeteredOnceAndSendsNothingMore() {
+        Counted meter = new Counted();
+        ListenSession s = new ListenSession(engines, "whisper", StreamParams.of(CLIENT), sink, CLOCK, stats,
+                clockNanos::get, Runnable::run, meter);
+        s.join(conversations, CALLER, "c1");
+        s.open();
+        s.binary(seconds(0.5));
+        stream().emit(new ListenEvent.Partial("wait", 0.0, 0.3));
+        conversations.speaker(CALLER, "c1", () -> {}).ended("caller_done");
+        int sent = sink.messages.size();
+        s.binary(seconds(2));   // past utterance_end_ms: no UtteranceEnd now
+        s.text("{\"type\":\"Finalize\"}");
+        stream().emit(new ListenEvent.Final(text("Wait.", 0.0, 0.4), 0.0, 0.4, true));
+        s.closed();
+        assertEquals(sent, sink.messages.size(), "nothing after ConversationEnded");
+        assertEquals("ConversationEnded", sink.messages.getLast().get("type").asString());
+        assertEquals(List.of(0.5), meter.heard);
+    }
 }

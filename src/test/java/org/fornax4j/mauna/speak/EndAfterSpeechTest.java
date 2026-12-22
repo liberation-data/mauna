@@ -456,4 +456,28 @@ class EndAfterSpeechTest {
         assertEquals(SpeakSession.NORMAL, sink.closeCode);
         assertEquals(0, conversations.size());
     }
+    @Test
+    void anEndRefusedWithAWarningIsNotCancelledByTheCaller() {
+        SpeakSession s = open();
+        Conversations.Seat listen = joined(s, new ArrayList<>());
+        s.text("{\"type\":\"EndAfterSpeech\",\"grace_ms\":-1}");
+        assertEquals(List.of("Warning"), sink.kinds());
+        listen.heardCaller();
+        assertEquals(List.of("Warning"), sink.kinds(), "no end was pending: nothing to cancel");
+    }
+
+    @Test
+    void anEndsTimerThatFiresAfterTheCallerCancelledItEndsNothing() {
+        SpeakSession s = open();
+        List<String> ended = new ArrayList<>();
+        Conversations.Seat listen = joined(s, ended);
+        s.text(END);
+        Runnable late = timers.task;   // the grace ran out on the pacing thread as the caller spoke
+        assertNotNull(late);
+        listen.heardCaller();
+        late.run();
+        assertEquals(List.of("EndCancelled"), sink.kinds());
+        assertEquals(-1, sink.closeCode);
+        assertEquals(List.of(), ended);
+    }
 }
