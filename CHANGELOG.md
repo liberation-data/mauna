@@ -30,9 +30,10 @@
   answer a word nobody said. With endpointing on, only words a final kept now count toward `UtteranceEnd`. `stray_words=keep` on
   `/v1/listen` sends them as before. The stream's summary counts them
   ([#58](https://github.com/liberation-data/mauna/issues/58)).
-- On `/v1/realtime`, deltas no longer stop for the rest of an item when a final part way through it rewrites the words
-  they sent, as when a long turn fills the 30 s window before it ends, or with VAD on when a hum's final is sent
-  empty. They go on from the final, and `completed` still has the whole transcript
+- On `/v1/realtime`, deltas no longer stop for the rest of an item when a guess rewrites its last words, or when a
+  final part way through it (a long turn's 30 s window, or a hum's final sent empty) rewrites what they sent. A delta
+  now sends only the words two guesses in a row agree on, so a word goes out a guess after it is heard, and words a
+  guess makes up at its end are never sent. `completed` still has the whole transcript
   ([#60](https://github.com/liberation-data/mauna/issues/60)).
 - Mauna's sockets no longer take WebSocket compression (`permessage-deflate`) when a client offers it. Node's built-in
   WebSocket sometimes dropped a compressed message that came with the close, so about one stream in ten closed 1006

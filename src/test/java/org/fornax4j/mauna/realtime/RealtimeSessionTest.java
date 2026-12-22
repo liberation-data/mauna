@@ -485,22 +485,23 @@ class RealtimeSessionTest {
         stream().emit(new ListenEvent.SpeechEnded(1.4));
         stream().emit(fin("how are you", 1.0, 1.9, true));
         String delta = "conversation.item.input_audio_transcription.delta";
-        assertEquals(List.of("input_audio_buffer.speech_started", delta, delta, delta, delta,
+        assertEquals(List.of("input_audio_buffer.speech_started", delta, delta,
                 "input_audio_buffer.speech_stopped", "input_audio_buffer.committed",
                 "conversation.item.input_audio_transcription.completed"), sink.types());
         String item = sink.messages.get(0).get("item_id").asString();
         assertTrue(item.startsWith("item_"));
         assertEquals(250, sink.messages.get(0).get("audio_start_ms").asLong());
-        assertEquals(List.of("hello wor", "ld", " how are", " you"), sink.of(delta).stream()
+        // a partial alone sends nothing: no second guess agrees with it before its final
+        assertEquals(List.of("hello world", " how are you"), sink.of(delta).stream()
                 .map(m -> m.get("delta").asString()).toList());
         for (JsonNode d : sink.of(delta)) assertEquals(item, d.get("item_id").asString());
-        JsonNode stopped = sink.messages.get(5);
+        JsonNode stopped = sink.messages.get(3);
         assertEquals(1400, stopped.get("audio_end_ms").asLong(), "where the speech stopped, not the silence after");
         assertEquals(item, stopped.get("item_id").asString());
-        JsonNode committed = sink.messages.get(6);
+        JsonNode committed = sink.messages.get(4);
         assertTrue(committed.get("previous_item_id").isNull());
         assertEquals(item, committed.get("item_id").asString());
-        JsonNode completed = sink.messages.get(7);
+        JsonNode completed = sink.messages.get(5);
         assertEquals(item, completed.get("item_id").asString());
         assertEquals(0, completed.get("content_index").asInt());
         assertEquals("hello world how are you", completed.get("transcript").asString());
@@ -539,125 +540,54 @@ class RealtimeSessionTest {
         s.text(append(1.0));
         sink.messages.clear();
         stream().emit(new ListenEvent.Partial("the cat", 0, 0.3));
-        stream().emit(new ListenEvent.Partial("the hat sat", 0, 0.5));   // rewrites "cat": nothing
-        stream().emit(new ListenEvent.Partial("the cat", 0, 0.5));       // no longer: nothing
+        stream().emit(new ListenEvent.Partial("the hat sat", 0, 0.5));   // agrees on "the" only
+        stream().emit(new ListenEvent.Partial("the cat", 0, 0.5));       // "the" sent already: nothing
         stream().emit(new ListenEvent.Partial("the cat sat", 0, 0.6));
         stream().emit(fin("the cat sat on", 0, 0.7, false));
         stream().emit(new ListenEvent.Partial("the", 0.7, 0.8));
         stream().emit(new ListenEvent.Partial("", 0.7, 0.8));
-        assertEquals(List.of("the cat", " sat", " on", " the"), sink.of(
+        assertEquals(List.of("the", " cat", " sat on"), sink.of(
                 "conversation.item.input_audio_transcription.delta").stream().map(m -> m.get("delta").asString())
                 .toList());
         for (JsonNode d : sink.messages) assertEquals(0, d.get("content_index").asInt());
     }
 
-    /** The deltas' texts, in order. */
-    private List<String> deltas() {
-        return sink.of("conversation.item.input_audio_transcription.delta").stream()
-                .map(m -> m.get("delta").asString()).toList();
-    }
-
     @Test
     void deltasGoOnAfterAFinalPartWayThroughAnItemRewritesTheirWords() {
-        RealtimeSession s = open();
-        s.text(MANUAL);
-        s.text(append(2.0));
-        sink.messages.clear();
-        stream().emit(new ListenEvent.Partial("the cat sat", 0, 0.5));
-        // the 30 s window ends a final before the commit, and the final hears "hat"
-        stream().emit(fin("the hat sat", 0, 0.6, false));
-        stream().emit(new ListenEvent.Partial("on the", 0.6, 0.9));
-        stream().emit(new ListenEvent.Partial("on the mat", 0.6, 1.0));
-        stream().onFinish(() -> stream().emit(fin("on the mat.", 0.6, 1.1, false)));
-        s.text(COMMIT);
-        assertEquals(List.of("the cat sat", " on the", " mat", "."), deltas());
-        String transcript = sink.last().get("transcript").asString();
-        assertEquals("the hat sat on the mat.", transcript);
-        // past the final that rewrote them, the deltas build what the transcript says
-        assertEquals(transcript.substring("the hat sat".length()), String.join("", deltas().subList(1, 4)));
-    }
-
-    @Test
-    void aFinalThatCutsTheWindowShortOfThePartialsSendsNoWordTwice() {
-        RealtimeSession s = open();
-        s.text(MANUAL);
-        s.text(append(2.0));
-        sink.messages.clear();
-        stream().emit(new ListenEvent.Partial("the cat sat on the", 0, 0.9));
-        // the window fills: its final holds the words it committed, the rest heard again after it
-        stream().emit(fin("the cat sat", 0, 0.6, false));
-        stream().emit(new ListenEvent.Partial("on the mat", 0.6, 1.2));
-        assertEquals(List.of("the cat sat on the", " mat"), deltas());
-    }
-
-    @Test
-    void aFinalThatCutsTheWindowPartWayThroughAWordLetsTheDeltasGoOn() {
-        RealtimeSession s = open();
-        s.text(MANUAL);
-        s.text(append(2.0));
-        sink.messages.clear();
-        stream().emit(new ListenEvent.Partial("the cat sat.", 0, 0.9));
-        // the window fills: its final ends short of the partial's full stop, not at a word's end
-        stream().emit(fin("the cat sat", 0, 0.6, false));
-        stream().emit(new ListenEvent.Partial("on the mat", 0.6, 1.2));
-        assertEquals(List.of("the cat sat.", " on the mat"), deltas());
+        // the 30 s window ends a final before the commit, and the final hears "hat": "on" was sent already
+        assertEquals(List.of("the cat sat on", " on the mat", " today.", "completed: the hat sat on the mat today."),
+                heard(true, par("the cat sat on"), par("the cat sat on the"), fin("the hat sat", 0, 1, false),
+                        par("on the mat"), par("on the mat today"), "on the mat today."));
     }
 
     @Test
     void aFinalPartWayThroughAnItemSendsTheWordsItAddsPastTheDeltas() {
-        RealtimeSession s = open();
-        s.text(MANUAL);
-        s.text(append(2.0));
-        sink.messages.clear();
-        stream().emit(new ListenEvent.Partial("the cat", 0, 0.5));
-        stream().emit(fin("the hat sat down", 0, 0.8, false));
-        stream().emit(new ListenEvent.Partial("again", 0.8, 1.0));
-        assertEquals(List.of("the cat", " sat down", " again"), deltas());
+        assertEquals(List.of("the cat", " sat down", " again", " now.", "completed: the hat sat down again now."),
+                heard(true, par("the cat"), par("the cat sat"), fin("the hat sat down", 0, 1, false), par("again"),
+                        par("again now"), "again now."));
     }
 
     @Test
     void deltasGoOnAfterAFinalSentEmptyPartWayThroughAnItem() {
-        RealtimeSession s = open();
-        s.text(append(3.0));
-        sink.messages.clear();
         // a hum's "Thank you." as partials, its final sent empty while no speech is under way
-        stream().emit(new ListenEvent.Partial("Thank you.", 0, 0.5));
-        stream().emit(fin("", 0, 0.6, false));
-        stream().emit(new ListenEvent.SpeechStarted(1.0));
-        stream().emit(new ListenEvent.Partial("how are", 1.0, 1.3));
-        stream().emit(new ListenEvent.SpeechEnded(1.6));
-        stream().emit(fin("how are you", 1.0, 2.0, true));
-        assertEquals(List.of("Thank you.", " how are", " you"), deltas());
-        assertEquals("how are you", sink.last().get("transcript").asString());
+        assertEquals(List.of("Thank", " how are", " you", "completed: how are you"), heard(false, par("Thank you."),
+                par("Thank you."), fin("", 0, 1, false), new ListenEvent.SpeechStarted(1.0), par("how are"),
+                par("how are you"), new ListenEvent.SpeechEnded(1.6), fin("how are you", 1, 2, true)));
     }
 
     @Test
     void aFinalAfterOneSentEmptyCountsOnlyTheWordsTheDeltasStandFor() {
-        RealtimeSession s = open();
-        s.text(append(3.0));
-        sink.messages.clear();
-        stream().emit(new ListenEvent.Partial("Thank you.", 0, 0.5));
-        stream().emit(fin("", 0, 0.6, false));
-        stream().emit(new ListenEvent.SpeechStarted(1.0));
-        stream().emit(new ListenEvent.Partial("how are", 1.0, 1.3));
-        stream().emit(new ListenEvent.SpeechEnded(1.6));
-        // the final rewrites the partial too: "Thank you." stands for nothing, so "you" is past what the deltas sent
-        stream().emit(fin("who are you", 1.0, 2.0, true));
-        assertEquals(List.of("Thank you.", " how are", " you"), deltas());
+        // the final rewrites the partial too: "Thank" stands for nothing, so "you" is past what the deltas sent
+        assertEquals(List.of("Thank", " how are", " you", "completed: who are you"), heard(false, par("Thank you."),
+                par("Thank you."), fin("", 0, 1, false), new ListenEvent.SpeechStarted(1.0), par("how are"),
+                par("how are you"), new ListenEvent.SpeechEnded(1.6), fin("who are you", 1, 2, true)));
     }
 
     @Test
     void theItemAfterOneAFinalRewroteSendsItsDeltasFromNothing() {
-        RealtimeSession s = open();
-        s.text(MANUAL);
-        s.text(append(2.0));
-        stream().emit(new ListenEvent.Partial("the cat", 0, 0.5));
-        stream().emit(fin("the hat", 0, 0.6, false));
-        s.text(COMMIT);
-        sink.messages.clear();
-        s.text(append(1.0));
-        stream().emit(new ListenEvent.Partial("a dog", 2.0, 2.5));
-        assertEquals(List.of("a dog"), deltas());
+        assertEquals(List.of("the cat", " sat", "completed: the hat sat", "a dog", " ran.", "completed: a dog ran."),
+                heard(true, par("the cat"), par("the cat sat"), "the hat sat", par("a dog"), par("a dog ran"),
+                        "a dog ran."));
     }
 
     @Test
@@ -815,7 +745,8 @@ class RealtimeSessionTest {
     void aStreamThatFailsFailsItsItemThenErrsThenCloses() {
         RealtimeSession s = open();
         s.text(append(0.5));
-        stream().emit(new ListenEvent.Partial("half", 0, 0.3));
+        stream().emit(new ListenEvent.Partial("half", 0, 0.2));
+        stream().emit(new ListenEvent.Partial("half way", 0, 0.3));
         String item = sink.last().get("item_id").asString();
         sink.messages.clear();
         logged(RealtimeSession.class.getName(), () -> stream().emit(new ListenEvent.Failed(
@@ -970,5 +901,75 @@ class RealtimeSessionTest {
             logger.removeHandler(handler);
         }
         return List.copyOf(records);
+    }
+
+    private static ListenEvent.Partial par(String text) { return new ListenEvent.Partial(text, 0, 0.1); }
+
+    /**
+     * The deltas a stream of engine events sends, then {@code completed} and its transcript, on a socket with manual
+     * turns or VAD; a string among the events is a commit whose finish brings that final.
+     */
+    private List<String> heard(boolean manual, Object... events) {
+        RealtimeSession s = open();
+        if (manual) s.text(MANUAL);
+        s.text(append(30.0));
+        sink.messages.clear();
+        for (Object e : events) {
+            FakeStream stream = engines.streams().getLast();   // this socket's: a test may open several
+            if (e instanceof String last) {
+                stream.onFinish(() -> stream.emit(fin(last, 0, 1, false)));
+                s.text(COMMIT);
+                s.text(append(1.0));   // the next item's audio
+            } else stream.emit((ListenEvent) e);
+        }
+        List<String> out = new ArrayList<>();
+        for (JsonNode m : sink.messages) {
+            String type = m.get("type").asString();
+            if (type.endsWith(".delta")) out.add(m.get("delta").asString());
+            if (type.endsWith(".completed")) out.add("completed: " + m.get("transcript").asString());
+        }
+        return out;
+    }
+
+    @Test
+    void aGuessThatChangesItsLastWordsHoldsBackOnlyThoseWords() {
+        assertEquals(List.of("Hello", " there, how are", " you doing", " today?",
+                "completed: Hello there, how are you doing today?"), heard(true, par("Hello there."),
+                par("Hello there, how are"), par("Hello there, how are you doing"),
+                par("Hello there, how are you doing today"), "Hello there, how are you doing today?"));
+        assertEquals(List.of("the cat", " sat on", " the", " mat.", "completed: the cat sat on the mat."),
+                heard(true, par("the cat sad"), par("the cat sat on"), par("the cat sat on the"),
+                        par("the cat sat on the mat"), "the cat sat on the mat."));
+    }
+
+    @Test
+    void wordsAGuessMadeUpAtItsEndAreNeverSent() {
+        assertEquals(List.of("I went to the", " store and bought", " milk.",
+                "completed: I went to the store and bought milk."), heard(true, par("I went to the"),
+                par("I went to the store. Thank you."), par("I went to the store and bought"),
+                par("I went to the store and bought milk"), "I went to the store and bought milk."));
+        assertEquals(List.of("we need", " to go now", " please.", "completed: we need to go now, please."),
+                heard(true, par("we need"), par("we need two"), par("we need to go"), par("we need two go"),
+                        par("we need to go now"), par("we need to go now please"), "we need to go now, please."));
+    }
+
+    @Test
+    void aWordCutOffAlikeTwiceWaitsAndAPauseSendsNothingTwice() {
+        assertEquals(List.of("the", " weather is", " nice.", "completed: the weather is nice."), heard(true,
+                par("the wea"), par("the wea"), par("the weather is"), par("the weather is nice"),
+                "the weather is nice."));
+        assertEquals(List.of("so I", " think", " we should.", "completed: so I think we should."), heard(true,
+                par("so I"), par("so I think"), par("so I think"), par("so I think"), par("so I think we should"),
+                "so I think we should."));
+    }
+
+    @Test
+    void aWindowCutOnItsCommittedWordsSendsNoWordTwice() {
+        assertEquals(List.of("a b c d", " e", " f g", " h i", "completed: a b c d e f g h i"), heard(true,
+                par("a b c d"), par("a b c d e"), par("a b c d e f"), fin("a b c d", 0, 1, false), par("e f g"),
+                par("e f g h"), "e f g h i"));
+        assertEquals(List.of("the cat sat.", " the dog", " ran", "completed: the cat sat the dog ran"),
+                heard(true, par("the cat sat."), par("the cat sat. The"), fin("the cat sat", 0, 1, false),
+                        par("the dog"), par("the dog ran"), "the dog ran"));
     }
 }

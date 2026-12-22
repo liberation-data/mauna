@@ -41,11 +41,11 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * <p>Turns are items, each with an id. With turn detection on, the engine's endpointing ends one: its finals so far are
  * the item's transcript. With it off ({@code turn_detection: null}) the client's {@code commit} ends one, by finishing
- * the stream for what it has heard. A delta is sent only for text that extends what the item has sent already: the
- * engine's partials are whole guesses that may rewrite earlier words, and OpenAI's deltas only ever add. A final part
- * way through an item fixes its words for good, so one that rewrites what the deltas sent becomes what later deltas
- * extend, and they go on from it. The {@code completed} event carries the whole transcript, which clients are told to
- * trust.
+ * the stream for what it has heard. OpenAI's deltas only ever add, but the engine's partials are whole guesses that
+ * may rewrite their last words, so a delta sends only words two partials in a row agree on: those a guess has settled
+ * on. A word waits one partial for it, and the last word of a guess waits for the next, as it may be cut off alike in
+ * both. A final fixes its words for good, so the deltas go on from it (see {@link #settle}). The {@code completed}
+ * event carries the whole transcript, which clients are told to trust.
  */
 public final class RealtimeSession implements Protocol {
 
@@ -98,10 +98,12 @@ public final class RealtimeSession implements Protocol {
     /** The text its deltas have sent. */
     private String sent = "";
     /**
-     * What the item's deltas stand for: the hypothesis they last extended to, or its finals once a final rewrote what
-     * they sent. Later deltas extend this, and {@link #sent} only differs from it after such a final.
+     * The words the item's deltas stand for: what they sent, or the item's finals once a final rewrote or dropped what
+     * they sent. Later deltas send the words past these.
      */
-    private String heard = "";
+    private List<String> heard = List.of();
+    /** The words of the item's last guess: its finals with the last partial's, or its finals alone after a final. */
+    private List<String> previous = List.of();
     /** Whether {@code speech_started} went out for the item, and its {@code speech_stopped} not yet. */
     private boolean speaking;
     private boolean awaitingFirstPartial;
@@ -336,7 +338,10 @@ public final class RealtimeSession implements Protocol {
                     awaitingFirstPartial = false;
                     driver.lag("speech_to_first_partial", speechStartedAt);
                 }
-                extend(join(finals, p.text()));
+                List<String> h = words(join(finals, p.text()));
+                List<String> agreed = common(previous, h);
+                previous = h;
+                advance(agreed);
             }
             case ListenEvent.Final f -> {
                 driver.finalSent(f.end());
@@ -348,7 +353,7 @@ public final class RealtimeSession implements Protocol {
                     driver.lag("final_lag", f.end());
                 String text = f.transcript().text().strip();
                 if (!text.isEmpty()) finals.add(text);
-                settle(join(finals, ""), !text.isEmpty());
+                settle(words(join(finals, "")), !text.isEmpty());
                 // An end of speech with no speech heard for this item and no text ends speech a commit took already:
                 // no item of its own.
                 if (f.endOfSpeech() && config.vad() && (speaking || !finals.isEmpty())) {
@@ -361,41 +366,50 @@ public final class RealtimeSession implements Protocol {
         }
     }
 
-    /** Sends the part of {@code hypothesis} past what the deltas stand for, if it extends it; never takes text back. */
-    private void extend(String hypothesis) {
-        if (hypothesis.length() <= heard.length() || !hypothesis.startsWith(heard)) return;
-        String delta = hypothesis.substring(heard.length());
-        // after a final sent empty, the deltas stand for nothing yet the client has words: a space between
-        if (heard.isEmpty() && !sent.isEmpty()) delta = " " + delta;
-        heard = hypothesis;
-        delta(delta);
+    /** Sends the words of {@code stable} past as many as the deltas stand for; they then stand for {@code stable}. */
+    private void advance(List<String> stable) {
+        if (stable.size() <= heard.size()) return;
+        String words = String.join(" ", stable.subList(heard.size(), stable.size()));
+        heard = stable;
+        delta(sent.isEmpty() ? words : " " + words);
     }
 
     /**
-     * Takes the item's finals so far, which no later event changes. If they rewrite what the deltas stand for, the
-     * deltas can't take it back: the words of {@code finals} past as many as the deltas stand for go out, and later
-     * deltas extend {@code finals}, so they go on rather than wait for a hypothesis that starts with words no longer
-     * heard. Words sent that an earlier final dropped, as a hum's, stand for none of the finals' words. A final with
-     * words that is only the start of what the deltas stand for, ending at a word's end, as when the model's window
-     * fills part way through a partial, changes nothing: the rest is heard again after it, and starts where the deltas
-     * stand already.
+     * Takes the item's finals so far, {@code f}, which no later event changes. The deltas can't take back what they
+     * sent, so they go on from {@code f}, in the first way that fits:
+     * <ul>
+     * <li>a final sent empty (a hum's stray words, #58): what its partials sent stands for none of {@code f};
+     * <li>{@code f} only starts what the deltas stand for, as when the model's window fills part way through a guess:
+     * nothing changes, as the rest is heard again after it;
+     * <li>{@code f} rewrote words the deltas sent and has no more than they stand for: they stand for {@code f}, with
+     * nothing sent, rather than drop a word later;
+     * <li>otherwise its words past the deltas' go out.
+     * </ul>
      *
-     * @param added whether this final had words of its own; one sent empty drops what its partials sent
+     * @param added whether this final had words of its own
      */
-    private void settle(String finals, boolean added) {
-        if (finals.startsWith(heard)) {
-            extend(finals);
-            return;
-        }
-        // only at a word's end: past one cut mid-word (a full stop the final lacks), later deltas would never extend
-        if (added && heard.startsWith(finals) && heard.charAt(finals.length()) == ' ') return;
-        String[] words = words(finals);
-        int had = words(heard).length;
-        heard = finals;
-        if (words.length > had) delta(" " + String.join(" ", Arrays.copyOfRange(words, had, words.length)));
+    private void settle(List<String> f, boolean added) {
+        previous = f;
+        if (!added) { heard = f; return; }   // sent empty: the words sent since the last final stand for none
+        if (heard.size() > f.size() && heard.subList(0, f.size()).equals(f)) return;   // a cut: the rest heard again
+        if (f.size() <= heard.size()) { heard = f; return; }
+        advance(f);
     }
 
-    private static String[] words(String text) { return text.isBlank() ? new String[0] : text.strip().split("\\s+"); }
+    /**
+     * The words two guesses agree on, from the start; never the last word of both, when that is all of each, as a word
+     * cut off by the end of the audio may be cut off alike twice ("the wea").
+     */
+    private static List<String> common(List<String> a, List<String> b) {
+        int i = 0;
+        while (i < a.size() && i < b.size() && a.get(i).equals(b.get(i))) i++;
+        if (i == a.size() && i == b.size() && i > 0) i--;   // the last word of both: it may be cut off alike in both
+        return List.copyOf(b.subList(0, i));
+    }
+
+    private static List<String> words(String text) {
+        return text.isBlank() ? List.of() : List.of(text.strip().split("\\s+"));
+    }
 
     private void delta(String text) {
         ObjectNode m = event("conversation.item.input_audio_transcription.delta");
@@ -443,7 +457,8 @@ public final class RealtimeSession implements Protocol {
         itemStart = at;
         finals.clear();
         sent = "";
-        heard = "";
+        heard = List.of();
+        previous = List.of();
         speaking = false;
     }
 
