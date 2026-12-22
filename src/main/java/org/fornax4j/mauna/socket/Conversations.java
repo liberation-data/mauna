@@ -19,8 +19,9 @@ import org.fornax4j.mauna.auth.Principal;
  *
  * <p>A conversation is its owner's and its id's: the same id under two keys is two conversations, so one caller can
  * neither cancel nor end another's. A per-user key and the tokens it mints are one owner; so are the master key and
- * its tokens, every key of the Fornax4j server Mauna runs in (each is the master's), and anyone on a keyless Mauna. A key's tokens carry nothing to tell their holders apart by, so an app
- * that hands them to several callers keeps their conversations apart by ids none of them can guess. A conversation has
+ * its tokens, every key of the Fornax4j server Mauna runs in (each is the master's), and anyone on a keyless Mauna.
+ * A key's tokens carry nothing to tell their holders apart by, so an app that hands them to several callers keeps
+ * their conversations apart by ids none of them can guess. A conversation has
  * any number of sockets of either kind: a client that reconnects its listen socket joins again before its old one has
  * gone, and each is told.
  *
