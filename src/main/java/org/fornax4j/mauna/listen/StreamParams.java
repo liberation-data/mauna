@@ -18,15 +18,23 @@ import java.util.Objects;
  * @param vadEvents      {@code vad_events}: send {@code SpeechStarted}
  * @param keepStrayWords {@code stray_words=keep}, Mauna's own: send a final with no speech behind it as the model gave
  *                       it, rather than empty ({@link StrayWords})
+ * @param lagEvents      {@code lag_events}, Mauna's own: send {@code FallingBehind} when transcription falls behind the
+ *                       audio, and {@code CaughtUp} when it is back ({@link StreamDriver#BEHIND})
  */
 public record StreamParams(ListenParams common, boolean interim, Integer endpointingMs, Integer utteranceEndMs,
-        boolean vadEvents, boolean keepStrayWords) {
+        boolean vadEvents, boolean keepStrayWords, boolean lagEvents) {
 
     /** Deepgram's endpointing when a client doesn't say. */
     static final int DEFAULT_ENDPOINTING_MS = 10;
 
     public StreamParams {
         Objects.requireNonNull(common, "common");
+    }
+
+    /** With no lag events. */
+    public StreamParams(ListenParams common, boolean interim, Integer endpointingMs, Integer utteranceEndMs,
+            boolean vadEvents, boolean keepStrayWords) {
+        this(common, interim, endpointingMs, utteranceEndMs, vadEvents, keepStrayWords, false);
     }
 
     /**
@@ -57,7 +65,7 @@ public record StreamParams(ListenParams common, boolean interim, Integer endpoin
             throw new IllegalArgumentException("stray_words must be keep or empty, not \"" + strayWords + "\"");
         return new StreamParams(common, flag(query, "interim_results"), endpointingMs,
                 utteranceEnd == null ? null : milliseconds("utterance_end_ms", utteranceEnd), flag(query, "vad_events"),
-                "keep".equalsIgnoreCase(strayWords));
+                "keep".equalsIgnoreCase(strayWords), flag(query, "lag_events"));
     }
 
     private static Integer milliseconds(String name, String value) {

@@ -54,6 +54,8 @@ class ListenSessionTest {
         }
 
         List<String> types() { return messages.stream().map(m -> m.get("type").asString()).toList(); }
+
+        JsonNode last() { return messages.getLast(); }
     }
 
     private final FakeVoiceEngines engines = new FakeVoiceEngines(List.of(
@@ -967,5 +969,95 @@ class ListenSessionTest {
         engines.failingToListen(new EngineException(EngineException.Reason.NO_ROOM, "no room", null));
         List<String> summaries = summariesLogged(() -> open(CLIENT));
         assertEquals(List.of("listen.stream whisper: 0.0 s of audio over 0 ms, 0 finals; failed to open"), summaries);
+    }
+
+    /** {@link #CLIENT}'s parameters, asking for Mauna's lag events too. */
+    private static Map<String, List<String>> lagEvents() {
+        Map<String, List<String>> q = new HashMap<>(CLIENT);
+        q.put("lag_events", List.of("true"));
+        return q;
+    }
+
+    private void advance(double seconds) { clockNanos.addAndGet(Math.round(seconds * 1e9)); }
+
+    @Test
+    void speechTheEngineHasntReadForThreeSecondsIsSaidToBeFallingBehindThenCaughtUp() {
+        List<LogRecord> logged = logged(ListenSession.class, () -> {
+            ListenSession s = open(lagEvents());
+            s.binary(seconds(0.5));
+            stream().emit(new ListenEvent.SpeechStarted(0.2));
+            stream().emit(new ListenEvent.Partial("hello", 0.2, 0.5));
+            for (int i = 0; i < 3; i++) {   // the client goes on in real time, the engine says nothing
+                advance(1);
+                s.binary(seconds(1));
+                s.checkIdle();
+            }
+            assertEquals(List.of(), sink.messages.stream().filter(m -> m.get("type").asString().equals("FallingBehind"))
+                    .toList(), "not yet: the audio after the partial came under three seconds ago");
+            advance(1);
+            s.checkIdle();
+            JsonNode behind = sink.last();
+            assertEquals("FallingBehind", behind.get("type").asString());
+            // timed from when the first audio the engine hasn't read came: a second in
+            assertEquals(3.0, behind.get("behind_seconds").asDouble(), 1e-9);
+            assertTrue(behind.get("message").asString().contains("falling behind"), behind.toString());
+            advance(1);
+            s.checkIdle();
+            assertEquals(1, sink.types().stream().filter("FallingBehind"::equals).count(), "told once");
+            // the engine reads the latest audio, which came just now
+            s.binary(seconds(0.5));
+            stream().emit(new ListenEvent.Partial("hello there how are you", 0.2, 4.0));
+            assertEquals("CaughtUp", sink.last().get("type").asString());
+        });
+        assertTrue(logged.stream().anyMatch(r -> r.getLevel() == java.util.logging.Level.WARNING
+                && r.getMessage().contains("3.0 s behind the audio")), logged.toString());
+        assertTrue(logged.stream().anyMatch(r -> r.getMessage().contains("caught up")), logged.toString());
+    }
+
+    @Test
+    void anEventAboutAudioThatCameThreeSecondsAgoIsFallingBehind() {
+        ListenSession s = open(lagEvents());
+        s.binary(seconds(1));
+        advance(3.5);
+        stream().emit(new ListenEvent.Final(text("Hello.", 0.1, 0.8), 0.1, 1.0, true));
+        assertEquals(List.of("Results", "FallingBehind"), sink.types().subList(sink.types().size() - 2,
+                sink.types().size()));
+        assertEquals(3.5, sink.last().get("behind_seconds").asDouble(), 1e-9);
+    }
+
+    @Test
+    void silenceTheEngineHasNothingToSayOfIsntFallingBehind() {
+        ListenSession s = open(lagEvents());
+        for (int i = 0; i < 8; i++) {
+            advance(1);
+            s.binary(seconds(1));
+            s.checkIdle();
+        }
+        // after speech too: its final came, and the silence since is the engine's to skip
+        stream().emit(new ListenEvent.SpeechStarted(8.1));
+        stream().emit(new ListenEvent.SpeechEnded(8.6));
+        stream().emit(new ListenEvent.Final(text("Hi.", 8.1, 8.6), 8.1, 9.0, true));
+        for (int i = 0; i < 5; i++) {
+            advance(1);
+            s.binary(seconds(1));
+            s.checkIdle();
+        }
+        assertTrue(sink.types().stream().noneMatch(t -> t.equals("FallingBehind") || t.equals("CaughtUp")),
+                sink.types().toString());
+    }
+
+    @Test
+    void withoutLagEventsTheClientIsToldNothingButTheSummarySaysIt() {
+        List<String> summaries = summariesLogged(() -> {
+            ListenSession s = open(CLIENT);
+            s.binary(seconds(1));
+            advance(5);
+            stream().emit(new ListenEvent.Final(text("Hello.", 0.1, 0.8), 0.1, 1.0, true));
+            assertTrue(sink.types().stream().noneMatch(t -> t.equals("FallingBehind")), sink.types().toString());
+            s.closed();
+        });
+        assertEquals(1, summaries.size(), summaries.toString());
+        assertTrue(summaries.get(0).endsWith("; transcription fell behind the audio 1 time, by up to 5.0 s"),
+                summaries.get(0));
     }
 }

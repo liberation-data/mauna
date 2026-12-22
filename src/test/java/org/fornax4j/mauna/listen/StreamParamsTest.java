@@ -27,6 +27,8 @@ class StreamParamsTest {
         assertNull(p.utteranceEndMs());
         assertFalse(p.vadEvents());
         assertFalse(p.keepStrayWords(), "stray words are sent empty unless the client asks");
+        assertFalse(p.lagEvents(), "Mauna's own lag events only for a client that asks");
+        assertTrue(StreamParams.of(raw("lag_events", "true")).lagEvents());
     }
 
     @Test

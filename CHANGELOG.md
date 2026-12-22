@@ -21,6 +21,11 @@
 - `MAUNA_SPEAK_SPEED` sets how fast speech is when a client asks no `speed`, 0.7 to 1.5, as `speed=` takes. Mauna now
   builds on Fornax4j 0.4.7, whose voices all take a speed: Kokoro paces itself, and any other voice is stretched to it,
   keeping its pitch ([#64](https://github.com/liberation-data/mauna/issues/64)).
+- A live stream says when transcription can't keep up with the audio, as when another job has the GPU, rather than
+  return no words in silence. The log warns when a stream falls 3 s behind and says when it catches up, and the
+  stream's summary counts it. `lag_events=true` on `/v1/listen`, Mauna's own parameter, also sends the client
+  `FallingBehind` (with `behind_seconds` and words an app may show) and then `CaughtUp`
+  ([#28](https://github.com/liberation-data/mauna/issues/28)).
 
 ### Other changes
 

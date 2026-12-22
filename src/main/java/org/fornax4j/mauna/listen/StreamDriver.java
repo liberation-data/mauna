@@ -77,7 +77,26 @@ public final class StreamDriver {
          *              what its client may be told, and nothing else of it
          */
         default void failed(Throwable error) {}
+
+        /**
+         * Transcription has fallen {@code seconds} behind the audio ({@link #BEHIND}): told once, until it has
+         * {@linkplain #caughtUp caught up}, so a client can say that listening is slow rather than show nothing. Nothing
+         * by default: the server's log says it whatever the protocol.
+         */
+        default void behind(double seconds) {}
+
+        /** Transcription is back within {@link #CAUGHT_UP} of the audio, after {@link #behind}. Nothing by default. */
+        default void caughtUp() {}
     }
+
+    /**
+     * How far behind the audio transcription may fall before the protocol is told and the log says so: the engine reads
+     * every 400 ms of speech, so seconds behind is a model starved of its GPU or CPU, not a slow word.
+     */
+    public static final Duration BEHIND = Duration.ofSeconds(3);
+
+    /** How close to the audio transcription must come again, after falling {@link #BEHIND}, to have caught up. */
+    public static final Duration CAUGHT_UP = Duration.ofSeconds(1);
 
     /**
      * How a stream ended, for its summary, so a stream with few finals or none explains itself. A protocol adds its own,
@@ -144,6 +163,15 @@ public final class StreamDriver {
     private SoundChange sound;
     /** Where the latest final ends, in seconds of the stream: the audio after it had no final yet. */
     private double finalEnd;
+    /** How far into the audio the engine's events have come, in samples. */
+    private long heardTo;
+    /** Whether speech is under way: from {@code SpeechStarted} to its {@code SpeechEnded}, the engine reads as it goes. */
+    private boolean inSpeech;
+    /** Whether the protocol was told the stream is {@linkplain Handler#behind behind}, and not yet that it caught up. */
+    private boolean behind;
+    /** How often it fell behind, and the most it was behind, in seconds, for the summary. */
+    private int fellBehind;
+    private double mostBehind;
 
     /**
      * @param log        where its failures are logged: the protocol's own logger, so a log's settings name the protocol
@@ -253,6 +281,7 @@ public final class StreamDriver {
     public void checkIdle() {
         if (state == State.LISTENING && nanos.getAsLong() - lastHeard >= idle.toNanos())
             end(SERVER_ERROR, idleReason, Ending.IDLE);
+        else checkBehind();
     }
 
     /** Feeds decoded mono audio to the stream, while it listens, noting when it came. */
@@ -318,13 +347,15 @@ public final class StreamDriver {
 
     /** Records under {@code metric} how long after the audio at {@code at} seconds arrived this moment is. */
     public void lag(String metric, double at) {
-        long sample = Math.round(at * sampleRate);
-        for (long[] a : arrivals) {
-            if (a[0] >= sample) {
-                stats.observe(statsName, model, metric, Duration.ofNanos(Math.max(0, nanos.getAsLong() - a[1])));
-                return;
-            }
-        }
+        long since = since(Math.round(at * sampleRate));
+        if (since >= 0) stats.observe(statsName, model, metric, Duration.ofNanos(since));
+    }
+
+    /** How long ago, in nanoseconds, the audio up to {@code sample} arrived; -1 if it hasn't, or is too old to say. */
+    private long since(long sample) {
+        for (long[] a : arrivals)
+            if (a[0] >= sample) return Math.max(0, nanos.getAsLong() - a[1]);
+        return -1;
     }
 
     private void event(ListenEvent event) {
@@ -340,6 +371,55 @@ public final class StreamDriver {
                     f.endOfSpeech());
         }
         handler.event(event);
+        if (state != State.ENDED) heard(event);   // after the event, which a protocol may have ended the stream on
+    }
+
+    /**
+     * Notes how far into the audio an event is, and whether transcription is behind: an event about audio that came
+     * {@link #BEHIND} ago or more, or none for that long while speech is under way ({@link #checkBehind}).
+     */
+    private void heard(ListenEvent event) {
+        double at = switch (event) {
+            case ListenEvent.SpeechStarted s -> { inSpeech = true; yield s.at(); }
+            case ListenEvent.SpeechEnded e -> { inSpeech = false; yield e.at(); }
+            case ListenEvent.Partial p -> p.end();
+            case ListenEvent.Final f -> f.end();
+            case ListenEvent.Failed f -> Double.NaN;
+        };
+        if (Double.isNaN(at)) return;
+        long sample = Math.round(at * sampleRate);
+        if (sample < heardTo) return;   // a final for audio the stream heard already says nothing of how far it is
+        heardTo = sample;
+        judge(since(sample));
+    }
+
+    /**
+     * Whether transcription is behind with nothing heard: while speech is under way, the engine reads every 400 ms of
+     * audio, so audio that came {@link #BEHIND} ago with no event since is audio it hasn't read. Called each second.
+     */
+    void checkBehind() {
+        if (state == State.LISTENING && inSpeech) judge(since(heardTo + 1));
+    }
+
+    /** Tells the protocol, and the log, when transcription falls {@code lag} nanoseconds behind, and when it catches up. */
+    private void judge(long lag) {
+        if (lag < 0) return;
+        double seconds = lag / 1e9;
+        if (behind) mostBehind = Math.max(mostBehind, seconds);
+        if (!behind && lag >= BEHIND.toNanos()) {
+            behind = true;
+            fellBehind++;
+            mostBehind = Math.max(mostBehind, seconds);
+            log.log(System.Logger.Level.WARNING, String.format(Locale.ROOT,
+                    "%s %s: transcription is %.1f s behind the audio; the model may be short of its GPU or CPU",
+                    statsName, model, seconds));
+            handler.behind(Math.round(seconds * 10) / 10.0);
+        } else if (behind && lag < CAUGHT_UP.toNanos()) {
+            behind = false;
+            log.log(System.Logger.Level.INFO, String.format(Locale.ROOT, "%s %s: transcription caught up with the audio",
+                    statsName, model));
+            handler.caughtUp();
+        }
     }
 
     /**
@@ -387,6 +467,9 @@ public final class StreamDriver {
         double unfinished = heard - finalEnd;
         if (!how.asked() && unfinished >= UNFINISHED_MIN_SECONDS)
             summary += String.format(Locale.ROOT, ", with the last %.1f s of audio not yet in a final", unfinished);
+        if (fellBehind > 0)
+            summary += String.format(Locale.ROOT, "; transcription fell behind the audio %d time%s, by up to %.1f s",
+                    fellBehind, fellBehind == 1 ? "" : "s", mostBehind);
         stats.log(summary);
     }
 

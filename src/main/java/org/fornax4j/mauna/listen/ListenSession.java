@@ -156,7 +156,11 @@ public final class ListenSession implements Protocol {
     public void open() {
         ListenParams common = params.common();
         driver.open(new ListenOptions(common.sampleRate(), common.languageFor(model), common.keyterms(),
-                params.endpointingMs(), params.interim()), this::event);
+                params.endpointingMs(), params.interim()), new StreamDriver.Handler() {
+                    @Override public void event(ListenEvent e) { ListenSession.this.event(e); }
+                    @Override public void behind(double seconds) { fallingBehind(seconds); }
+                    @Override public void caughtUp() { lagEvent("CaughtUp", null); }
+                });
     }
 
     /** A binary message: audio. An empty one ends the stream, as {@code CloseStream} does. */
@@ -296,6 +300,23 @@ public final class ListenSession implements Protocol {
         if (text.isBlank()) return;
         lastWordEnd = Math.max(lastWordEnd, end);
         wordsSinceUtteranceEnd = true;
+    }
+
+    /** {@code FallingBehind}, if the client asked for lag events: how far behind, and words a client may show. */
+    private void fallingBehind(double seconds) {
+        lagEvent("FallingBehind", m -> {
+            m.put("behind_seconds", seconds);
+            m.put("message", "Transcription is falling behind the audio: the server is busy, so words will come late.");
+        });
+    }
+
+    /** One of Mauna's own lag events, sent only to a client that asked for them ({@code lag_events=true}). */
+    private void lagEvent(String type, java.util.function.Consumer<ObjectNode> fields) {
+        if (!params.lagEvents()) return;
+        ObjectNode m = Reply.JSON.createObjectNode();
+        m.put("type", type);
+        if (fields != null) fields.accept(m);
+        sink.text(Reply.JSON.writeValueAsString(m));
     }
 
     private void utteranceEndIfDue() {
