@@ -66,7 +66,7 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
             throw new IllegalArgumentException("maxSocketsMaster must be 0 or more, not " + maxSocketsMaster);
         if (pronunciations == null) pronunciations = Pronunciations.DEFAULT;
         if (workingSounds == null) workingSounds = WorkingSounds.DEFAULT;
-        if (speakSpeed != 0 && !(speakSpeed >= SpeakParams.MIN_SPEED && speakSpeed <= SpeakParams.MAX_SPEED))
+        if (speakSpeed != 0 && !SpeakParams.speedInRange(speakSpeed))
             throw new IllegalArgumentException("speakSpeed must be " + SpeakParams.MIN_SPEED + " to "
                     + SpeakParams.MAX_SPEED + ", or 0 for the model's own pace, not " + speakSpeed);
         // Browsers send an origin's scheme and host in lower case.
@@ -171,8 +171,8 @@ public record MaunaConfig(String host, int port, String masterKey, String listen
         String set = value(env, "MAUNA_SPEAK_SPEED");
         if (set == null) return 0;
         try {
-            double speed = Numbers.decimal(set.strip());
-            if (speed >= SpeakParams.MIN_SPEED && speed <= SpeakParams.MAX_SPEED) return (float) speed;
+            float speed = (float) Numbers.decimal(set.strip());   // as speed= reads it, so both take the same
+            if (SpeakParams.speedInRange(speed)) return speed;
         } catch (NumberFormatException e) {
             // refused below, as one out of range is
         }

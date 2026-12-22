@@ -133,6 +133,10 @@ class MaunaConfigTest {
         assertEquals(0.7f, MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_SPEED", "0.7")).speakSpeed());
         assertEquals(1.5f, MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_SPEED", "1.5")).speakSpeed());
         assertEquals(0f, MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_SPEED", " ")).speakSpeed());
+        // what speed= takes, read as a float, the setting takes too
+        assertEquals(1.5f, MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_SPEED", "1.500000001")).speakSpeed());
+        assertEquals(1.5f, org.fornax4j.mauna.speak.SpeakParams.of(Map.of("speed", java.util.List.of("1.500000001")))
+                .speed());
         for (String bad : java.util.List.of("0.69", "1.51", "0", "fast", "NaN")) {
             IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                     () -> MaunaConfig.fromEnvironment(Map.of("MAUNA_SPEAK_SPEED", bad)), bad);
