@@ -348,7 +348,7 @@ public final class RealtimeSession implements Protocol {
                     driver.lag("final_lag", f.end());
                 String text = f.transcript().text().strip();
                 if (!text.isEmpty()) finals.add(text);
-                settle(join(finals, ""));
+                settle(join(finals, ""), !text.isEmpty());
                 // An end of speech with no speech heard for this item and no text ends speech a commit took already:
                 // no item of its own.
                 if (f.endOfSpeech() && config.vad() && (speaking || !finals.isEmpty())) {
@@ -375,13 +375,18 @@ public final class RealtimeSession implements Protocol {
      * Takes the item's finals so far, which no later event changes. If they rewrite what the deltas stand for, the
      * deltas can't take it back: the words of {@code finals} past as many as the deltas stand for go out, and later
      * deltas extend {@code finals}, so they go on rather than wait for a hypothesis that starts with words no longer
-     * heard. Words sent that an earlier final dropped, as a hum's, stand for none of the finals' words.
+     * heard. Words sent that an earlier final dropped, as a hum's, stand for none of the finals' words. A final with
+     * words that is only the start of what the deltas stand for, as when the model's window fills part way through a
+     * partial, changes nothing: the rest is heard again after it, and starts where the deltas stand already.
+     *
+     * @param added whether this final had words of its own; one sent empty drops what its partials sent
      */
-    private void settle(String finals) {
+    private void settle(String finals, boolean added) {
         if (finals.startsWith(heard)) {
             extend(finals);
             return;
         }
+        if (added && heard.startsWith(finals)) return;
         String[] words = words(finals);
         int had = words(heard).length;
         heard = finals;

@@ -578,6 +578,19 @@ class RealtimeSessionTest {
     }
 
     @Test
+    void aFinalThatCutsTheWindowShortOfThePartialsSendsNoWordTwice() {
+        RealtimeSession s = open();
+        s.text(MANUAL);
+        s.text(append(2.0));
+        sink.messages.clear();
+        stream().emit(new ListenEvent.Partial("the cat sat on the", 0, 0.9));
+        // the window fills: its final holds the words it committed, the rest heard again after it
+        stream().emit(fin("the cat sat", 0, 0.6, false));
+        stream().emit(new ListenEvent.Partial("on the mat", 0.6, 1.2));
+        assertEquals(List.of("the cat sat on the", " mat"), deltas());
+    }
+
+    @Test
     void aFinalPartWayThroughAnItemSendsTheWordsItAddsPastTheDeltas() {
         RealtimeSession s = open();
         s.text(MANUAL);
