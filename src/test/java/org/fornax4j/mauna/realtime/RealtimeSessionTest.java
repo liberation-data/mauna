@@ -1091,4 +1091,17 @@ class RealtimeSessionTest {
         assertEquals("caller_done", sink.last().get("reason").asString());
         assertEquals(1000, sink.closeCode);
     }
+
+    @Test
+    void aRealtimeSocketLeavesItsConversationAsItEnds() {
+        Conversations conversations = new Conversations();
+        Principal caller = new Principal("k1", Set.of(Scope.LISTEN), "k1");
+        RealtimeSession s = new RealtimeSession(engines, "whisper", sink, stats, clockNanos::get, Runnable::run, meter,
+                idleClock);
+        s.join(conversations, caller, "c1");
+        s.open();
+        assertEquals(1, conversations.size());
+        s.closed();
+        assertEquals(0, conversations.size());
+    }
 }

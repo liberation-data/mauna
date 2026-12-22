@@ -18,9 +18,11 @@ import org.fornax4j.mauna.auth.Principal;
  * {@code conversation}, a socket joins nothing and works as before.
  *
  * <p>A conversation is its owner's and its id's: the same id under two keys is two conversations, so one caller can
- * neither cancel nor end another's. A per-user key and the tokens it mints are one owner; so is the master key, and
- * anyone on a keyless Mauna. A conversation has any number of sockets of either kind: a client that reconnects its
- * listen socket joins again before its old one has gone, and each is told.
+ * neither cancel nor end another's. A per-user key and the tokens it mints are one owner; so are the master key and
+ * its tokens, and anyone on a keyless Mauna. A key's tokens carry nothing to tell their holders apart by, so an app
+ * that hands them to several callers keeps their conversations apart by ids none of them can guess. A conversation has
+ * any number of sockets of either kind: a client that reconnects its listen socket joins again before its old one has
+ * gone, and each is told.
  *
  * <p>Safe from any thread. What a seat is told runs on the thread of the socket that told it, outside any lock: a
  * session's callbacks post onto its own queue.
@@ -42,14 +44,15 @@ public final class Conversations {
     }
 
     /**
-     * A socket's {@code conversation}, from its query: null if it named none.
+     * A socket's {@code conversation}, from its query: null if it named none, or left it empty, as any empty parameter
+     * is taken as not asked.
      *
      * @throws IllegalArgumentException for an id that isn't 1 to 128 letters, digits, {@code .}, {@code _}, {@code :}
      *                                  or {@code -}: refused with a 400 before the socket opens
      */
     public static String id(Map<String, List<String>> query) {
         List<String> values = query.get("conversation");
-        if (values == null || values.isEmpty()) return null;
+        if (values == null || values.isEmpty() || values.get(0).isBlank()) return null;
         String id = values.get(0);
         if (!ID.matcher(id).matches())
             throw new IllegalArgumentException("conversation must be 1 to 128 letters, digits, '.', '_', ':' or '-'");
@@ -82,13 +85,14 @@ public final class Conversations {
         return seat;
     }
 
-    /** Whose a conversation is: the per-user key, which its tokens share, or the name of a caller with none. */
-    private static String owner(Principal caller) {
-        return caller.keyId() != null ? "key " + caller.keyId() : "name " + caller.name();
-    }
+    /**
+     * Whose a conversation is: whose sockets count together against the socket limit ({@link SocketLimit#holder}), the
+     * per-user key, which its tokens share, or the name of a caller with none.
+     */
+    private static String owner(Principal caller) { return SocketLimit.holder(caller.keyId(), caller.name()); }
 
-    /** How many conversations have a socket in them: for tests. */
-    synchronized int size() { return conversations.size(); }
+    /** How many conversations have a socket in them: for tests, which check a socket leaves its own as it ends. */
+    public synchronized int size() { return conversations.size(); }
 
     /** The others of the conversation to tell, copied under the lock, told outside it. */
     private synchronized List<Seat> others(Key key, boolean speakers) {

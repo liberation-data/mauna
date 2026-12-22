@@ -435,4 +435,25 @@ class EndAfterSpeechTest {
         timers.fire();
         assertEquals(List.of(), ended, "and isn't told of this one's end");
     }
+
+    @Test
+    void aSocketLeavesItsConversationHoweverItEnds() {
+        SpeakSession gone = open();
+        gone.join(conversations, CALLER, "c1");
+        gone.closed();   // the client went
+        assertEquals(0, conversations.size());
+        SpeakSession failed = open();
+        failed.join(conversations, CALLER, "c1");
+        failed.text(speak("Hello."));
+        failed.text("{\"type\":\"Flush\"}");
+        speech(0).future.completeExceptionally(new EngineException(EngineException.Reason.NO_ROOM, "no room", null));
+        assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
+        assertEquals(0, conversations.size());
+        SpeakSession ended = open();
+        ended.join(conversations, CALLER, "c1");
+        ended.text(END);
+        timers.fire();   // nothing to say: the grace runs out, and the conversation ends
+        assertEquals(SpeakSession.NORMAL, sink.closeCode);
+        assertEquals(0, conversations.size());
+    }
 }

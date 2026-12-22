@@ -410,7 +410,7 @@ class SpeakSocketTest {
         try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), both)) {
             String ws = m.url().replace("http", "ws");
             for (String path : List.of("/v1/speak?conversation=a%20b", "/v1/listen?encoding=linear16&sample_rate=16000"
-                    + "&conversation=", "/v1/realtime?conversation=" + "x".repeat(129))) {
+                    + "&conversation=caf%C3%A9", "/v1/realtime?conversation=" + "x".repeat(129))) {
                 var failed = HTTP.newWebSocketBuilder().buildAsync(URI.create(ws + path), new Heard());
                 var e = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CompletionException.class,
                         failed::join, path);

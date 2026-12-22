@@ -1024,4 +1024,23 @@ class ListenSessionTest {
         speak.ended("caller_done");
         assertEquals(sent, sink.messages.size(), "nothing after the close");
     }
+
+    @Test
+    void aSocketLeavesItsConversationHoweverItEnds() {
+        joined().closed();   // the client went
+        assertEquals(0, conversations.size());
+        joined();   // the stream failed
+        engines.streams().getLast().emit(new ListenEvent.Failed(new IllegalStateException("fell behind")));
+        assertEquals(0, conversations.size());
+        ListenSession idle = joined();
+        clockNanos.addAndGet(ListenSession.IDLE.toNanos());
+        idle.checkIdle();
+        assertEquals(ListenSession.SERVER_ERROR, sink.closeCode);
+        assertEquals(0, conversations.size());
+        Conversations.Seat speak = conversations.speaker(CALLER, "c1", () -> {});
+        joined();
+        speak.ended("caller_done");   // the conversation ended
+        speak.leave();
+        assertEquals(0, conversations.size());
+    }
 }

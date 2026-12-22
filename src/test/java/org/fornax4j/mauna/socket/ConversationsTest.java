@@ -24,8 +24,9 @@ class ConversationsTest {
     @Test
     void anIdIsAWordAnAppMakesUp() {
         assertNull(Conversations.id(Map.of()));
+        assertNull(Conversations.id(Map.of("conversation", List.of(""))), "empty, as any parameter, is not asked");
         assertEquals("call-42:a_b.c", Conversations.id(Map.of("conversation", List.of("call-42:a_b.c"))));
-        for (String bad : List.of("", "a b", "x".repeat(129), "caf\u00e9", "a/b"))
+        for (String bad : List.of("a b", "x".repeat(129), "caf\u00e9", "a/b"))
             assertThrows(IllegalArgumentException.class, () -> Conversations.id(Map.of("conversation", List.of(bad))),
                     bad);
     }
