@@ -606,6 +606,35 @@ class RealtimeSessionTest {
     }
 
     @Test
+    void aFinalAfterOneSentEmptyCountsOnlyTheWordsTheDeltasStandFor() {
+        RealtimeSession s = open();
+        s.text(append(3.0));
+        sink.messages.clear();
+        stream().emit(new ListenEvent.Partial("Thank you.", 0, 0.5));
+        stream().emit(fin("", 0, 0.6, false));
+        stream().emit(new ListenEvent.SpeechStarted(1.0));
+        stream().emit(new ListenEvent.Partial("how are", 1.0, 1.3));
+        stream().emit(new ListenEvent.SpeechEnded(1.6));
+        // the final rewrites the partial too: "Thank you." stands for nothing, so "you" is past what the deltas sent
+        stream().emit(fin("who are you", 1.0, 2.0, true));
+        assertEquals(List.of("Thank you.", " how are", " you"), deltas());
+    }
+
+    @Test
+    void theItemAfterOneAFinalRewroteSendsItsDeltasFromNothing() {
+        RealtimeSession s = open();
+        s.text(MANUAL);
+        s.text(append(2.0));
+        stream().emit(new ListenEvent.Partial("the cat", 0, 0.5));
+        stream().emit(fin("the hat", 0, 0.6, false));
+        s.text(COMMIT);
+        sink.messages.clear();
+        s.text(append(1.0));
+        stream().emit(new ListenEvent.Partial("a dog", 2.0, 2.5));
+        assertEquals(List.of("a dog"), deltas());
+    }
+
+    @Test
     void manualTurnsEndAtACommitWithTheFinalsItsFinishBrings() {
         RealtimeSession s = open();
         s.text(MANUAL);

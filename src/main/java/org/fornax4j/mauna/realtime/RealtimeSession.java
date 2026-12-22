@@ -373,8 +373,9 @@ public final class RealtimeSession implements Protocol {
 
     /**
      * Takes the item's finals so far, which no later event changes. If they rewrite what the deltas stand for, the
-     * deltas can't take it back: the words of {@code finals} past as many as the deltas sent go out, and later deltas
-     * extend {@code finals}, so they go on rather than wait for a hypothesis that starts with words no longer heard.
+     * deltas can't take it back: the words of {@code finals} past as many as the deltas stand for go out, and later
+     * deltas extend {@code finals}, so they go on rather than wait for a hypothesis that starts with words no longer
+     * heard. Words sent that an earlier final dropped, as a hum's, stand for none of the finals' words.
      */
     private void settle(String finals) {
         if (finals.startsWith(heard)) {
@@ -382,7 +383,7 @@ public final class RealtimeSession implements Protocol {
             return;
         }
         String[] words = words(finals);
-        int had = words(sent).length;
+        int had = words(heard).length;
         heard = finals;
         if (words.length > had) delta(" " + String.join(" ", Arrays.copyOfRange(words, had, words.length)));
     }
