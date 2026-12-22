@@ -56,6 +56,7 @@ import org.fornax4j.mauna.data.FolderLock;
 import org.fornax4j.mauna.keys.KeyRoutes;
 import org.fornax4j.mauna.keys.KeyStore;
 import org.fornax4j.mauna.realtime.RealtimeSession;
+import org.fornax4j.mauna.socket.Conversations;
 import org.fornax4j.mauna.socket.Connections;
 import org.fornax4j.mauna.socket.Protocol;
 import org.fornax4j.mauna.socket.RefusalLog;
@@ -381,6 +382,8 @@ public final class Mauna implements AutoCloseable {
         private final KeyRoutes keyRoutes;
         private final Connections connections;
         private final SocketLimit limit;
+        /** The sockets an app joined in conversations ({@code conversation=<id>}). */
+        private final Conversations conversations = new Conversations();
         private final RefusalLog refusals = new RefusalLog();
         private final Usage usage;
         private final WorkingSounds workingSounds;
@@ -720,16 +723,21 @@ public final class Mauna implements AutoCloseable {
         private boolean listenSocket(Request request, Response response, Callback callback, Access caller) {
             StreamParams params;
             String model;
+            String conversation;
             try {
                 params = StreamParams.of(query(request));
+                conversation = Conversations.id(query(request));
                 model = ModelChoice.choose(params.common().model(), listenModel, engines.models(),
                         VoiceModel.Kind.TRANSCRIPTION);
             } catch (RuntimeException e) {
                 return refuse(response, callback, e, "the listen socket");
             }
-            return openSocket(request, response, callback, sink -> new ListenSession(engines, model, params, sink,
-                    InstantSource.system(), stats, System::nanoTime, meter(caller.principal(), "listen")),
-                    "transcription failed", caller, LISTEN_IDLE);
+            return openSocket(request, response, callback, sink -> {
+                ListenSession s = new ListenSession(engines, model, params, sink, InstantSource.system(), stats,
+                        System::nanoTime, meter(caller.principal(), "listen"));
+                if (conversation != null) s.join(conversations, caller.principal(), conversation);
+                return s;
+            }, "transcription failed", caller, LISTEN_IDLE);
         }
 
         /**
@@ -739,29 +747,39 @@ public final class Mauna implements AutoCloseable {
          */
         private boolean realtimeSocket(Request request, Response response, Callback callback, Access caller) {
             String model;
+            String conversation;
             try {
+                conversation = Conversations.id(query(request));
                 model = ModelChoice.choose(null, listenModel, engines.models(), VoiceModel.Kind.TRANSCRIPTION);
             } catch (RuntimeException e) {
                 return refuse(response, callback, e, "the realtime socket");
             }
-            return openSocket(request, response, callback, sink -> new RealtimeSession(engines, model, sink, stats,
-                    System::nanoTime, meter(caller.principal(), "realtime")), "transcription failed", caller,
-                    REALTIME_IDLE);
+            return openSocket(request, response, callback, sink -> {
+                RealtimeSession s = new RealtimeSession(engines, model, sink, stats, System::nanoTime,
+                        meter(caller.principal(), "realtime"));
+                if (conversation != null) s.join(conversations, caller.principal(), conversation);
+                return s;
+            }, "transcription failed", caller, REALTIME_IDLE);
         }
 
         /** {@code GET /v1/speak} as a WebSocket, checked as the listen socket is. */
         private boolean speakSocket(Request request, Response response, Callback callback, Access caller) {
             SpeakParams params;
             ModelChoice.Speaker speaker;
+            String conversation;
             try {
                 params = SpeakParams.of(query(request)).orSpeed(speakSpeed);
+                conversation = Conversations.id(query(request));
                 speaker = ModelChoice.speaker(params.model(), speakModel, speakVoice, engines.models());
             } catch (RuntimeException e) {
                 return refuse(response, callback, e, "the speak socket");
             }
-            return openSocket(request, response, callback, sink -> new SpeakSession(engines, speaker.model(),
-                    speaker.voice(), params, sink, stats, System::nanoTime, meter(caller.principal(), "speak"),
-                    workingSounds, reader), "speech failed", caller, SPEAK_IDLE);
+            return openSocket(request, response, callback, sink -> {
+                SpeakSession s = new SpeakSession(engines, speaker.model(), speaker.voice(), params, sink, stats,
+                        System::nanoTime, meter(caller.principal(), "speak"), workingSounds, reader);
+                if (conversation != null) s.join(conversations, caller.principal(), conversation);
+                return s;
+            }, "speech failed", caller, SPEAK_IDLE);
         }
 
         /** Sends a speech answer: its error, or its audio with its headers. */

@@ -21,6 +21,10 @@
 - `MAUNA_SPEAK_SPEED` sets how fast speech is when a client asks no `speed`, 0.7 to 1.5, as `speed=` takes. Mauna now
   builds on Fornax4j 0.4.7, whose voices all take a speed: Kokoro paces itself, and any other voice is stretched to it,
   keeping its pitch ([#64](https://github.com/liberation-data/mauna/issues/64)).
+- An app can join a conversation's listen socket (or `/v1/realtime`) and speak socket with the same `conversation=<id>`,
+  under the same key. Then the caller's speech cancels a pending `EndAfterSpeech` by itself (`EndCancelled` with the
+  cause `caller_speech`), and the conversation's end sends `ConversationEnded` on the listen socket too and closes it.
+  Sockets without `conversation` work as before ([#56](https://github.com/liberation-data/mauna/issues/56)).
 
 ### Other changes
 

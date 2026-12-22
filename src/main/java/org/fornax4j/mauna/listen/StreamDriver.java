@@ -13,12 +13,16 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import org.fornax4j.mauna.auth.Principal;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.ListenEvent;
 import org.fornax4j.mauna.engine.ListenOptions;
 import org.fornax4j.mauna.engine.Transcript;
 import org.fornax4j.mauna.engine.TranscriptionStream;
 import org.fornax4j.mauna.engine.VoiceEngines;
+import org.fornax4j.mauna.http.Reply;
+import tools.jackson.databind.node.ObjectNode;
+import org.fornax4j.mauna.socket.Conversations;
 import org.fornax4j.mauna.socket.Serial;
 import org.fornax4j.mauna.socket.Sink;
 import org.fornax4j.mauna.stats.Stats;
@@ -96,6 +100,8 @@ public final class StreamDriver {
         public static final Ending FAILED = new Ending("transcription failed", false);
         /** Closed as idle. */
         public static final Ending IDLE = new Ending("closed as idle", false);
+        /** Its conversation ended, on the speak socket joined to it ({@link Conversations}). */
+        public static final Ending CONVERSATION_ENDED = new Ending("ended with its conversation", true);
     }
 
     /** Where the stream is: each event moves it on, or leaves it as it is. */
@@ -144,6 +150,8 @@ public final class StreamDriver {
     private SoundChange sound;
     /** Where the latest final ends, in seconds of the stream: the audio after it had no final yet. */
     private double finalEnd;
+    /** Its place in a conversation ({@link #join}), or null for none. */
+    private Conversations.Seat seat;
 
     /**
      * @param log        where its failures are logged: the protocol's own logger, so a log's settings name the protocol
@@ -327,6 +335,35 @@ public final class StreamDriver {
         }
     }
 
+    /**
+     * Joins the stream to a conversation (mauna#56): the caller's speech it hears cancels a pending end on the
+     * conversation's speak sockets, and the conversation's end sends {@code ConversationEnded} and closes the socket,
+     * 1000. Before {@link #open}; the stream leaves it when it ends.
+     */
+    public void join(Conversations conversations, Principal caller, String id) {
+        seat = conversations.listener(caller, id, reason -> events.post(() -> conversationEnded(reason)));
+    }
+
+    /** The conversation ended, for {@code reason}: the client is told, with the reason, and the socket closes. */
+    private void conversationEnded(String reason) {
+        if (state == State.ENDED) return;
+        ObjectNode m = Reply.JSON.createObjectNode();
+        m.put("type", "ConversationEnded");
+        m.put("reason", reason);
+        sink.text(Reply.JSON.writeValueAsString(m));
+        end(NORMAL, "", Ending.CONVERSATION_ENDED);
+    }
+
+    /** Whether an event is the caller speaking: the start of speech, or words, once stray words are sent empty. */
+    private static boolean callerSpeech(ListenEvent event) {
+        return switch (event) {
+            case ListenEvent.SpeechStarted s -> true;
+            case ListenEvent.Partial p -> !p.text().isBlank();
+            case ListenEvent.Final f -> !f.transcript().text().isBlank();
+            default -> false;
+        };
+    }
+
     private void event(ListenEvent event) {
         if (state == State.ENDED) return;
         if (event instanceof ListenEvent.Failed f) {
@@ -339,6 +376,7 @@ public final class StreamDriver {
             event = new ListenEvent.Final(new Transcript("", f.transcript().language(), List.of()), f.start(), f.end(),
                     f.endOfSpeech());
         }
+        if (seat != null && callerSpeech(event)) seat.heardCaller();
         handler.event(event);
     }
 
@@ -354,6 +392,7 @@ public final class StreamDriver {
     public void end(Integer code, String reason, Ending how) {
         if (state == State.ENDED) return;
         state = State.ENDED;
+        if (seat != null) seat.leave();
         ScheduledFuture<?> checks = idleChecks;
         if (checks != null) checks.cancel(false);
         try {

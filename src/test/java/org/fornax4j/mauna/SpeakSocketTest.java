@@ -400,4 +400,49 @@ class SpeakSocketTest {
         }
         assertEquals(List.of(1.2f, 1.2f, 0.8f), engines.speeds());
     }
+
+    @Test
+    void aConversationsListenAndSpeakSocketsAreJoined() throws Exception {
+        FakeVoiceEngines both = new FakeVoiceEngines(List.of(
+                new VoiceModel("whisper", Set.of(VoiceModel.Kind.TRANSCRIPTION), true),
+                new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)))
+                .speaking(text -> new Audio(new float[2400], 24000));
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), both)) {
+            String ws = m.url().replace("http", "ws");
+            for (String path : List.of("/v1/speak?conversation=a%20b", "/v1/listen?encoding=linear16&sample_rate=16000"
+                    + "&conversation=", "/v1/realtime?conversation=" + "x".repeat(129))) {
+                var failed = HTTP.newWebSocketBuilder().buildAsync(URI.create(ws + path), new Heard());
+                var e = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CompletionException.class,
+                        failed::join, path);
+                assertEquals(400, ((java.net.http.WebSocketHandshakeException) e.getCause()).getResponse()
+                        .statusCode(), path);
+            }
+            Heard listened = new Heard();
+            WebSocket listen = HTTP.newWebSocketBuilder().buildAsync(URI.create(ws
+                    + "/v1/listen?encoding=linear16&sample_rate=16000&vad_events=true&conversation=call-1"), listened)
+                    .join();
+            Heard spoken = new Heard();
+            WebSocket speak = HTTP.newWebSocketBuilder().buildAsync(URI.create(ws + QUERY + "&conversation=call-1"),
+                    spoken).join();
+            assertEquals("Metadata", spoken.next());
+            listen.sendBinary(ByteBuffer.wrap(new byte[3200]), true).join();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (both.streams().isEmpty() && System.nanoTime() < deadline) Thread.sleep(20);
+            // the agent says goodbye with a long grace; the caller speaks in it
+            speak.sendText("{\"type\":\"Speak\",\"text\":\"Goodbye.\"}", true).join();
+            speak.sendText("{\"type\":\"EndAfterSpeech\",\"reason\":\"caller_done\",\"grace_ms\":10000}", true)
+                    .join();
+            assertEquals("audio:4800", spoken.next());
+            assertEquals("Flushed", spoken.next());
+            both.streams().get(0).emit(new org.fornax4j.mauna.engine.ListenEvent.SpeechStarted(0.05));
+            assertEquals("SpeechStarted", listened.next());
+            assertEquals("EndCancelled", spoken.next());
+            // asked again, with no grace: the end comes, and closes the listen socket too
+            speak.sendText("{\"type\":\"EndAfterSpeech\",\"reason\":\"caller_done\",\"grace_ms\":0}", true).join();
+            assertEquals("ConversationEnded", spoken.next());
+            assertEquals("ConversationEnded", listened.next());
+            assertEquals(1000, spoken.closed.get(10, TimeUnit.SECONDS));
+            assertEquals(1000, listened.closed.get(10, TimeUnit.SECONDS));
+        }
+    }
 }

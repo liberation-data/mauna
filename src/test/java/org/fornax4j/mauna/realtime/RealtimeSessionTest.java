@@ -26,6 +26,10 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.fornax4j.mauna.socket.Conversations;
+import org.fornax4j.mauna.auth.Scope;
+import org.fornax4j.mauna.auth.Principal;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.FakeVoiceEngines;
 import org.fornax4j.mauna.engine.FakeVoiceEngines.FakeStream;
@@ -1067,5 +1071,24 @@ class RealtimeSessionTest {
                     }
                     assertEquals(2, items, what);
                 }
+    }
+
+    @Test
+    void aRealtimeSocketJoinsAConversationAsAListenSocketDoes() {
+        Conversations conversations = new Conversations();
+        Principal caller = new Principal("k1", Set.of(Scope.LISTEN, Scope.SPEAK), "k1");
+        AtomicInteger spoke = new AtomicInteger();
+        Conversations.Seat speak = conversations.speaker(caller, "c1", spoke::incrementAndGet);
+        RealtimeSession s = new RealtimeSession(engines, "whisper", sink, stats, clockNanos::get, Runnable::run, meter,
+                idleClock);
+        s.join(conversations, caller, "c1");
+        s.open();
+        s.text(append(1));
+        stream().emit(new ListenEvent.SpeechStarted(0.25));
+        assertEquals(1, spoke.get());
+        speak.ended("caller_done");
+        assertEquals("ConversationEnded", sink.last().get("type").asString());
+        assertEquals("caller_done", sink.last().get("reason").asString());
+        assertEquals(1000, sink.closeCode);
     }
 }

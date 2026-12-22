@@ -26,6 +26,10 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.fornax4j.mauna.socket.Conversations;
+import org.fornax4j.mauna.auth.Scope;
+import org.fornax4j.mauna.auth.Principal;
 import org.junit.jupiter.api.Test;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.FakeVoiceEngines;
@@ -967,5 +971,57 @@ class ListenSessionTest {
         engines.failingToListen(new EngineException(EngineException.Reason.NO_ROOM, "no room", null));
         List<String> summaries = summariesLogged(() -> open(CLIENT));
         assertEquals(List.of("listen.stream whisper: 0.0 s of audio over 0 ms, 0 finals; failed to open"), summaries);
+    }
+
+    private final Conversations conversations = new Conversations();
+    private static final Principal CALLER = new Principal("k1", Set.of(Scope.LISTEN, Scope.SPEAK), "k1");
+
+    /** A listen socket joined to conversation {@code c1}, as its route joins one before it opens. */
+    private ListenSession joined() {
+        ListenSession s = new ListenSession(engines, "whisper", StreamParams.of(CLIENT), sink, CLOCK, stats,
+                clockNanos::get, Runnable::run);
+        s.join(conversations, CALLER, "c1");
+        s.open();
+        return s;
+    }
+
+    @Test
+    void theCallersSpeechTellsTheConversationsSpeakSocketsAndAHumDoesnt() {
+        AtomicInteger spoke = new AtomicInteger();
+        conversations.speaker(CALLER, "c1", spoke::incrementAndGet);
+        ListenSession s = joined();
+        s.binary(seconds(1));
+        stream().emit(hum());   // sent empty, as no speech: not the caller
+        stream().emit(new ListenEvent.Partial(" ", 0.0, 0.5));
+        assertEquals(0, spoke.get());
+        stream().emit(new ListenEvent.SpeechStarted(1.0));
+        assertEquals(1, spoke.get());
+        stream().emit(new ListenEvent.Partial("wait", 1.0, 1.3));
+        stream().emit(new ListenEvent.Final(text("Wait.", 1.0, 1.4), 1.0, 1.4, true));
+        assertEquals(3, spoke.get());
+    }
+
+    @Test
+    void theConversationsEndIsSentAndClosesTheSocket() {
+        Conversations.Seat speak = conversations.speaker(CALLER, "c1", () -> {});
+        ListenSession s = joined();
+        s.binary(seconds(1));
+        speak.ended("caller_done");
+        assertEquals("ConversationEnded", sink.messages.getLast().get("type").asString());
+        assertEquals("caller_done", sink.messages.getLast().get("reason").asString());
+        assertEquals(ListenSession.NORMAL, sink.closeCode);
+        assertEquals(1, engines.streams().size());
+        assertTrue(stream().closed(), "the engine's stream is closed");
+    }
+
+    @Test
+    void aSocketThatEndedIsToldNothingOfTheConversation() {
+        AtomicInteger spoke = new AtomicInteger();
+        Conversations.Seat speak = conversations.speaker(CALLER, "c1", spoke::incrementAndGet);
+        ListenSession s = joined();
+        s.text("{\"type\":\"CloseStream\"}");
+        int sent = sink.messages.size();
+        speak.ended("caller_done");
+        assertEquals(sent, sink.messages.size(), "nothing after the close");
     }
 }
