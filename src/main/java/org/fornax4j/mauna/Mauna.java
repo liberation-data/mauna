@@ -725,8 +725,9 @@ public final class Mauna implements AutoCloseable {
             String model;
             String conversation;
             try {
-                params = StreamParams.of(query(request));
-                conversation = Conversations.id(query(request));
+                Map<String, List<String>> query = query(request);
+                params = StreamParams.of(query);
+                conversation = Conversations.id(query);
                 model = ModelChoice.choose(params.common().model(), listenModel, engines.models(),
                         VoiceModel.Kind.TRANSCRIPTION);
             } catch (RuntimeException e) {
@@ -768,8 +769,9 @@ public final class Mauna implements AutoCloseable {
             ModelChoice.Speaker speaker;
             String conversation;
             try {
-                params = SpeakParams.of(query(request)).orSpeed(speakSpeed);
-                conversation = Conversations.id(query(request));
+                Map<String, List<String>> query = query(request);
+                params = SpeakParams.of(query).orSpeed(speakSpeed);
+                conversation = Conversations.id(query);
                 speaker = ModelChoice.speaker(params.model(), speakModel, speakVoice, engines.models());
             } catch (RuntimeException e) {
                 return refuse(response, callback, e, "the speak socket");

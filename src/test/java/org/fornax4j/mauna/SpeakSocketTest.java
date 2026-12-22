@@ -17,6 +17,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.fornax4j.mauna.engine.Audio;
 import org.fornax4j.mauna.engine.FakeVoiceEngines;
 import org.fornax4j.mauna.engine.Voice;
@@ -443,6 +444,60 @@ class SpeakSocketTest {
             assertEquals("ConversationEnded", listened.next());
             assertEquals(1000, spoken.closed.get(10, TimeUnit.SECONDS));
             assertEquals(1000, listened.closed.get(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @TempDir
+    java.nio.file.Path dir;
+
+    /** A per-user key's secret, made by the master key {@code sekrit}, that may listen and speak. */
+    private static String memberKey(Mauna m) throws Exception {
+        String p = Reply.JSON.readTree(HTTP.send(HttpRequest.newBuilder(URI.create(m.url() + "/v1/projects"))
+                .header("Authorization", "Token sekrit").build(), HttpResponse.BodyHandlers.ofString()).body())
+                .get("projects").get(0).get("project_id").asString();
+        HttpResponse<String> made = HTTP.send(HttpRequest.newBuilder(URI.create(m.url() + "/v1/projects/" + p
+                + "/keys")).header("Authorization", "Token sekrit").header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"comment\":\"a caller\",\"scopes\":[\"member\"]}"))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, made.statusCode(), made.body());
+        return Reply.JSON.readTree(made.body()).get("key").asString();
+    }
+
+    /** The same id under another key, end to end: one caller's speech cancels nothing of another's, nor its end. */
+    @Test
+    void anotherKeysSocketsOfTheSameConversationIdAreNotJoined() throws Exception {
+        FakeVoiceEngines both = new FakeVoiceEngines(List.of(
+                new VoiceModel("whisper", Set.of(VoiceModel.Kind.TRANSCRIPTION), true),
+                new VoiceModel("kokoro", Set.of(VoiceModel.Kind.SPEECH), true)))
+                .speaking(text -> new Audio(new float[2400], 24000));
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, "sekrit", null, Set.of(), null, null, dir),
+                both)) {
+            String ws = m.url().replace("http", "ws");
+            String alice = memberKey(m), mallory = memberKey(m);
+            Heard listened = new Heard();
+            WebSocket listen = HTTP.newWebSocketBuilder().header("Authorization", "Token " + alice).buildAsync(
+                    URI.create(ws + "/v1/listen?encoding=linear16&sample_rate=16000&vad_events=true"
+                            + "&conversation=call-1"), listened).join();
+            Heard spoken = new Heard();
+            WebSocket speak = HTTP.newWebSocketBuilder().header("Authorization", "Token " + mallory).buildAsync(
+                    URI.create(ws + QUERY + "&conversation=call-1"), spoken).join();
+            assertEquals("Metadata", spoken.next());
+            listen.sendBinary(ByteBuffer.wrap(new byte[3200]), true).join();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (both.streams().isEmpty() && System.nanoTime() < deadline) Thread.sleep(20);
+            speak.sendText("{\"type\":\"Speak\",\"text\":\"Goodbye.\"}", true).join();
+            speak.sendText("{\"type\":\"EndAfterSpeech\",\"reason\":\"caller_done\",\"grace_ms\":1000}", true)
+                    .join();
+            assertEquals("audio:4800", spoken.next());
+            assertEquals("Flushed", spoken.next());
+            both.streams().get(0).emit(new org.fornax4j.mauna.engine.ListenEvent.SpeechStarted(0.05));
+            assertEquals("SpeechStarted", listened.next());
+            assertEquals("ConversationEnded", spoken.next(), "alice's caller cancels nothing of mallory's");
+            assertEquals(1000, spoken.closed.get(10, TimeUnit.SECONDS));
+            listen.sendText("{\"type\":\"CloseStream\"}", true).join();
+            assertEquals(1000, listened.closed.get(10, TimeUnit.SECONDS));
+            assertTrue(listened.heard.contains("Metadata") && !listened.heard.contains("ConversationEnded"),
+                    "and mallory's end doesn't end alice's: " + listened.heard);
         }
     }
 }

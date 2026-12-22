@@ -75,7 +75,8 @@ same key, and Mauna does the rest:
 - **The id is your own:** 1 to 128 letters, digits, `.`, `_`, `:` or `-`, such as a random UUID. Anything else is
   refused with a 400 before the socket opens; an empty `conversation=` is taken as none, as any empty parameter is. A
   conversation is the key's: the same id under another key is another conversation, and a key and the tokens it mints
-  share their conversations. So if you hand a key's tokens to several callers, make each id one they can't guess, not
+  share their conversations. Inside a Fornax4j server, its keys all open Mauna as its master key does
+  ([Keys](fornax4j-plugin.md#keys)), so they and their tokens share theirs too, as the master key's do. So if you hand a key's tokens to several callers, make each id one they can't guess, not
   a call number: anyone holding a token from the same key who knows an id can join that conversation, and end it.
 - **Any number of sockets may join,** so a listen socket that reconnects can join again before the old one has gone.
   Sockets without `conversation` work exactly as before, and a socket that closes leaves its conversation.
