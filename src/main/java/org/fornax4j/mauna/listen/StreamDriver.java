@@ -321,7 +321,6 @@ public final class StreamDriver {
         if (state != State.LISTENING && state != State.CLOSING) return false;
         CompletableFuture<Void> f = stream.finish();
         finishing.addLast(nanos.getAsLong());
-        if (endpoint > samples) endpoint = -1;   // the finish settles the turn short of its endpoint, which then has none
         f.whenComplete((ok, failure) -> events.post(() -> {
             finished();
             then.accept(ok, failure);
@@ -332,8 +331,12 @@ public final class StreamDriver {
     /**
      * A finish is done: the engine has read all the audio before it, so the time it took is how far behind it was. Only
      * a stream already behind is judged: one that finishes late has its finals now, and a client is better not told.
+     * A turn whose end came before now ended before the finish, which settled it: an endpoint before the finish had its
+     * final already, and one after it has none, as the engine closes the turn there (its end may come only after the
+     * finish was asked, as the engine reads behind the client).
      */
     private void finished() {
+        endpoint = -1;
         Long asked = finishing.pollFirst();
         if (asked != null && behind && state != State.ENDED) judge(nanos.getAsLong() - asked);
     }

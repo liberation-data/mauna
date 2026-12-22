@@ -1184,4 +1184,22 @@ class ListenSessionTest {
         s.checkIdle();
         assertEquals("FallingBehind", sink.last().get("type").asString());
     }
+
+    @Test
+    void aFinalizeRightAfterSpeechWhoseEndTheEngineGivesAfterItIsntFallingBehind() {
+        // The engine gives the speech's end after the Finalize is asked but before it is done: the finish settles the
+        // turn in its silence, short of the endpoint, so no endpoint final is owed.
+        ListenSession s = open(lagEvents("endpointing", "300"));
+        s.binary(seconds(1));
+        stream().emit(new ListenEvent.SpeechStarted(0.2));
+        stream().emit(new ListenEvent.Partial("hello", 0.2, 0.8));
+        java.util.concurrent.CompletableFuture<Void> finish = new java.util.concurrent.CompletableFuture<>();
+        stream().finishing(() -> finish);
+        s.text("{\"type\":\"Finalize\"}");
+        stream().emit(new ListenEvent.SpeechEnded(0.9));
+        stream().emit(new ListenEvent.Final(text("Hello.", 0.2, 0.9), 0.2, 1.0, false));
+        finish.complete(null);
+        realTime(s, 6);
+        assertEquals(0, lagMessages(), sink.types().toString());
+    }
 }
