@@ -978,6 +978,26 @@ class ListenSessionTest {
         return q;
     }
 
+    /** {@link #lagEvents()}, with these parameters too: names and values in turn. */
+    private static Map<String, List<String>> lagEvents(String... nameValues) {
+        Map<String, List<String>> q = lagEvents();
+        for (int i = 0; i < nameValues.length; i += 2) q.put(nameValues[i], List.of(nameValues[i + 1]));
+        return q;
+    }
+
+    /** The client sends {@code seconds} of audio in real time, a second at a time, as the idle checks run. */
+    private void realTime(ListenSession s, int seconds) {
+        for (int i = 0; i < seconds; i++) {
+            advance(1);
+            s.binary(seconds(1));
+            s.checkIdle();
+        }
+    }
+
+    private long lagMessages() {
+        return sink.types().stream().filter(t -> t.equals("FallingBehind") || t.equals("CaughtUp")).count();
+    }
+
     private void advance(double seconds) { clockNanos.addAndGet(Math.round(seconds * 1e9)); }
 
     @Test
@@ -1059,5 +1079,109 @@ class ListenSessionTest {
         assertEquals(1, summaries.size(), summaries.toString());
         assertTrue(summaries.get(0).endsWith("; transcription fell behind the audio 1 time, by up to 5.0 s"),
                 summaries.get(0));
+    }
+
+    @Test
+    void longSpeechWithoutInterimResultsIsntFallingBehind() {
+        // Without interim results the engine reads speech only once it ends: a long sentence has no events in it.
+        ListenSession s = open(lagEvents("interim_results", "false"));
+        s.binary(seconds(0.5));
+        stream().emit(new ListenEvent.SpeechStarted(0.2));
+        realTime(s, 8);
+        stream().emit(new ListenEvent.SpeechEnded(8.4));
+        stream().emit(new ListenEvent.Final(text("A long sentence.", 0.2, 8.4), 0.2, 8.9, true));
+        assertEquals(0, lagMessages(), sink.types().toString());
+    }
+
+    @Test
+    void aLongEndpointingSilenceIsntFallingBehind() {
+        // The turn's final comes once the silence reaches the endpointing time: about audio that came 5 s before.
+        ListenSession s = open(lagEvents("endpointing", "5000"));
+        s.binary(seconds(1));
+        stream().emit(new ListenEvent.SpeechStarted(0.2));
+        stream().emit(new ListenEvent.Partial("hello", 0.2, 1.0));
+        stream().emit(new ListenEvent.SpeechEnded(0.9));
+        realTime(s, 5);
+        stream().emit(new ListenEvent.Final(text("Hello.", 0.2, 0.9), 0.2, 1.1, true));
+        assertEquals(0, lagMessages(), sink.types().toString());
+    }
+
+    @Test
+    void aFinalizesFinalForSpeechLongGoneIsntFallingBehind() {
+        ListenSession s = open(lagEvents("endpointing", "false"));
+        s.binary(seconds(1));
+        stream().emit(new ListenEvent.SpeechStarted(0.2));
+        stream().emit(new ListenEvent.Partial("hello", 0.2, 1.0));
+        stream().emit(new ListenEvent.SpeechEnded(0.9));
+        realTime(s, 6);
+        stream().onFinish(() -> stream().emit(new ListenEvent.Final(text("Hello.", 0.2, 0.9), 0.2, 1.1, false)));
+        s.text("{\"type\":\"Finalize\"}");
+        assertEquals(0, lagMessages(), sink.types().toString());
+    }
+
+    @Test
+    void speechWhoseFinalDoesntComeIsFallingBehind() {
+        // The issue's case: 13 s of speech, no interim results, and the GPU busy: the turn's final never comes.
+        ListenSession s = open(lagEvents("interim_results", "false", "endpointing", "10"));
+        s.binary(seconds(0.5));
+        stream().emit(new ListenEvent.SpeechStarted(0.2));
+        realTime(s, 13);
+        stream().emit(new ListenEvent.SpeechEnded(13.2));
+        realTime(s, 2);
+        assertEquals(List.of(), sink.types(), "not yet: the silence that ends the turn came under three seconds ago");
+        realTime(s, 1);
+        assertEquals("FallingBehind", sink.last().get("type").asString());
+        assertEquals(3.0, sink.last().get("behind_seconds").asDouble(), 1e-9);
+        // its final comes at last; the next speech the engine hears at once
+        stream().emit(new ListenEvent.Final(text("Thirteen seconds.", 0.2, 13.2), 0.2, 13.21, true));
+        assertEquals(1, lagMessages());
+        stream().emit(new ListenEvent.SpeechStarted(16.2));
+        assertEquals("CaughtUp", sink.last().get("type").asString());
+    }
+
+    @Test
+    void aCloseStreamTheEngineDoesntFinishIsFallingBehindAndNothingFollowsTheClose() {
+        ListenSession s = open(lagEvents("endpointing", "false"));
+        s.binary(seconds(1));
+        java.util.concurrent.CompletableFuture<Void> finish = new java.util.concurrent.CompletableFuture<>();
+        stream().finishing(() -> finish);
+        s.text("{\"type\":\"CloseStream\"}");
+        for (int i = 0; i < 4; i++) {
+            advance(1);
+            s.checkIdle();
+        }
+        assertEquals(List.of("FallingBehind"), sink.types());
+        finish.complete(null);
+        // its finish came 4 s after it was asked: late, so not caught up, and the stream ends
+        assertEquals(List.of("FallingBehind", "Metadata"), sink.types());
+        assertEquals(ListenSession.NORMAL, sink.closeCode);
+        advance(5);
+        s.checkIdle();
+        assertEquals("Metadata", sink.last().get("type").asString(), "nothing after the close");
+    }
+
+    @Test
+    void eventsInABurstAfterAStallFallBehindOnceThenCatchUp() {
+        ListenSession s = open(lagEvents());
+        s.binary(seconds(0.5));
+        stream().emit(new ListenEvent.SpeechStarted(0.2));
+        realTime(s, 3);   // the audio up to 3.5 s came by 3 s, the last of it just now
+        advance(0.5);
+        stream().emit(new ListenEvent.Partial("one", 0.2, 0.5));   // the stalled engine's backlog, all at once
+        stream().emit(new ListenEvent.Partial("one two", 0.2, 1.5));
+        stream().emit(new ListenEvent.Partial("one two three", 0.2, 3.5));
+        assertEquals(List.of("FallingBehind", "CaughtUp"), sink.types().stream()
+                .filter(t -> t.equals("FallingBehind") || t.equals("CaughtUp")).toList());
+    }
+
+    @Test
+    void aClientSendingFasterThanRealTimeIsBehindOnceTheEngineCantKeepUp() {
+        ListenSession s = open(lagEvents());
+        stream().emit(new ListenEvent.SpeechStarted(0.2));
+        for (int i = 0; i < 10; i++) s.binary(seconds(1));   // ten seconds of audio at once
+        stream().emit(new ListenEvent.Partial("one", 0.2, 1.0));
+        advance(3);
+        s.checkIdle();
+        assertEquals("FallingBehind", sink.last().get("type").asString());
     }
 }

@@ -167,6 +167,14 @@ public final class StreamDriver {
     private long heardTo;
     /** Whether speech is under way: from {@code SpeechStarted} to its {@code SpeechEnded}, the engine reads as it goes. */
     private boolean inSpeech;
+    /** Whether the engine sends Partials, as {@link #open}'s options ask: if not, it reads speech only once it ends. */
+    private boolean interim;
+    /** The silence that ends a turn, as {@link #open}'s options give it; null for none. */
+    private Integer endpointingMs;
+    /** Where the turn's endpoint falls, in samples, once its speech has ended: its final is owed from then; -1 if none. */
+    private long endpoint = -1;
+    /** When each finish not yet done was asked, in nanoseconds, oldest first: the engine owes each its finals. */
+    private final ArrayDeque<Long> finishing = new ArrayDeque<>();
     /** Whether the protocol was told the stream is {@linkplain Handler#behind behind}, and not yet that it caught up. */
     private boolean behind;
     /** How often it fell behind, and the most it was behind, in seconds, for the summary. */
@@ -236,6 +244,8 @@ public final class StreamDriver {
             this.model = model;
             this.sampleRate = options.sampleRate();
             this.handler = Objects.requireNonNull(handler, "handler");
+            this.interim = options.interim();
+            this.endpointingMs = options.endpointingMs();
             if (!keepStrayWords && sampleRate >= 8000) sound = new SoundChange(sampleRate);
             try {
                 stream = engines.listen(model, options, e -> events.post(() -> event(e)));
@@ -310,8 +320,22 @@ public final class StreamDriver {
     public boolean finish(BiConsumer<Void, Throwable> then) {
         if (state != State.LISTENING && state != State.CLOSING) return false;
         CompletableFuture<Void> f = stream.finish();
-        f.whenComplete((ok, failure) -> events.post(() -> then.accept(ok, failure)));
+        finishing.addLast(nanos.getAsLong());
+        if (endpoint > samples) endpoint = -1;   // the finish settles the turn short of its endpoint, which then has none
+        f.whenComplete((ok, failure) -> events.post(() -> {
+            finished();
+            then.accept(ok, failure);
+        }));
         return true;
+    }
+
+    /**
+     * A finish is done: the engine has read all the audio before it, so the time it took is how far behind it was. Only
+     * a stream already behind is judged: one that finishes late has its finals now, and a client is better not told.
+     */
+    private void finished() {
+        Long asked = finishing.pollFirst();
+        if (asked != null && behind && state != State.ENDED) judge(nanos.getAsLong() - asked);
     }
 
     /** No audio after this: the stream is closing ({@link State#CLOSING}), if it listens. Returns whether it did. */
@@ -375,15 +399,31 @@ public final class StreamDriver {
     }
 
     /**
-     * Notes how far into the audio an event is, and whether transcription is behind: an event about audio that came
-     * {@link #BEHIND} ago or more, or none for that long while speech is under way ({@link #checkBehind}).
+     * Notes how far into the audio an event is, and whether transcription is behind: an event that came {@link #BEHIND}
+     * or more after the engine could first have given it, or none for that long after one is owed ({@link #checkBehind}).
+     * A turn's final is owed once the silence reaches its endpoint, not from its end, which comes before that silence;
+     * other finals (a full window, a finish) are about audio read before, so they say nothing of how far it has come.
      */
     private void heard(ListenEvent event) {
         double at = switch (event) {
-            case ListenEvent.SpeechStarted s -> { inSpeech = true; yield s.at(); }
-            case ListenEvent.SpeechEnded e -> { inSpeech = false; yield e.at(); }
+            case ListenEvent.SpeechStarted s -> {
+                inSpeech = true;
+                endpoint = -1;   // the turn goes on: its endpoint is the next silence's
+                yield s.at();
+            }
+            case ListenEvent.SpeechEnded e -> {
+                inSpeech = false;
+                if (endpointingMs != null) endpoint = Math.round((e.at() + endpointingMs / 1000.0) * sampleRate);
+                yield e.at();
+            }
             case ListenEvent.Partial p -> p.end();
-            case ListenEvent.Final f -> f.end();
+            case ListenEvent.Final f when f.endOfSpeech() -> {
+                long due = Math.max(Math.round(f.end() * sampleRate), endpoint);
+                endpoint = -1;
+                judge(since(due));
+                yield Double.NaN;
+            }
+            case ListenEvent.Final f -> Double.NaN;
             case ListenEvent.Failed f -> Double.NaN;
         };
         if (Double.isNaN(at)) return;
@@ -394,11 +434,17 @@ public final class StreamDriver {
     }
 
     /**
-     * Whether transcription is behind with nothing heard: while speech is under way, the engine reads every 400 ms of
-     * audio, so audio that came {@link #BEHIND} ago with no event since is audio it hasn't read. Called each second.
+     * Whether transcription is behind with nothing heard, by what the engine owes: while speech is under way with
+     * interim results, a Partial every 400 ms of audio, so audio that came {@link #BEHIND} ago with no event since is
+     * audio it hasn't read; once speech has ended, the turn's final at its endpoint; and a finish's finals, from when it
+     * was asked. Without interim results it reads nothing until speech ends, so speech alone owes nothing. Called each
+     * second, while the stream is open (a closing one too: its client waits on the finish).
      */
     void checkBehind() {
-        if (state == State.LISTENING && inSpeech) judge(since(heardTo + 1));
+        if (state != State.LISTENING && state != State.CLOSING) return;
+        long lag = inSpeech ? (interim ? since(heardTo + 1) : -1) : endpoint >= 0 ? since(endpoint) : -1;
+        if (!finishing.isEmpty()) lag = Math.max(lag, nanos.getAsLong() - finishing.peekFirst());
+        judge(lag);
     }
 
     /** Tells the protocol, and the log, when transcription falls {@code lag} nanoseconds behind, and when it catches up. */

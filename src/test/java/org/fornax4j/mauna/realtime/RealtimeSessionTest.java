@@ -1068,4 +1068,22 @@ class RealtimeSessionTest {
                     assertEquals(2, items, what);
                 }
     }
+
+    @Test
+    void transcriptionFallingBehindIsLoggedOnlyAsOpenAIsProtocolHasNoEventForIt() {
+        RealtimeSession s = open();
+        s.text(append(0.5));
+        stream().emit(new ListenEvent.SpeechStarted(0.1));
+        stream().emit(new ListenEvent.Partial("half", 0.1, 0.5));
+        sink.messages.clear();
+        List<LogRecord> logged = logged(RealtimeSession.class.getName(), () -> {
+            for (int i = 0; i < 4; i++) {   // the client goes on in real time, the engine says nothing
+                clockNanos.addAndGet(Duration.ofSeconds(1).toNanos());
+                s.text(append(1));
+                s.checkIdle();
+            }
+        });
+        assertEquals(List.of(), sink.types(), "nothing for the client");
+        assertTrue(logged.stream().anyMatch(r -> r.getMessage().contains("3.0 s behind the audio")), logged.toString());
+    }
 }
