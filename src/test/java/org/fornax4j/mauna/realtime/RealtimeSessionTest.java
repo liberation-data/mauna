@@ -1006,6 +1006,12 @@ class RealtimeSessionTest {
     }
 
     @Test
+    void deltasKeepTheTranscriptsSpacingAsItIs() {
+        assertEquals(List.of("one  two", " three\nfour", "completed: one  two three\nfour"), heard(true,
+                par("one  two"), par("one  two three"), "one  two three\nfour"));
+    }
+
+    @Test
     void windowCutsInTextWithNoSpacesSendNoCharacterTwice() {
         // the finals are joined with spaces, which the guesses before them didn't have
         assertEquals(List.of("我们走吧", "了。", "completed: 我们 走 吧了。"), heard(true, par("我们走吧"),

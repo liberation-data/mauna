@@ -54,9 +54,12 @@ public final class RealtimeSession implements Protocol {
     /** The scripts that don't put spaces between words. */
     private static final String UNSPACED =
             "\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsThai}\\p{IsLao}\\p{IsKhmer}\\p{IsMyanmar}";
-    /** A word: a run of anything but spaces, or in an unspaced script one character with its marks. */
+    /**
+     * A word, with the whitespace before it as it is, so the deltas keep the transcript's: a run of anything but
+     * whitespace, or in an unspaced script one character with its marks.
+     */
     private static final Pattern WORD =
-            Pattern.compile(" ?(?:[" + UNSPACED + "]\\p{M}*|[^ " + UNSPACED + "]+)");
+            Pattern.compile("\\s*(?:[" + UNSPACED + "]\\p{M}*|[^\\s" + UNSPACED + "]+)");
 
     private static final System.Logger LOG = System.getLogger(RealtimeSession.class.getName());
 
@@ -428,9 +431,9 @@ public final class RealtimeSession implements Protocol {
         return i;
     }
 
-    /** The words of {@code text}, each with the space before it, if any. */
+    /** The words of {@code text}, each with the whitespace before it, if any. */
     private static List<String> words(String text) {
-        return WORD.matcher(text.strip().replaceAll("\\s+", " ")).results().map(MatchResult::group).toList();
+        return WORD.matcher(text.strip()).results().map(MatchResult::group).toList();
     }
 
     private void delta(String text) {
