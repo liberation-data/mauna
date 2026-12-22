@@ -86,6 +86,14 @@ class CompatTest {
     private static void exec(Path dir, List<String> command, Map<String, String> env) throws Exception {
         // To a file, not a pipe: reading a pipe to its end would wait out a hung script, and the timeout never come.
         Path log = Files.createTempFile("compat", ".log");
+        try {
+            exec(dir, command, env, log);
+        } finally {
+            Files.deleteIfExists(log);   // a script that fails to start leaves no log behind either
+        }
+    }
+
+    private static void exec(Path dir, List<String> command, Map<String, String> env, Path log) throws Exception {
         ProcessBuilder pb = new ProcessBuilder(command).directory(dir.toFile()).redirectErrorStream(true)
                 .redirectOutput(log.toFile());
         // Only what the script is given: never a real key, token or base URL, which the SDKs would read from these.
@@ -98,7 +106,6 @@ class CompatTest {
             p.destroyForcibly().waitFor();
         }
         String out = Files.readString(log, StandardCharsets.UTF_8);
-        Files.delete(log);
         if (!done) throw new IOException(command + " timed out:\n" + out);
         System.out.println(out);
         assertEquals(0, p.exitValue(), command + " failed:\n" + out);
