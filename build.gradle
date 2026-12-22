@@ -3,6 +3,7 @@
 import com.vanniktech.maven.publish.JavaLibrary
 import com.vanniktech.maven.publish.JavadocJar
 import com.vanniktech.maven.publish.SourcesJar
+import java.nio.file.Files
 
 plugins {
     id 'java'
@@ -299,14 +300,18 @@ tasks.withType(Test).configureEach { t ->
     environment 'TMPDIR', tmp.absolutePath   // the SDK scripts compatTest starts
     environment 'NODE_DISABLE_COMPILE_CACHE', '1'   // npm would keep its compile cache in TMPDIR
     def name = t.name   // not t.name in the actions: the configuration cache refuses the task there
+    // java.nio's walk, not Groovy's deleteDir or eachFileRecurse: those follow a symlink a test left, emptying and
+    // listing the folder it points to
     doFirst {
-        tmp.deleteDir()
+        if (tmp.exists())
+            Files.walk(tmp.toPath()).withCloseable { it.sorted(Comparator.reverseOrder()).toList() }
+                    .each { Files.delete(it) }
         tmp.mkdirs()
     }
     doLast {
-        def left = []
-        tmp.eachFileRecurse { left << tmp.toPath().relativize(it.toPath()).toString() }
-        left.removeAll { it ==~ /uv-\p{XDigit}+\.lock/ }   // uv leaves its project lock in TMPDIR, by design
+        def left = Files.walk(tmp.toPath())
+                .withCloseable { s -> s.skip(1).map { tmp.toPath().relativize(it).toString() }.toList() }
+        left = left.findAll { !(it ==~ /uv-\p{XDigit}+\.lock/) }   // uv leaves its project lock in TMPDIR, by design
         if (!left.isEmpty())
             throw new GradleException("${name} left ${left.size()} temp file(s) behind in ${tmp}: "
                     + left.sort().take(20).join(', ') + ". A test cleans up what it makes (@TempDir, try/finally).")
