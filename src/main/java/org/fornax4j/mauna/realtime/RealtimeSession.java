@@ -1,7 +1,5 @@
 package org.fornax4j.mauna.realtime;
 
-import org.fornax4j.mauna.socket.Conversations;
-import org.fornax4j.mauna.auth.Principal;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -17,6 +15,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
+import org.fornax4j.mauna.auth.Principal;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.ListenEvent;
 import org.fornax4j.mauna.engine.ListenOptions;
@@ -24,6 +23,7 @@ import org.fornax4j.mauna.engine.VoiceEngines;
 import org.fornax4j.mauna.engine.VoiceModel;
 import org.fornax4j.mauna.http.Reply;
 import org.fornax4j.mauna.listen.StreamDriver;
+import org.fornax4j.mauna.socket.Conversations;
 import org.fornax4j.mauna.socket.Protocol;
 import org.fornax4j.mauna.socket.Sink;
 import org.fornax4j.mauna.socket.Timers;

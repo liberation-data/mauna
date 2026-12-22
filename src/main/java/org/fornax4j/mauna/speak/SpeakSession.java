@@ -1,7 +1,5 @@
 package org.fornax4j.mauna.speak;
 
-import org.fornax4j.mauna.socket.Conversations;
-import org.fornax4j.mauna.auth.Principal;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.time.Duration;
@@ -22,11 +20,13 @@ import java.util.function.LongSupplier;
 import org.fornax4j.mauna.audio.AudioDecoderUnavailableException;
 import org.fornax4j.mauna.audio.AudioReader;
 import org.fornax4j.mauna.audio.AudioTooLongException;
+import org.fornax4j.mauna.auth.Principal;
 import org.fornax4j.mauna.engine.Audio;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.VoiceEngines;
 import org.fornax4j.mauna.http.Reply;
 import org.fornax4j.mauna.listen.ModelInfo;
+import org.fornax4j.mauna.socket.Conversations;
 import org.fornax4j.mauna.socket.Protocol;
 import org.fornax4j.mauna.socket.Serial;
 import org.fornax4j.mauna.socket.Sink;
