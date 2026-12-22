@@ -591,6 +591,19 @@ class RealtimeSessionTest {
     }
 
     @Test
+    void aFinalThatCutsTheWindowPartWayThroughAWordLetsTheDeltasGoOn() {
+        RealtimeSession s = open();
+        s.text(MANUAL);
+        s.text(append(2.0));
+        sink.messages.clear();
+        stream().emit(new ListenEvent.Partial("the cat sat.", 0, 0.9));
+        // the window fills: its final ends short of the partial's full stop, not at a word's end
+        stream().emit(fin("the cat sat", 0, 0.6, false));
+        stream().emit(new ListenEvent.Partial("on the mat", 0.6, 1.2));
+        assertEquals(List.of("the cat sat.", " on the mat"), deltas());
+    }
+
+    @Test
     void aFinalPartWayThroughAnItemSendsTheWordsItAddsPastTheDeltas() {
         RealtimeSession s = open();
         s.text(MANUAL);

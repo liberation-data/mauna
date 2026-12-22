@@ -376,8 +376,9 @@ public final class RealtimeSession implements Protocol {
      * deltas can't take it back: the words of {@code finals} past as many as the deltas stand for go out, and later
      * deltas extend {@code finals}, so they go on rather than wait for a hypothesis that starts with words no longer
      * heard. Words sent that an earlier final dropped, as a hum's, stand for none of the finals' words. A final with
-     * words that is only the start of what the deltas stand for, as when the model's window fills part way through a
-     * partial, changes nothing: the rest is heard again after it, and starts where the deltas stand already.
+     * words that is only the start of what the deltas stand for, ending at a word's end, as when the model's window
+     * fills part way through a partial, changes nothing: the rest is heard again after it, and starts where the deltas
+     * stand already.
      *
      * @param added whether this final had words of its own; one sent empty drops what its partials sent
      */
@@ -386,7 +387,8 @@ public final class RealtimeSession implements Protocol {
             extend(finals);
             return;
         }
-        if (added && heard.startsWith(finals)) return;
+        // only at a word's end: past one cut mid-word (a full stop the final lacks), later deltas would never extend
+        if (added && heard.startsWith(finals) && heard.charAt(finals.length()) == ' ') return;
         String[] words = words(finals);
         int had = words(heard).length;
         heard = finals;
