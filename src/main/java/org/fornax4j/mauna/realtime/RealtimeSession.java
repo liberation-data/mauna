@@ -13,6 +13,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.ListenEvent;
 import org.fornax4j.mauna.engine.ListenOptions;
@@ -48,6 +50,13 @@ import tools.jackson.databind.node.ObjectNode;
  * event carries the whole transcript, which clients are told to trust.
  */
 public final class RealtimeSession implements Protocol {
+
+    /** The scripts that don't put spaces between words. */
+    private static final String UNSPACED =
+            "\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsThai}\\p{IsLao}\\p{IsKhmer}\\p{IsMyanmar}";
+    /** A word: a run of anything but spaces, or in an unspaced script one character with its marks. */
+    private static final Pattern WORD =
+            Pattern.compile(" ?(?:[" + UNSPACED + "]\\p{M}*|[^ " + UNSPACED + "]+)");
 
     private static final System.Logger LOG = System.getLogger(RealtimeSession.class.getName());
 
@@ -369,9 +378,11 @@ public final class RealtimeSession implements Protocol {
     /** Sends the words of {@code stable} past as many as the deltas stand for; they then stand for {@code stable}. */
     private void advance(List<String> stable) {
         if (stable.size() <= heard.size()) return;
-        String words = String.join(" ", stable.subList(heard.size(), stable.size()));
+        String words = String.join("", stable.subList(heard.size(), stable.size())).stripLeading();
+        // the space before them, if the text has one there; after a final sent empty, one from what was sent for it
+        boolean space = !sent.isEmpty() && (heard.isEmpty() || stable.get(heard.size()).startsWith(" "));
         heard = stable;
-        delta(sent.isEmpty() ? words : " " + words);
+        delta(space ? " " + words : words);
     }
 
     /**
@@ -391,7 +402,7 @@ public final class RealtimeSession implements Protocol {
     private void settle(List<String> f, boolean added) {
         previous = f;
         if (!added) { heard = f; return; }   // sent empty: the words sent since the last final stand for none
-        if (heard.size() > f.size() && heard.subList(0, f.size()).equals(f)) return;   // a cut: the rest heard again
+        if (heard.size() > f.size() && agreeing(heard, f) == f.size()) return;   // a cut: the rest heard again
         if (f.size() <= heard.size()) { heard = f; return; }
         advance(f);
     }
@@ -401,14 +412,24 @@ public final class RealtimeSession implements Protocol {
      * cut off by the end of the audio may be cut off alike twice ("the wea").
      */
     private static List<String> common(List<String> a, List<String> b) {
-        int i = 0;
-        while (i < a.size() && i < b.size() && a.get(i).equals(b.get(i))) i++;
+        int i = agreeing(a, b);
         if (i == a.size() && i == b.size() && i > 0) i--;   // the last word of both: it may be cut off alike in both
         return List.copyOf(b.subList(0, i));
     }
 
+    /**
+     * How many words {@code a} and {@code b} share from the start, whatever space is before each: finals are joined with
+     * spaces that a guess in an unspaced script doesn't have.
+     */
+    private static int agreeing(List<String> a, List<String> b) {
+        int i = 0;
+        while (i < a.size() && i < b.size() && a.get(i).strip().equals(b.get(i).strip())) i++;
+        return i;
+    }
+
+    /** The words of {@code text}, each with the space before it, if any. */
     private static List<String> words(String text) {
-        return text.isBlank() ? List.of() : List.of(text.strip().split("\\s+"));
+        return WORD.matcher(text.strip().replaceAll("\\s+", " ")).results().map(MatchResult::group).toList();
     }
 
     private void delta(String text) {

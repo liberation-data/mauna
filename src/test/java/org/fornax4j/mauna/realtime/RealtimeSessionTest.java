@@ -980,6 +980,22 @@ class RealtimeSessionTest {
     }
 
     @Test
+    void textWithNoSpacesBetweenWordsGoesOutByTheCharacter() {
+        assertEquals(List.of("今天天气", "很", "好。", "completed: 今天天气很好。"), heard(true, par("今天天气"),
+                par("今天天气很"), par("今天天气很好"), "今天天气很好。"));
+        // Thai: a vowel or tone mark stays with its consonant
+        assertEquals(List.of("สวัสดี", "completed: สวัสดี"), heard(true, par("สวัสดี"), par("สวัสดีค"), "สวัสดี"));
+    }
+
+    @Test
+    void windowCutsInTextWithNoSpacesSendNoCharacterTwice() {
+        // the finals are joined with spaces, which the guesses before them didn't have
+        assertEquals(List.of("我们走吧", "了。", "completed: 我们 走 吧了。"), heard(true, par("我们走吧"),
+                par("我们走吧了"), fin("我们", 0, 1, false), par("走吧了"), fin("走", 0, 1, false), par("吧了"),
+                par("吧了"), "吧了。"));
+    }
+
+    @Test
     void aWindowCutOnItsCommittedWordsSendsNoWordTwice() {
         assertEquals(List.of("a b c d", " e", " f g", " h i", "completed: a b c d e f g h i"), heard(true,
                 par("a b c d"), par("a b c d e"), par("a b c d e f"), fin("a b c d", 0, 1, false), par("e f g"),
