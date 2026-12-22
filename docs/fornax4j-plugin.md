@@ -95,10 +95,11 @@ are.
   server's own routes see it, and a revoked one's open sockets are shut then too (close code 1008), as a revoked
   per-user key's are. So are the short-lived tokens it minted (`/v1/auth/grant`): a revoked key's tokens stop
   working, and the sockets they opened are shut, in the same second. (Mauna holds each such token's tie to its key
-  until the token expires, at most 100,000 at once; past that, `/v1/auth/grant` answers 429 until some expire.) Clients send it as they send a Deepgram key
-  (`Authorization: Token <key>`, or a socket's subprotocol). As each is the master key, the server's keys and
-  their tokens share one set of conversations, with `MAUNA_API_KEY`'s: one key's sockets can join another's by its
-  `conversation` id, and end it ([Ending a call](ending-a-call.md#join-your-sockets-and-mauna-cancels-it)).
+  until the token expires, at most 100,000 at once; past that, `/v1/auth/grant` answers 429 until some expire.) Clients
+  send it as they send a Deepgram key (`Authorization: Token <key>`, or a socket's subprotocol). As each is the master
+  key, the server's keys and their tokens share one set of conversations, with `MAUNA_API_KEY`'s: one key's sockets can
+  join another's by its `conversation` id, and end it
+  ([Ending a call](ending-a-call.md#join-your-sockets-and-mauna-cancels-it)).
 - **`MAUNA_API_KEY`**, if set, opens Mauna too, for as long as it runs: revoking the same key from the server's keys
   file shuts nothing it opened.
 - **Per-user keys** in Mauna's data folder, and the short-lived tokens it mints (`/v1/auth/grant`), work as on its own.
