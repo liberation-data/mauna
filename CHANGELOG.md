@@ -18,7 +18,6 @@
   `StartWorking`, takes it back, answered with `EndCancelled`. The speak socket doesn't hear the caller, so an app
   sends `CancelEnd` when its listen socket hears them in the grace window. docs/ending-a-call.md has the details and
   how to give an agent an `end_call` tool ([#47](https://github.com/liberation-data/mauna/issues/47)).
-
 - `MAUNA_SPEAK_SPEED` sets how fast speech is when a client asks no `speed`, 0.7 to 1.5, as `speed=` takes. Mauna now
   builds on Fornax4j 0.4.7, whose voices all take a speed: Kokoro paces itself, and any other voice is stretched to it,
   keeping its pitch ([#64](https://github.com/liberation-data/mauna/issues/64)).
