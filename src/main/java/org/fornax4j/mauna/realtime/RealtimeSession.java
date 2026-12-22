@@ -13,6 +13,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
 import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.ListenEvent;
 import org.fornax4j.mauna.engine.ListenOptions;
@@ -41,11 +43,23 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * <p>Turns are items, each with an id. With turn detection on, the engine's endpointing ends one: its finals so far are
  * the item's transcript. With it off ({@code turn_detection: null}) the client's {@code commit} ends one, by finishing
- * the stream for what it has heard. A delta is sent only for text that extends what the item has sent already: the
- * engine's partials are whole guesses that may rewrite earlier words, and OpenAI's deltas only ever add. The
- * {@code completed} event carries the whole transcript, which clients are told to trust.
+ * the stream for what it has heard. OpenAI's deltas only ever add, but the engine's partials are whole guesses that
+ * may rewrite their last words, so a delta sends only words two partials in a row agree on: those a guess has settled
+ * on. A word waits one partial for it, and the last word of a guess waits for the next, as it may be cut off alike in
+ * both. A final fixes its words for good, so the deltas go on from it (see {@link #settle}). The {@code completed}
+ * event carries the whole transcript, which clients are told to trust.
  */
 public final class RealtimeSession implements Protocol {
+
+    /** The scripts that don't put spaces between words. */
+    private static final String UNSPACED =
+            "\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsThai}\\p{IsLao}\\p{IsKhmer}\\p{IsMyanmar}";
+    /**
+     * A word, with the whitespace before it as it is, so the deltas keep the transcript's: a run of anything but
+     * whitespace, or in an unspaced script one character with its marks.
+     */
+    private static final Pattern WORD =
+            Pattern.compile("\\s*(?:[" + UNSPACED + "]\\p{M}*|[^\\s" + UNSPACED + "]+)");
 
     private static final System.Logger LOG = System.getLogger(RealtimeSession.class.getName());
 
@@ -95,6 +109,13 @@ public final class RealtimeSession implements Protocol {
     private final List<String> finals = new ArrayList<>();
     /** The text its deltas have sent. */
     private String sent = "";
+    /**
+     * The words the item's deltas stand for: what they sent, or the item's finals once a final rewrote or dropped what
+     * they sent. Later deltas send the words past these.
+     */
+    private List<String> heard = List.of();
+    /** The words of the item's last guess: its finals with the last partial's, or its finals alone after a final. */
+    private List<String> previous = List.of();
     /** Whether {@code speech_started} went out for the item, and its {@code speech_stopped} not yet. */
     private boolean speaking;
     private boolean awaitingFirstPartial;
@@ -329,7 +350,10 @@ public final class RealtimeSession implements Protocol {
                     awaitingFirstPartial = false;
                     driver.lag("speech_to_first_partial", speechStartedAt);
                 }
-                extend(join(finals, p.text()));
+                List<String> h = words(join(finals, p.text()));
+                List<String> agreed = common(previous, h);
+                previous = h;
+                advance(agreed);
             }
             case ListenEvent.Final f -> {
                 driver.finalSent(f.end());
@@ -341,7 +365,7 @@ public final class RealtimeSession implements Protocol {
                     driver.lag("final_lag", f.end());
                 String text = f.transcript().text().strip();
                 if (!text.isEmpty()) finals.add(text);
-                extend(join(finals, ""));
+                settle(words(join(finals, "")), !text.isEmpty());
                 // An end of speech with no speech heard for this item and no text ends speech a commit took already:
                 // no item of its own.
                 if (f.endOfSpeech() && config.vad() && (speaking || !finals.isEmpty())) {
@@ -354,15 +378,71 @@ public final class RealtimeSession implements Protocol {
         }
     }
 
-    /** Sends the part of {@code hypothesis} past what the item has sent, if it extends it; never takes text back. */
-    private void extend(String hypothesis) {
-        if (hypothesis.length() <= sent.length() || !hypothesis.startsWith(sent)) return;
+    /** Sends the words of {@code stable} past as many as the deltas stand for; they then stand for {@code stable}. */
+    private void advance(List<String> stable) {
+        if (stable.size() <= heard.size()) return;
+        String words = String.join("", stable.subList(heard.size(), stable.size()));
+        if (words.startsWith(" ")) words = words.substring(1);   // only the space words() keeps: not an ideographic one
+        // the space before them, if the text has one there; after a final sent empty, one from what was sent for it
+        boolean space = !sent.isEmpty() && (heard.isEmpty() || stable.get(heard.size()).startsWith(" "));
+        heard = stable;
+        delta(space ? " " + words : words);
+    }
+
+    /**
+     * Takes the item's finals so far, {@code f}, which no later event changes. The deltas can't take back what they
+     * sent, so they go on from {@code f}, in the first way that fits:
+     * <ul>
+     * <li>a final sent empty (a hum's stray words, #58): what its partials sent stands for none of {@code f};
+     * <li>{@code f} only starts what the deltas stand for, as when the model's window fills part way through a guess:
+     * nothing changes, as the rest is heard again after it;
+     * <li>{@code f} rewrote words the deltas sent and has no more than they stand for: they stand for {@code f}, with
+     * nothing sent, rather than drop a word later;
+     * <li>otherwise its words past the deltas' go out.
+     * </ul>
+     *
+     * @param added whether this final had words of its own
+     */
+    private void settle(List<String> f, boolean added) {
+        previous = f;
+        if (!added) { heard = f; return; }   // sent empty: the words sent since the last final stand for none
+        if (heard.size() > f.size() && agreeing(heard, f) == f.size()) return;   // a cut: the rest heard again
+        if (f.size() <= heard.size()) { heard = f; return; }
+        advance(f);
+    }
+
+    /**
+     * The words two guesses agree on, from the start; never the last word of both, when that is all of each, as a word
+     * cut off by the end of the audio may be cut off alike twice ("the wea").
+     */
+    private static List<String> common(List<String> a, List<String> b) {
+        int i = agreeing(a, b);
+        if (i == a.size() && i == b.size() && i > 0) i--;   // the last word of both: it may be cut off alike in both
+        return List.copyOf(b.subList(0, i));
+    }
+
+    /**
+     * How many words {@code a} and {@code b} share from the start, whatever space is before each: finals are joined with
+     * spaces that a guess in an unspaced script doesn't have.
+     */
+    private static int agreeing(List<String> a, List<String> b) {
+        int i = 0;
+        while (i < a.size() && i < b.size() && a.get(i).strip().equals(b.get(i).strip())) i++;
+        return i;
+    }
+
+    /** The words of {@code text}, each with the whitespace before it, if any. */
+    private static List<String> words(String text) {
+        return WORD.matcher(text.strip()).results().map(MatchResult::group).toList();
+    }
+
+    private void delta(String text) {
         ObjectNode m = event("conversation.item.input_audio_transcription.delta");
         m.put("item_id", itemId);
         m.put("content_index", 0);
-        m.put("delta", hypothesis.substring(sent.length()));
+        m.put("delta", text);
         send(m);
-        sent = hypothesis;
+        sent += text;
     }
 
     /**
@@ -402,6 +482,8 @@ public final class RealtimeSession implements Protocol {
         itemStart = at;
         finals.clear();
         sent = "";
+        heard = List.of();
+        previous = List.of();
         speaking = false;
     }
 

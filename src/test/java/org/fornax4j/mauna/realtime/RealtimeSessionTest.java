@@ -485,22 +485,23 @@ class RealtimeSessionTest {
         stream().emit(new ListenEvent.SpeechEnded(1.4));
         stream().emit(fin("how are you", 1.0, 1.9, true));
         String delta = "conversation.item.input_audio_transcription.delta";
-        assertEquals(List.of("input_audio_buffer.speech_started", delta, delta, delta, delta,
+        assertEquals(List.of("input_audio_buffer.speech_started", delta, delta,
                 "input_audio_buffer.speech_stopped", "input_audio_buffer.committed",
                 "conversation.item.input_audio_transcription.completed"), sink.types());
         String item = sink.messages.get(0).get("item_id").asString();
         assertTrue(item.startsWith("item_"));
         assertEquals(250, sink.messages.get(0).get("audio_start_ms").asLong());
-        assertEquals(List.of("hello wor", "ld", " how are", " you"), sink.of(delta).stream()
+        // a partial alone sends nothing: no second guess agrees with it before its final
+        assertEquals(List.of("hello world", " how are you"), sink.of(delta).stream()
                 .map(m -> m.get("delta").asString()).toList());
         for (JsonNode d : sink.of(delta)) assertEquals(item, d.get("item_id").asString());
-        JsonNode stopped = sink.messages.get(5);
+        JsonNode stopped = sink.messages.get(3);
         assertEquals(1400, stopped.get("audio_end_ms").asLong(), "where the speech stopped, not the silence after");
         assertEquals(item, stopped.get("item_id").asString());
-        JsonNode committed = sink.messages.get(6);
+        JsonNode committed = sink.messages.get(4);
         assertTrue(committed.get("previous_item_id").isNull());
         assertEquals(item, committed.get("item_id").asString());
-        JsonNode completed = sink.messages.get(7);
+        JsonNode completed = sink.messages.get(5);
         assertEquals(item, completed.get("item_id").asString());
         assertEquals(0, completed.get("content_index").asInt());
         assertEquals("hello world how are you", completed.get("transcript").asString());
@@ -539,16 +540,54 @@ class RealtimeSessionTest {
         s.text(append(1.0));
         sink.messages.clear();
         stream().emit(new ListenEvent.Partial("the cat", 0, 0.3));
-        stream().emit(new ListenEvent.Partial("the hat sat", 0, 0.5));   // rewrites "cat": nothing
-        stream().emit(new ListenEvent.Partial("the cat", 0, 0.5));       // no longer: nothing
+        stream().emit(new ListenEvent.Partial("the hat sat", 0, 0.5));   // agrees on "the" only
+        stream().emit(new ListenEvent.Partial("the cat", 0, 0.5));       // "the" sent already: nothing
         stream().emit(new ListenEvent.Partial("the cat sat", 0, 0.6));
         stream().emit(fin("the cat sat on", 0, 0.7, false));
         stream().emit(new ListenEvent.Partial("the", 0.7, 0.8));
         stream().emit(new ListenEvent.Partial("", 0.7, 0.8));
-        assertEquals(List.of("the cat", " sat", " on", " the"), sink.of(
+        assertEquals(List.of("the", " cat", " sat on"), sink.of(
                 "conversation.item.input_audio_transcription.delta").stream().map(m -> m.get("delta").asString())
                 .toList());
         for (JsonNode d : sink.messages) assertEquals(0, d.get("content_index").asInt());
+    }
+
+    @Test
+    void deltasGoOnAfterAFinalPartWayThroughAnItemRewritesTheirWords() {
+        // the 30 s window ends a final before the commit, and the final hears "hat": "on" was sent already
+        assertEquals(List.of("the cat sat on", " on the mat", " today.", "completed: the hat sat on the mat today."),
+                heard(true, par("the cat sat on"), par("the cat sat on the"), fin("the hat sat", 0, 1, false),
+                        par("on the mat"), par("on the mat today"), "on the mat today."));
+    }
+
+    @Test
+    void aFinalPartWayThroughAnItemSendsTheWordsItAddsPastTheDeltas() {
+        assertEquals(List.of("the cat", " sat down", " again", " now.", "completed: the hat sat down again now."),
+                heard(true, par("the cat"), par("the cat sat"), fin("the hat sat down", 0, 1, false), par("again"),
+                        par("again now"), "again now."));
+    }
+
+    @Test
+    void deltasGoOnAfterAFinalSentEmptyPartWayThroughAnItem() {
+        // a hum's "Thank you." as partials, its final sent empty while no speech is under way
+        assertEquals(List.of("Thank", " how are", " you", "completed: how are you"), heard(false, par("Thank you."),
+                par("Thank you."), fin("", 0, 1, false), new ListenEvent.SpeechStarted(1.0), par("how are"),
+                par("how are you"), new ListenEvent.SpeechEnded(1.6), fin("how are you", 1, 2, true)));
+    }
+
+    @Test
+    void aFinalAfterOneSentEmptyCountsOnlyTheWordsTheDeltasStandFor() {
+        // the final rewrites the partial too: "Thank" stands for nothing, so "you" is past what the deltas sent
+        assertEquals(List.of("Thank", " how are", " you", "completed: who are you"), heard(false, par("Thank you."),
+                par("Thank you."), fin("", 0, 1, false), new ListenEvent.SpeechStarted(1.0), par("how are"),
+                par("how are you"), new ListenEvent.SpeechEnded(1.6), fin("who are you", 1, 2, true)));
+    }
+
+    @Test
+    void theItemAfterOneAFinalRewroteSendsItsDeltasFromNothing() {
+        assertEquals(List.of("the cat", " sat", "completed: the hat sat", "a dog", " ran.", "completed: a dog ran."),
+                heard(true, par("the cat"), par("the cat sat"), "the hat sat", par("a dog"), par("a dog ran"),
+                        "a dog ran."));
     }
 
     @Test
@@ -677,6 +716,22 @@ class RealtimeSessionTest {
     }
 
     @Test
+    void theItemAfterAClearSendsItsDeltasFromNothing() {
+        RealtimeSession s = open();
+        s.text(MANUAL);
+        s.text(append(1.0));
+        stream().emit(new ListenEvent.Partial("the cat", 0, 0.4));
+        stream().emit(new ListenEvent.Partial("the cat sat", 0, 0.8));
+        s.text(CLEAR);
+        s.text(append(1.0));
+        sink.messages.clear();
+        stream().emit(new ListenEvent.Partial("a dog", 1.0, 1.4));
+        stream().emit(new ListenEvent.Partial("a dog ran", 1.0, 1.8));
+        assertEquals(List.of("a dog"), sink.of("conversation.item.input_audio_transcription.delta").stream()
+                .map(m -> m.get("delta").asString()).toList());
+    }
+
+    @Test
     void aClearBeforeAnyAudioIsClearedAtOnce() {
         RealtimeSession s = open();
         s.text(CLEAR);
@@ -706,7 +761,8 @@ class RealtimeSessionTest {
     void aStreamThatFailsFailsItsItemThenErrsThenCloses() {
         RealtimeSession s = open();
         s.text(append(0.5));
-        stream().emit(new ListenEvent.Partial("half", 0, 0.3));
+        stream().emit(new ListenEvent.Partial("half", 0, 0.2));
+        stream().emit(new ListenEvent.Partial("half way", 0, 0.3));
         String item = sink.last().get("item_id").asString();
         sink.messages.clear();
         logged(RealtimeSession.class.getName(), () -> stream().emit(new ListenEvent.Failed(
@@ -861,5 +917,155 @@ class RealtimeSessionTest {
             logger.removeHandler(handler);
         }
         return List.copyOf(records);
+    }
+
+    private static ListenEvent.Partial par(String text) { return new ListenEvent.Partial(text, 0, 0.1); }
+
+    /**
+     * The deltas a stream of engine events sends, then {@code completed} and its transcript, on a socket with manual
+     * turns or VAD; a string among the events is a commit whose finish brings that final.
+     */
+    private List<String> heard(boolean manual, Object... events) {
+        RealtimeSession s = open();
+        if (manual) s.text(MANUAL);
+        s.text(append(30.0));
+        sink.messages.clear();
+        for (Object e : events) {
+            FakeStream stream = engines.streams().getLast();   // this socket's: a test may open several
+            if (e instanceof String last) {
+                stream.onFinish(() -> stream.emit(fin(last, 0, 1, false)));
+                s.text(COMMIT);
+                s.text(append(1.0));   // the next item's audio
+            } else stream.emit((ListenEvent) e);
+        }
+        List<String> out = new ArrayList<>();
+        for (JsonNode m : sink.messages) {
+            String type = m.get("type").asString();
+            if (type.endsWith(".delta")) out.add(m.get("delta").asString());
+            if (type.endsWith(".completed")) out.add("completed: " + m.get("transcript").asString());
+        }
+        return out;
+    }
+
+    @Test
+    void aGuessThatChangesItsLastWordsHoldsBackOnlyThoseWords() {
+        assertEquals(List.of("Hello", " there, how are", " you doing", " today?",
+                "completed: Hello there, how are you doing today?"), heard(true, par("Hello there."),
+                par("Hello there, how are"), par("Hello there, how are you doing"),
+                par("Hello there, how are you doing today"), "Hello there, how are you doing today?"));
+        assertEquals(List.of("the cat", " sat on", " the", " mat.", "completed: the cat sat on the mat."),
+                heard(true, par("the cat sad"), par("the cat sat on"), par("the cat sat on the"),
+                        par("the cat sat on the mat"), "the cat sat on the mat."));
+    }
+
+    @Test
+    void wordsAGuessMadeUpAtItsEndAreNeverSent() {
+        assertEquals(List.of("I went to the", " store and bought", " milk.",
+                "completed: I went to the store and bought milk."), heard(true, par("I went to the"),
+                par("I went to the store. Thank you."), par("I went to the store and bought"),
+                par("I went to the store and bought milk"), "I went to the store and bought milk."));
+        assertEquals(List.of("we need", " to go now", " please.", "completed: we need to go now, please."),
+                heard(true, par("we need"), par("we need two"), par("we need to go"), par("we need two go"),
+                        par("we need to go now"), par("we need to go now please"), "we need to go now, please."));
+    }
+
+    @Test
+    void aWordCutOffAlikeTwiceWaitsAndAPauseSendsNothingTwice() {
+        assertEquals(List.of("the", " weather is", " nice.", "completed: the weather is nice."), heard(true,
+                par("the wea"), par("the wea"), par("the weather is"), par("the weather is nice"),
+                "the weather is nice."));
+        assertEquals(List.of("so I", " think", " we should.", "completed: so I think we should."), heard(true,
+                par("so I"), par("so I think"), par("so I think"), par("so I think"), par("so I think we should"),
+                "so I think we should."));
+    }
+
+    @Test
+    void textWithNoSpacesBetweenWordsGoesOutByTheCharacter() {
+        assertEquals(List.of("今天天气", "很", "好。", "completed: 今天天气很好。"), heard(true, par("今天天气"),
+                par("今天天气很"), par("今天天气很好"), "今天天气很好。"));
+        // Thai: a vowel or tone mark stays with its consonant
+        assertEquals(List.of("สวัสดี", "completed: สวัสดี"), heard(true, par("สวัสดี"), par("สวัสดีค"), "สวัสดี"));
+    }
+
+    @Test
+    void wordsInOtherScriptsAmongTextWithNoSpacesKeepTheirSpacing() {
+        // a Latin word inside Chinese is one word, with no space either side
+        assertEquals(List.of("我用", "iPhone", "拍照", "。", "completed: 我用iPhone拍照。"), heard(true, par("我用iPh"),
+                par("我用iPhone"), par("我用iPhone拍照"), par("我用iPhone拍照。"), "我用iPhone拍照。"));
+        // Japanese kanji and kana alike, by the character; Korean puts spaces between words
+        assertEquals(List.of("東京", "に", "行", "きます。", "completed: 東京に行きます。"), heard(true, par("東京"),
+                par("東京に"), par("東京に行"), par("東京に行き"), "東京に行きます。"));
+        assertEquals(List.of("안녕하세요", " 반갑습니다.", "completed: 안녕하세요 반갑습니다."), heard(true,
+                par("안녕하세요 반갑"), par("안녕하세요 반갑습니다."), "안녕하세요 반갑습니다."));
+    }
+
+    @Test
+    void anIdeographicSpaceAtTheStartOfADeltaIsKept() {
+        assertEquals(List.of("你好", "\u3000世", "界", "completed: 你好\u3000世界"), heard(true, par("你好"),
+                par("你好\u3000世"), par("你好\u3000世界"), "你好\u3000世界"));
+    }
+
+    @Test
+    void deltasKeepTheTranscriptsSpacingAsItIs() {
+        assertEquals(List.of("one  two", " three\nfour", "completed: one  two three\nfour"), heard(true,
+                par("one  two"), par("one  two three"), "one  two three\nfour"));
+    }
+
+    @Test
+    void windowCutsInTextWithNoSpacesSendNoCharacterTwice() {
+        // the finals are joined with spaces, which the guesses before them didn't have
+        assertEquals(List.of("我们走吧", "了。", "completed: 我们 走 吧了。"), heard(true, par("我们走吧"),
+                par("我们走吧了"), fin("我们", 0, 1, false), par("走吧了"), fin("走", 0, 1, false), par("吧了"),
+                par("吧了"), "吧了。"));
+    }
+
+    @Test
+    void aWindowCutOnItsCommittedWordsSendsNoWordTwice() {
+        assertEquals(List.of("a b c d", " e", " f g", " h i", "completed: a b c d e f g h i"), heard(true,
+                par("a b c d"), par("a b c d e"), par("a b c d e f"), fin("a b c d", 0, 1, false), par("e f g"),
+                par("e f g h"), "e f g h i"));
+        assertEquals(List.of("the cat sat.", " the dog", " ran", "completed: the cat sat the dog ran"),
+                heard(true, par("the cat sat."), par("the cat sat. The"), fin("the cat sat", 0, 1, false),
+                        par("the dog"), par("the dog ran"), "the dog ran"));
+    }
+
+    @Test
+    void theDeltasOfAnItemThatOnlyGrowsAddUpToItsTranscript() {
+        // Partials growing a code point at a time to the final, each once or twice, then the final, in a manual turn
+        // and with VAD, two items a socket: outside a final changing what was sent, the deltas add up to completed.
+        List<String> texts = List.of("", "   ", "\u3000", "hello", "Hello there, how are you doing today?",
+                "one  two   three", "line one\nline two\n\nthree", "tab\there \t mixed", "今天天气很好。", "你好\u3000世界",
+                "你好 \u3000世界", "a\u3000 b", "x\u2003y \u2003z", "สวัสดีครับ ไปไหนมา", "ລາວ ພາສາ", "ខ្មែរ", "မြန်မာ",
+                "東京に行きます。コーヒーを", "我用iPhone拍照。", "안녕하세요 반갑습니다.", "e\u0301te\u0301 cafe\u0301!",
+                "字\u0301 字", "👍🏽 ok 👨‍👩‍👧 fine 🎉🎉", "𠀋𠀌 is Han", "(quoted) — \"yes\"... ok?!", "mixed 中文 and English, ภาษาไทย too.");
+        for (String text : texts)
+            for (int times = 1; times <= 2; times++)
+                for (boolean manual : new boolean[] {true, false}) {
+                    List<Object> item = new ArrayList<>();
+                    if (!manual) item.add(new ListenEvent.SpeechStarted(0));
+                    for (int i = 0; i < text.length(); ) {
+                        i = text.offsetByCodePoints(i, 1);
+                        for (int t = 0; t < times; t++) item.add(par(text.substring(0, i)));
+                    }
+                    if (manual) item.add(text);
+                    else {
+                        item.add(new ListenEvent.SpeechEnded(0.9));
+                        item.add(fin(text, 0, 1, true));
+                    }
+                    List<Object> events = new ArrayList<>(item);
+                    events.addAll(item);   // a second item, the same: its deltas start from nothing
+                    List<String> out = heard(manual, events.toArray());
+                    String what = (manual ? "manual " : "VAD ") + times + "x " + text + ": " + out;
+                    StringBuilder deltas = new StringBuilder();
+                    int items = 0;
+                    for (String o : out) {
+                        if (!o.startsWith("completed: ")) { deltas.append(o); continue; }
+                        assertEquals(text.strip(), o.substring("completed: ".length()), what);
+                        assertEquals(text.strip(), deltas.toString(), what);
+                        deltas.setLength(0);
+                        items++;
+                    }
+                    assertEquals(2, items, what);
+                }
     }
 }
