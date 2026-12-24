@@ -17,12 +17,14 @@ server says where it binds, and holds it to the server's own request checks.
 Each release is on Maven Central as the `fornax-plugin` classifier of `org.fornax4j:mauna`:
 
 ```
-https://repo1.maven.org/maven2/org/fornax4j/mauna/0.3.0/mauna-0.3.0-fornax-plugin.jar
+https://repo1.maven.org/maven2/org/fornax4j/mauna/0.4.0/mauna-0.4.0-fornax-plugin.jar
 ```
 
 Its entry point is `org.fornax4j.mauna.MaunaPlugin`, named in its
-`META-INF/services/org.fornax4j.api.plugin.ServerPlugin`. It runs in a Fornax4j 0.4.8 server or later, and refuses to start in an older one; for a
-0.4.4 to 0.4.7 server, use Mauna 0.3.0, for 0.4.0 to 0.4.3, Mauna 0.2.0, and for a 0.3 server, Mauna 0.1.0 ([CHANGELOG.md](../CHANGELOG.md)). To build one from source:
+`META-INF/services/org.fornax4j.api.plugin.ServerPlugin`. It runs in a Fornax4j 0.4.8 server or later, which decodes
+compressed uploads for it and says when it refuses a model call, and refuses to start in an older one; for a 0.4.4 to
+0.4.7 server, use Mauna 0.3.0, for a 0.4.0 to 0.4.3 server, Mauna 0.2.0, and for a 0.3 server, Mauna 0.1.0
+([CHANGELOG.md](../CHANGELOG.md)). To build one from source:
 
 ```
 ./gradlew pluginJar     # build/libs/mauna-<version>-fornax-plugin.jar; ./gradlew build makes it too
@@ -42,12 +44,12 @@ libraries and their licences), `META-INF/LICENSE` and the libraries' own licence
 List the plugin in the server's plugins file, with the jar's SHA-256, and start the server with that file:
 
 ```sh
-sha256sum mauna-0.3.0-fornax-plugin.jar      # 3f5a...  mauna-0.3.0-fornax-plugin.jar
+sha256sum mauna-0.4.0-fornax-plugin.jar      # 3f5a...  mauna-0.4.0-fornax-plugin.jar
 fornax server -m whisper-base.en -m kokoro --plugins /etc/fornax/plugins.properties
 ```
 
 ```properties
-plugin.mauna.jar = mauna-0.3.0-fornax-plugin.jar
+plugin.mauna.jar = mauna-0.4.0-fornax-plugin.jar
 plugin.mauna.sha256 = 3f5a...
 # where Mauna listens (default 127.0.0.1:0: loopback, any free port)
 plugin.mauna.listen = 127.0.0.1:54155
@@ -58,7 +60,7 @@ plugin.mauna.MAUNA_SPEAK_VOICE = af_heart
 ```
 
 The server's `GET /health` lists Mauna once it runs, with where it listens:
-`"plugins": [{"name": "mauna", "version": "0.3.0", "url": "http://127.0.0.1:54155/"}]`. Point a Deepgram client at
+`"plugins": [{"name": "mauna", "version": "0.4.0", "url": "http://127.0.0.1:54155/"}]`. Point a Deepgram client at
 that URL. Mauna's own log lines go to the server's log, as `plugin mauna: ...`.
 
 ## Settings
@@ -72,7 +74,7 @@ own (see the [README](../README.md#build-and-run)), read the same way, with the 
 | `MAUNA_LISTEN_MODEL` | The server's model that transcribes for clients that name one of Deepgram's (`nova-3`). |
 | `MAUNA_SPEAK_MODEL` | The server's model that speaks for clients that name no voice. |
 | `MAUNA_SPEAK_VOICE` | The voice it speaks in. |
-| `MAUNA_SPEAK_SPEED` | How fast speech is when a client asks no `speed` (0.7 to 1.5). The server's voices speak it, so a voice other than Kokoro is stretched to it in a Fornax4j 0.4.5 server or later; a 0.4.4 server's VoxCPM2 and LFM3-Audio refuse any speed but 1. |
+| `MAUNA_SPEAK_SPEED` | How fast speech is when a client asks no `speed` (0.7 to 1.5). The server's voices speak it: Kokoro paces itself, and any other voice is stretched to it, keeping its pitch. |
 | `MAUNA_SPEAK_PRONOUNCE` | How to say words a voice would say wrong (`Mauna=Mau-na`, the default), or `none`. |
 | `MAUNA_WORKING_SOUND`, `MAUNA_WORKING_LEVEL`, `MAUNA_WORKING_SOUNDS` | The working sounds a speak socket plays while a voice agent is busy: the default sound (or `off`), their level, and a folder of the server's own ([Working sounds](working-sounds.md)). |
 | `MAUNA_DATA_DIR` | Where Mauna keeps per-user keys and usage. By default the same folder as on its own, found from the server's environment, so the keys made with `mauna keys` work in both. |
