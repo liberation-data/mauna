@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -60,8 +61,14 @@ public final class MaunaPlugin implements ServerPlugin {
 
     @Override
     public void start(PluginContext ctx) throws Exception {
+        start(ctx, MaunaPlugin::serverHas);
+    }
+
+    /** {@link #start}, with whether the server's API has a class asked of {@code hasClass} ({@link #requireServer}). */
+    void start(PluginContext ctx, Predicate<String> hasClass) throws Exception {
         serverLog = ServerLog.install(ctx.log());
         try {
+            requireServer(hasClass);
             MaunaConfig config = config(ctx.config(), ctx.listenAddress(), System.getenv());
             Fornax fornax = ctx.fornax();
             Standalone.warnIfNoModels(fornax);
@@ -74,20 +81,57 @@ public final class MaunaPlugin implements ServerPlugin {
         }
     }
 
+    /** The oldest Fornax4j server this Mauna runs in, and the Maunas that run in older ones. */
+    static final String TOO_OLD = "this Mauna runs in a Fornax4j 0.4.8 server or later, and this server is older: "
+            + "update it, or for 0.4.4 to 0.4.7 run Mauna 0.3.0, for 0.4.0 to 0.4.3 Mauna 0.2.0, "
+            + "and for 0.3 Mauna 0.1.0";
+
+    /** A class Fornax4j 0.4.8 adds to its API, which Mauna uses: a server without it is older. */
+    static final String SINCE_048 = "org.fornax4j.api.RefusedException";
+
+    /**
+     * Refuses a Fornax4j server older than 0.4.8 in Mauna's words, before anything that needs 0.4.8's API is loaded,
+     * which would fail with a bare {@link NoClassDefFoundError}.
+     *
+     * @param hasClass whether the server's API has the named class ({@link #serverHas(String)})
+     * @throws IllegalStateException in a server before 0.4.8, naming the Mauna that runs there
+     */
+    static void requireServer(Predicate<String> hasClass) {
+        if (!hasClass.test(SINCE_048)) {
+            throw new IllegalStateException(TOO_OLD);
+        }
+    }
+
+    /** Whether the server's API, as Mauna's class loader sees it, has the named class: asked without initialising it. */
+    static boolean serverHas(String className) {
+        return serverHas(className, MaunaPlugin.class.getClassLoader());
+    }
+
+    /**
+     * {@link #serverHas(String)}, as {@code loader} sees it. Only a class that isn't there is "no": a
+     * {@link LinkageError} (a damaged jar, say) isn't an older server, so it is thrown, to be recorded and logged as it is.
+     */
+    static boolean serverHas(String className, ClassLoader loader) {
+        try {
+            Class.forName(className, false, loader);
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
+    }
+
     /**
      * The server's audio decoder, for compressed uploads ({@link org.fornax4j.mauna.audio.HostAudio}), asked each time
      * it is needed: a server that can't yet say whether it can decode gives none, and asks again next time. Asked once
      * here too, so a server that can't decode says why in its log as Mauna starts, not at the first upload.
      *
-     * @throws IllegalStateException in a Fornax4j server before 0.4.4, which has no decoder for plugins: Mauna 0.2.0
-     *                               runs there
+     * @throws IllegalStateException in a Fornax4j server before 0.4.4, which has no decoder for plugins ({@link #TOO_OLD})
      */
     static Supplier<Optional<AudioDecoder>> decoder(PluginContext ctx) {
         try {
             ctx.audioDecoder();
         } catch (NoSuchMethodError | NoClassDefFoundError e) {
-            throw new IllegalStateException("this Mauna runs in a Fornax4j 0.4.4 server or later, and this server is "
-                    + "older: update it, or run Mauna 0.2.0 in it", e);
+            throw new IllegalStateException(TOO_OLD, e);
         }
         return ctx::audioDecoder;
     }

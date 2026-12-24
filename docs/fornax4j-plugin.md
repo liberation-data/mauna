@@ -21,8 +21,8 @@ https://repo1.maven.org/maven2/org/fornax4j/mauna/0.3.0/mauna-0.3.0-fornax-plugi
 ```
 
 Its entry point is `org.fornax4j.mauna.MaunaPlugin`, named in its
-`META-INF/services/org.fornax4j.api.plugin.ServerPlugin`. It runs in a Fornax4j 0.4.4 server or later, which decodes compressed uploads for it; for a
-0.4.0 to 0.4.3 server, use Mauna 0.2.0, and for a 0.3 server, Mauna 0.1.0 ([CHANGELOG.md](../CHANGELOG.md)). To build one from source:
+`META-INF/services/org.fornax4j.api.plugin.ServerPlugin`. It runs in a Fornax4j 0.4.8 server or later, and refuses to start in an older one; for a
+0.4.4 to 0.4.7 server, use Mauna 0.3.0, for 0.4.0 to 0.4.3, Mauna 0.2.0, and for a 0.3 server, Mauna 0.1.0 ([CHANGELOG.md](../CHANGELOG.md)). To build one from source:
 
 ```
 ./gradlew pluginJar     # build/libs/mauna-<version>-fornax-plugin.jar; ./gradlew build makes it too
