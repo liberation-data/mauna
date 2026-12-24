@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Docs
+
+- The plugin docs say how to run GGUF chat models beside Mauna in a Fornax4j 0.4.7 or 0.4.8 server, which can't load
+  them once Mauna has listed its models: start it with `-Dfornax.library.path` or `FORNAX_LIBRARY_PATH`, until
+  Fornax4j 0.4.9 ([#79](https://github.com/liberation-data/mauna/issues/79)).
+
 ## 0.4.0
 
 Mauna is built against Fornax4j 0.4.8, and its plugin runs in a Fornax4j 0.4.8 server or later (for 0.4.4 to 0.4.7, use
