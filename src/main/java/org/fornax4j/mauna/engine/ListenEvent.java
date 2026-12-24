@@ -30,8 +30,10 @@ public sealed interface ListenEvent {
     record SpeechEnded(double at) implements ListenEvent {}
 
     /**
-     * The stream failed, and this is its last event: the model failed, or the stream fell too far behind. Its
-     * {@link TranscriptionStream#finish()}es fail too; the stream still wants closing.
+     * The stream failed, and this is its last event: the model failed, the stream fell too far behind, or the server
+     * Mauna runs in refused a decode, which is an {@link EngineException} told by its
+     * {@link EngineException#clientMessage()}. Its {@link TranscriptionStream#finish()}es fail too; the stream still
+     * wants closing.
      */
     record Failed(Throwable error) implements ListenEvent {
         public Failed {

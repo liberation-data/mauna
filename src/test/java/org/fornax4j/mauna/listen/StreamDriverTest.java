@@ -160,6 +160,25 @@ class StreamDriverTest {
         assertEquals(List.of(), handled);
     }
 
+    /**
+     * A stream the server Mauna runs in refuses part-way (mauna#66): closed in Mauna's fixed words, a refusal, decided,
+     * not logged as a failure, and one it couldn't decide on logged as the server's.
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "REFUSED, false, the server refused this request",
+            "UNDECIDED, true, the server couldn't decide on this request just now; try again"})
+    void aStreamTheServerRefusesPartWayClosesInMaunasWordsLoggedOnlyWhenUndecided(EngineException.Reason reason,
+            boolean logged, String message) {
+        StreamDriver d = opened();
+        EngineException refused = new EngineException(reason, "/srv/models/whisper.bin has changed", null);
+        assertEquals(logged ? List.of(refused) : List.of(),
+                thrownLogged(LOG_NAME, () -> stream().emit(new ListenEvent.Failed(refused))));
+        assertEquals(StreamDriver.SERVER_ERROR, sink.code);
+        assertEquals(message, sink.reason);
+        assertEquals(StreamDriver.State.ENDED, d.state());
+    }
+
     @Test
     void aHandlerThatThrowsEndsTheStreamWith1011() {
         StreamDriver d = driver();
