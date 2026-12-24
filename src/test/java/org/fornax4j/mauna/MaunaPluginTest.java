@@ -3,6 +3,7 @@ package org.fornax4j.mauna;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -279,11 +280,40 @@ class MaunaPluginTest {
     void aServerBefore044HasNoDecoderToAskAndIsRefusedSayingWhatRuns() {
         IllegalStateException e = assertThrows(IllegalStateException.class,
                 () -> MaunaPlugin.decoder(decoding(() -> { throw new NoSuchMethodError("audioDecoder"); })));
-        assertTrue(e.getMessage().contains("Fornax4j 0.4.4 server or later") && e.getMessage().contains("Mauna 0.2.0"),
-                e.getMessage());
+        assertEquals(MaunaPlugin.TOO_OLD, e.getMessage());
         assertThrows(IllegalStateException.class, () -> MaunaPlugin.decoder(decoding(() -> {
             throw new NoClassDefFoundError("org/fornax4j/api/plugin/AudioDecoder");
         })));
+    }
+
+    @Test
+    void aServerBefore048IsRefusedAtStartSayingWhichMaunaRunsThere() {
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> MaunaPlugin.requireServer(name -> !name.equals("org.fornax4j.api.RefusedException")));
+        assertTrue(e.getMessage().contains("Fornax4j 0.4.8 server or later")
+                && e.getMessage().contains("for 0.4.4 to 0.4.7 run Mauna 0.3.0")
+                && e.getMessage().contains("before 0.4.4 Mauna 0.2.0"), e.getMessage());
+        MaunaPlugin.requireServer(name -> true);
+    }
+
+    @Test
+    void theServerCheckFindsWhat048AddsAndNotWhatIsMissing() {
+        assertTrue(MaunaPlugin.serverHas(MaunaPlugin.SINCE_048));
+        assertTrue(MaunaPlugin.serverHas(org.fornax4j.api.RefusedException.class.getName()));
+        assertFalse(MaunaPlugin.serverHas("org.fornax4j.api.NoSuchThing"));
+        MaunaPlugin.requireServer(MaunaPlugin::serverHas);
+    }
+
+    @Test
+    void aServerBefore048IsRefusedBeforeAnythingElseIsAsked() {
+        // A context that answers nothing: start must refuse before it asks for the config, the models or the decoder.
+        // The real 0.4.7 check is in a real server (the class is on the test class path here); this asks the order.
+        var plugin = new MaunaPlugin();
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> plugin.start(decoding(() -> { throw new AssertionError("not reached"); }),
+                        name -> false));
+        assertEquals(MaunaPlugin.TOO_OLD, e.getMessage());
+        assertSame(e, plugin.startFailure());
     }
 
     @Test
