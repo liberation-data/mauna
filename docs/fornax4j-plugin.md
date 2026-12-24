@@ -130,8 +130,10 @@ are.
   models the file leaves out, which the server doesn't list to Mauna: to Mauna they aren't there.
 - **GGUF chat models beside Mauna, in a Fornax4j 0.4.7 or 0.4.8 server.** Mauna lists its models as it starts, and
   in those servers that listing, run from the plugin, leaves the server unable to load a llama (GGUF) model for the
-  rest of its run. Until Fornax4j 0.4.9, which fixes it, start the server with `-Dfornax.library.path` (or
-  `FORNAX_LIBRARY_PATH`) set to the full path of the folder of its extracted natives
+  rest of its run. Until Fornax4j 0.4.9, which fixes it, start the server with `FORNAX_LIBRARY_PATH` (or
+  `-Dfornax.library.path`, in `FORNAX_OPTS`) set to the full path of the folder its natives are extracted to: the one
+  holding `libfornax_llama` for its backend, under `~/.cache/fornax` (on macOS, `~/Library/Caches/fornax`). Unset it
+  when you upgrade: Fornax4j doesn't check that the libraries in a folder you name match it
   ([fornax4j#1259](https://github.com/liberation-data/fornax4j/issues/1259),
   [#79](https://github.com/liberation-data/mauna/issues/79)).
 - **The server's own port.** Mauna serves on a listener of its own until Fornax4j lets a plugin add routes to the
