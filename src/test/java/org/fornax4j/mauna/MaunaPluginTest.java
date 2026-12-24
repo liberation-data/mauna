@@ -292,7 +292,8 @@ class MaunaPluginTest {
                 () -> MaunaPlugin.requireServer(name -> !name.equals("org.fornax4j.api.RefusedException")));
         assertTrue(e.getMessage().contains("Fornax4j 0.4.8 server or later")
                 && e.getMessage().contains("for 0.4.4 to 0.4.7 run Mauna 0.3.0")
-                && e.getMessage().contains("before 0.4.4 Mauna 0.2.0"), e.getMessage());
+                && e.getMessage().contains("for 0.4.0 to 0.4.3 Mauna 0.2.0")
+                && e.getMessage().contains("for 0.3 Mauna 0.1.0"), e.getMessage());
         MaunaPlugin.requireServer(name -> true);
     }
 
@@ -302,6 +303,17 @@ class MaunaPluginTest {
         assertTrue(MaunaPlugin.serverHas(org.fornax4j.api.RefusedException.class.getName()));
         assertFalse(MaunaPlugin.serverHas("org.fornax4j.api.NoSuchThing"));
         MaunaPlugin.requireServer(MaunaPlugin::serverHas);
+    }
+
+    @Test
+    void aClassThatFailsToLinkIsNotTakenForAnOlderServer() {
+        var broken = new ClassLoader(null) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) {
+                throw new ClassFormatError(name);
+            }
+        };
+        assertThrows(ClassFormatError.class, () -> MaunaPlugin.serverHas(MaunaPlugin.SINCE_048, broken));
     }
 
     @Test

@@ -83,7 +83,8 @@ public final class MaunaPlugin implements ServerPlugin {
 
     /** The oldest Fornax4j server this Mauna runs in, and the Maunas that run in older ones. */
     static final String TOO_OLD = "this Mauna runs in a Fornax4j 0.4.8 server or later, and this server is older: "
-            + "update it, or for 0.4.4 to 0.4.7 run Mauna 0.3.0, and before 0.4.4 Mauna 0.2.0";
+            + "update it, or for 0.4.4 to 0.4.7 run Mauna 0.3.0, for 0.4.0 to 0.4.3 Mauna 0.2.0, "
+            + "and for 0.3 Mauna 0.1.0";
 
     /** A class Fornax4j 0.4.8 adds to its API, which Mauna uses: a server without it is older. */
     static final String SINCE_048 = "org.fornax4j.api.RefusedException";
@@ -92,7 +93,7 @@ public final class MaunaPlugin implements ServerPlugin {
      * Refuses a Fornax4j server older than 0.4.8 in Mauna's words, before anything that needs 0.4.8's API is loaded,
      * which would fail with a bare {@link NoClassDefFoundError}.
      *
-     * @param hasClass whether the server's API has the named class ({@link #serverHas})
+     * @param hasClass whether the server's API has the named class ({@link #serverHas(String)})
      * @throws IllegalStateException in a server before 0.4.8, naming the Mauna that runs there
      */
     static void requireServer(Predicate<String> hasClass) {
@@ -103,10 +104,18 @@ public final class MaunaPlugin implements ServerPlugin {
 
     /** Whether the server's API, as Mauna's class loader sees it, has the named class: asked without loading it. */
     static boolean serverHas(String className) {
+        return serverHas(className, MaunaPlugin.class.getClassLoader());
+    }
+
+    /**
+     * {@link #serverHas(String)}, as {@code loader} sees it. Only a class that isn't there is "no": a
+     * {@link LinkageError} (a damaged jar, say) isn't an older server, so it is thrown, to be recorded and logged as it is.
+     */
+    static boolean serverHas(String className, ClassLoader loader) {
         try {
-            Class.forName(className, false, MaunaPlugin.class.getClassLoader());
+            Class.forName(className, false, loader);
             return true;
-        } catch (ClassNotFoundException | LinkageError e) {
+        } catch (ClassNotFoundException e) {
             return false;
         }
     }

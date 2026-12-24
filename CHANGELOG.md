@@ -55,7 +55,7 @@
   calls, as 0.4.8 has no way for a plugin's own listener to make them for the request that asked: Mauna answers its
   503 until Fornax4j has one ([#66](https://github.com/liberation-data/mauna/issues/66)).
 - As a plugin in a Fornax4j server older than 0.4.8, Mauna now refuses to start, saying it needs 0.4.8 or later and
-  that Mauna 0.3.0 runs in 0.4.4 to 0.4.7 (and 0.2.0 before that), not with a bare
+  which Mauna runs in an older one (0.3.0 in 0.4.4 to 0.4.7, 0.2.0 in 0.4.0 to 0.4.3, 0.1.0 in 0.3), not with a bare
   `NoClassDefFoundError: org/fornax4j/api/RefusedException` ([#75](https://github.com/liberation-data/mauna/issues/75)).
 
 ### Docs
