@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+Mauna is built against Fornax4j 0.4.8, and its plugin runs in a Fornax4j 0.4.8 server or later (for 0.4.4 to 0.4.7, use
+Mauna 0.3.0). New: working sounds that fill a voice agent's pauses, ending a call from the speak socket, a
+conversation's listen and speak sockets joined, so the caller's speech takes back a pending end, and
+`MAUNA_SPEAK_SPEED`, a default speech speed.
 
 ### New
 
@@ -18,45 +23,49 @@
   `StartWorking`, takes it back, answered with `EndCancelled`. The speak socket doesn't hear the caller, so an app
   sends `CancelEnd` when its listen socket hears them in the grace window. docs/ending-a-call.md has the details and
   how to give an agent an `end_call` tool ([#47](https://github.com/liberation-data/mauna/issues/47)).
-- `MAUNA_SPEAK_SPEED` sets how fast speech is when a client asks no `speed`, 0.7 to 1.5, as `speed=` takes. Mauna now
-  builds on Fornax4j 0.4.7, whose voices all take a speed: Kokoro paces itself, and any other voice is stretched to it,
-  keeping its pitch ([#64](https://github.com/liberation-data/mauna/issues/64)).
+- `MAUNA_SPEAK_SPEED` sets how fast speech is when a client asks no `speed`, 0.7 to 1.5, as `speed=` takes. Fornax4j's
+  voices all take a speed from its 0.4.7: Kokoro paces itself, and any other voice is stretched to it, keeping its
+  pitch ([#64](https://github.com/liberation-data/mauna/issues/64)).
 - An app can join a conversation's listen socket (or `/v1/realtime`) and speak socket with the same `conversation=<id>`,
   under the same key. Then the caller's speech cancels a pending `EndAfterSpeech` by itself (`EndCancelled` with the
   cause `caller_speech`), and the conversation's end sends `ConversationEnded` on the listen socket too and closes it.
   Sockets without `conversation` work as before ([#56](https://github.com/liberation-data/mauna/issues/56)).
 
-### Other changes
+### Behaviour changes
 
+- The plugin runs in a Fornax4j 0.4.8 server or later, as Mauna now builds on 0.4.8, not 0.4.4: it tells a server's
+  refusal of a model call by 0.4.8's `RefusedException`, which an older server doesn't have. In an older 0.4 server it
+  refuses to start, saying which Mauna runs there: 0.3.0 in 0.4.4 to 0.4.7, 0.2.0 in 0.4.0 to 0.4.3, 0.1.0 in 0.3
+  ([#66](https://github.com/liberation-data/mauna/issues/66),
+  [#75](https://github.com/liberation-data/mauna/issues/75)).
+- On a Fornax4j server that loads models only when told to, a request to a model not loaded is now a 409
+  (`MODEL_NOT_LOADED`) naming the model, the memory it needs and how to load it, not a 503 that said only to read the
+  server's log. `GET /v1/models` says whether each model is loaded (`metadata.loaded`)
+  ([#29](https://github.com/liberation-data/mauna/issues/29)).
 - A live stream no longer sends the word or two Whisper writes for a hum, a breath or a click as a final: such a final
   (only sound tags such as `[Music]`, or one or two words over a steady sound, or none heard with a probability of at
   least 0.35 over at least 100 ms) is sent empty, with its times and `speech_final` kept, so a voice agent doesn't
-  answer a word nobody said. With endpointing on, only words a final kept now count toward `UtteranceEnd`. `stray_words=keep` on
-  `/v1/listen` sends them as before. The stream's summary counts them
+  answer a word nobody said. With endpointing on, only words a final kept now count toward `UtteranceEnd`.
+  `stray_words=keep` on `/v1/listen` sends them as before. The stream's summary counts them
   ([#58](https://github.com/liberation-data/mauna/issues/58)).
+- Mauna's sockets no longer take WebSocket compression (`permessage-deflate`) when a client offers it. Node's built-in
+  WebSocket sometimes dropped a compressed message that came with the close, so about one stream in ten closed 1006
+  without its last `Results` and `Metadata` ([#59](https://github.com/liberation-data/mauna/issues/59)).
+- As a plugin in a Fornax4j server that refuses a model call (an access policy's or its allowed-models file's 403, or
+  its 503 where it couldn't decide), Mauna now answers that status in a plain reason, on every route that calls a
+  model and as a socket opens (a socket already open closes with 1011 and the same reason), not a 500 saying its
+  configured model isn't there. A server with a usage recorder or an access policy still refuses Mauna's calls, as
+  0.4.8 has no way for a plugin's own listener to make them for the request that asked: Mauna answers its 503 until
+  Fornax4j has one ([#66](https://github.com/liberation-data/mauna/issues/66)).
+
+### Other changes
+
 - On `/v1/realtime`, deltas no longer stop for the rest of an item when a guess rewrites its last words, or when a
   final part way through it (a long turn's 30 s window, or a hum's final sent empty) rewrites what they sent. A delta
   now sends only the words two guesses in a row agree on, so a word (in Chinese, Japanese, Thai and other scripts with
   no spaces between words, a character) goes out a guess after it is heard, and words a guess makes up at its end and
   the next one drops are never sent. `completed` still has the whole transcript
   ([#60](https://github.com/liberation-data/mauna/issues/60)).
-- Mauna's sockets no longer take WebSocket compression (`permessage-deflate`) when a client offers it. Node's built-in
-  WebSocket sometimes dropped a compressed message that came with the close, so about one stream in ten closed 1006
-  without its last `Results` and `Metadata` ([#59](https://github.com/liberation-data/mauna/issues/59)).
-- `GET /v1/models` says whether each model is loaded (`metadata.loaded`). On a Fornax4j server that loads models only
-  when told to, a request to a model not loaded is now a 409 (`MODEL_NOT_LOADED`) naming the model, the memory it
-  needs and how to load it, not a 503 that said only to read the server's log
-  ([#29](https://github.com/liberation-data/mauna/issues/29)).
-- As a plugin in a Fornax4j server that refuses a model call (an access policy's or its allowed-models file's 403, or
-  its 503 where it couldn't decide), Mauna now answers that status in a plain reason, on every route that calls a
-  model and as a socket opens (a socket already open closes with 1011 and the same reason), not a 500 saying its
-  configured model isn't there. Mauna builds on Fornax4j 0.4.8,
-  whose plugins can tell such a refusal. A server with a usage recorder or an access policy still refuses Mauna's
-  calls, as 0.4.8 has no way for a plugin's own listener to make them for the request that asked: Mauna answers its
-  503 until Fornax4j has one ([#66](https://github.com/liberation-data/mauna/issues/66)).
-- As a plugin in a Fornax4j 0.4 server older than 0.4.8, Mauna now refuses to start, saying it needs 0.4.8 or later and
-  which Mauna runs in an older one (0.3.0 in 0.4.4 to 0.4.7, 0.2.0 in 0.4.0 to 0.4.3, 0.1.0 in 0.3), not with a bare
-  `NoClassDefFoundError: org/fornax4j/api/RefusedException` ([#75](https://github.com/liberation-data/mauna/issues/75)).
 
 ### Docs
 
