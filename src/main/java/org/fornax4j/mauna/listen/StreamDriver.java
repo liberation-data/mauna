@@ -434,9 +434,11 @@ public final class StreamDriver {
      * stuck. A client's message needs no such care: what it throws reaches the socket, which closes.
      */
     private void failed(Throwable t) {
-        log.log(System.Logger.Level.ERROR, "transcription failed", t);
+        EngineException engines = t instanceof EngineException e ? e : null;
+        if (engines == null || engines.serverSide()) log.log(System.Logger.Level.ERROR, "transcription failed", t);
         tell(t);
-        end(SERVER_ERROR, "transcription failed; the server's log says why", Ending.FAILED);
+        end(SERVER_ERROR, engines != null ? engines.clientMessage()
+                : "transcription failed; the server's log says why", Ending.FAILED);
     }
 
     /** Tells the protocol of a failure, once, before the end: what it throws is logged, and the end comes anyway. */

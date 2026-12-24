@@ -976,6 +976,16 @@ class ListenSessionTest {
         assertEquals("the server couldn't decide on this request just now; try again", sink.closeReason);
     }
 
+    /** One the server refuses part-way through: the same 1011 and words as one refused as it opens (mauna#66). */
+    @Test
+    void aStreamTheServerRefusesPartWayClosesWith1011InMaunasWords() {
+        open(CLIENT);
+        engines.streams().getLast().emit(new ListenEvent.Failed(new EngineException(EngineException.Reason.REFUSED,
+                "/srv/models/whisper.bin has changed", null)));
+        assertEquals(StreamDriver.SERVER_ERROR, sink.closeCode);
+        assertEquals("the server refused this request", sink.closeReason);
+    }
+
     @Test
     void aStreamThatFailsToOpenSaysSo() {
         engines.failingToListen(new EngineException(EngineException.Reason.NO_ROOM, "no room", null));

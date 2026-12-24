@@ -783,6 +783,21 @@ class RealtimeSessionTest {
         assertEquals(message, sink.closeReason);
     }
 
+    /** One the server refuses part-way through: the error, then a close in the same words (mauna#66). */
+    @Test
+    void aStreamTheServerRefusesPartWayIsAnErrorThenACloseInMaunasWords() {
+        RealtimeSession s = open();
+        s.text(append(0.5));
+        sink.messages.clear();
+        stream().emit(new ListenEvent.Failed(new EngineException(EngineException.Reason.REFUSED,
+                "/srv/models/whisper.bin has changed", null)));
+        JsonNode e = error(sink.last());
+        assertEquals("invalid_request_error", e.get("type").asString());
+        assertEquals("the server refused this request", e.get("message").asString());
+        assertEquals(StreamDriver.SERVER_ERROR, sink.closeCode);
+        assertEquals("the server refused this request", sink.closeReason);
+    }
+
     @Test
     void aStreamThatFailsFailsItsItemThenErrsThenCloses() {
         RealtimeSession s = open();

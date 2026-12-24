@@ -619,6 +619,25 @@ class FornaxVoiceEnginesTest {
         }
     }
 
+    /** Each decode of a live stream is a call of its own, so the server's gate may refuse one part-way (mauna#66). */
+    @ParameterizedTest
+    @CsvSource({"403, forbidden, REFUSED", "503, server_error, UNDECIDED"})
+    void aRefusalByTheServersGatePartWayThroughAStreamIsMaunasFailed(int status, String code,
+            EngineException.Reason reason) {
+        FakeFornaxTranscriber t = new FakeFornaxTranscriber(Capability.TRANSCRIPTION);
+        List<ListenEvent> events = new CopyOnWriteArrayList<>();
+        try (TranscriptionStream s = listen(listening(t), options(null, List.of(), 500, true), events,
+                new ArrayList<>())) {
+            RefusedException thrown = new RefusedException(status, code, "/srv/models/whisper.bin has changed");
+            t.stream().fail(thrown);
+            assertThrows(ExecutionException.class, () -> s.finish().get(5, TimeUnit.SECONDS));
+            assertEquals(1, events.size());
+            var failed = (EngineException) ((ListenEvent.Failed) events.getFirst()).error();
+            assertEquals(reason, failed.reason());
+            assertSame(thrown, failed.getCause());
+        }
+    }
+
     @Test
     void closingFromTheCallbackReturnsAtOnceAndNothingFollows() {
         FakeFornaxTranscriber t = new FakeFornaxTranscriber(Capability.TRANSCRIPTION);

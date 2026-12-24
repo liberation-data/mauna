@@ -352,7 +352,9 @@ public final class FornaxVoiceEngines implements VoiceEngines {
             case org.fornax4j.api.ListenEvent.Final f ->
                     new ListenEvent.Final(transcript(f.transcription()), f.start(), f.end(), f.endOfSpeech());
             case org.fornax4j.api.ListenEvent.SpeechEnded s -> new ListenEvent.SpeechEnded(s.at());
-            case org.fornax4j.api.ListenEvent.Failed f -> new ListenEvent.Failed(f.error());
+            // A decode the server's gate refuses part-way is told as a call it refuses is.
+            case org.fornax4j.api.ListenEvent.Failed f -> new ListenEvent.Failed(
+                    f.error() instanceof RefusedException r ? gateRefusal(r) : f.error());
         };
     }
 
