@@ -66,7 +66,7 @@ history, as if she had made it, so no price is made up and her first reply doesn
 
 ## Run it
 
-You need JDK 25 (to build Mauna), the `fornax` command (Fornax4j 0.4.0 or later), Node 22.18 or later, and the three
+You need JDK 25 (to build Mauna), the `fornax` command (Fornax4j 0.4.8 or later), Node 22.18 or later, and the three
 models in the Hugging Face cache (`fornax pull whisper-large-v3-turbo`, `fornax pull qwen3-4b`, `fornax pull kokoro`).
 
 **1. Build Mauna's plugin** from this checkout, at the repository's root. The app names its voice by Mauna's own id
