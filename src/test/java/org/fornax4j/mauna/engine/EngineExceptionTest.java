@@ -10,7 +10,7 @@ class EngineExceptionTest {
     private static final String OWN_WORDS = "can't load /srv/models/whisper.bin";
 
     @ParameterizedTest
-    @EnumSource(value = EngineException.Reason.class, names = {"NO_ROOM", "FAILED"})
+    @EnumSource(value = EngineException.Reason.class, names = {"NO_ROOM", "FAILED", "UNDECIDED"})
     void aFailureOnTheServersSideIsToldInAFixedReason(EngineException.Reason reason) {
         EngineException e = new EngineException(reason, OWN_WORDS, null);
         assertEquals(true, e.serverSide());
@@ -45,9 +45,20 @@ class EngineExceptionTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = EngineException.Reason.class, names = {"NO_ROOM", "FAILED"})
+    @EnumSource(value = EngineException.Reason.class, names = {"NO_ROOM", "FAILED", "REFUSED", "UNDECIDED"})
     void aFailureOnTheServersSideIsToldInAFixedReasonWhateverMaunasWords(EngineException.Reason reason) {
         assertEquals(new EngineException(reason, OWN_WORDS, null).clientMessage(),
                 new EngineException(reason, OWN_WORDS, "no model nobody here", null).clientMessage());
+    }
+
+    /**
+     * A refusal by the server Mauna runs in, decided, is no failure of the server's: not logged as one, and told in a
+     * fixed reason, as the gate's words may name a file (mauna#66).
+     */
+    @org.junit.jupiter.api.Test
+    void aRefusalByTheServerIsToldInAFixedReason() {
+        EngineException e = new EngineException(EngineException.Reason.REFUSED, OWN_WORDS, null);
+        assertEquals(false, e.serverSide());
+        assertEquals("the server refused this request", e.clientMessage());
     }
 }

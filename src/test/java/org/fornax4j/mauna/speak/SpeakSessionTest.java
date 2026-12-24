@@ -344,6 +344,28 @@ class SpeakSessionTest {
         assertEquals(1, stats.snapshot().get("stats").get(0).get("failed").asInt());
     }
 
+    /**
+     * The server Mauna runs in refusing a later flush's call, part-way through the socket: closed with 1011 in Mauna's
+     * fixed words, never the gate's, after the speech already sent (mauna#66).
+     */
+    @Test
+    void aFlushTheServerRefusesPartWayClosesTheSocketInMaunasWords() throws Exception {
+        SpeakSession s = open(new Counted());
+        s.text(speak("One."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).chunk(audio(2400));
+        speech(0).done();
+        sink.await(3);
+        s.text(speak("Two."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(1).future.completeExceptionally(new EngineException(EngineException.Reason.REFUSED,
+                "/srv/models/kokoro.onnx isn't the file decided on", null));
+        sink.awaitClose();
+        assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
+        assertEquals("the server refused this request", sink.closeReason);
+        assertEquals(List.of("Metadata", "audio", "Flushed"), sink.kinds());
+    }
+
     @Test
     void aModelNotLoadedClosesTheSocketInMaunasWords() throws Exception {
         SpeakSession s = open(new Counted());

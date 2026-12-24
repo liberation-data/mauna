@@ -144,7 +144,8 @@ class PrerecordedTest {
     void engineFailuresBecomeStatuses() {
         for (var c : List.of(List.of(EngineException.Reason.NO_ROOM, 503), List.of(EngineException.Reason.NOT_LOADED, 409),
                 List.of(EngineException.Reason.FAILED, 500), List.of(EngineException.Reason.BAD_REQUEST, 400),
-                List.of(EngineException.Reason.UNKNOWN_MODEL, 400))) {
+                List.of(EngineException.Reason.UNKNOWN_MODEL, 400), List.of(EngineException.Reason.REFUSED, 403),
+                List.of(EngineException.Reason.UNDECIDED, 503))) {
             FakeVoiceEngines e = engines().transcribing(s -> {
                 throw new EngineException((EngineException.Reason) c.get(0), "no", null);
             });

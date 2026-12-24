@@ -25,7 +25,17 @@ public final class EngineException extends RuntimeException {
         /** The model or the server behind it failed. Not the request's fault. */
         FAILED,
         /** The engines can't do this at all, such as stream on a Fornax4j release without streaming. */
-        UNSUPPORTED
+        UNSUPPORTED,
+        /**
+         * The Fornax4j server Mauna runs in refused the call, decided: its access policy or its allowed-models file.
+         * The same call is refused again.
+         */
+        REFUSED,
+        /**
+         * The Fornax4j server Mauna runs in couldn't decide on the call: its policy failed or was late, or the call
+         * reached its gate bound to no request. The same call may pass once asked again.
+         */
+        UNDECIDED
     }
 
     private static final long serialVersionUID = 1L;
@@ -51,13 +61,14 @@ public final class EngineException extends RuntimeException {
     public Reason reason() { return reason; }
 
     /**
-     * Whether the failure is on the server's side: a model or server that failed, or no room. Its message is written
-     * for the operator and may name files on this machine, so it goes to the log, not the client.
+     * Whether the failure is on the server's side: a model or server that failed, no room, or a server that couldn't
+     * decide on the call. Its message is written for the operator and may name files on this machine, so it goes to
+     * the log, not the client.
      */
     public boolean serverSide() {
         return switch (reason) {
-            case NO_ROOM, FAILED -> true;
-            case UNKNOWN_MODEL, BAD_REQUEST, UNSUPPORTED, NOT_LOADED -> false;
+            case NO_ROOM, FAILED, UNDECIDED -> true;
+            case UNKNOWN_MODEL, BAD_REQUEST, UNSUPPORTED, NOT_LOADED, REFUSED -> false;
         };
     }
 
@@ -70,6 +81,9 @@ public final class EngineException extends RuntimeException {
             case NO_ROOM -> "no room for the model now; try again later";
             case NOT_LOADED -> clientText != null ? clientText : "the model isn't loaded; load it first";
             case FAILED -> "the model failed; the server's log says why";
+            // Fixed words, not the gate's: a refusal's reason may name a file on the server.
+            case REFUSED -> "the server refused this request";
+            case UNDECIDED -> "the server couldn't decide on this request just now; try again";
             case UNKNOWN_MODEL, BAD_REQUEST, UNSUPPORTED -> clientText;
         };
     }

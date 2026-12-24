@@ -47,6 +47,13 @@
   when told to, a request to a model not loaded is now a 409 (`MODEL_NOT_LOADED`) naming the model, the memory it
   needs and how to load it, not a 503 that said only to read the server's log
   ([#29](https://github.com/liberation-data/mauna/issues/29)).
+- As a plugin in a Fornax4j server that refuses a model call (an access policy's or its allowed-models file's 403, or
+  its 503 where it couldn't decide), Mauna now answers that status in a plain reason, on every route that calls a
+  model and as a socket opens (a socket already open closes with 1011 and the same reason), not a 500 saying its
+  configured model isn't there. Mauna builds on Fornax4j 0.4.8,
+  whose plugins can tell such a refusal. A server with a usage recorder or an access policy still refuses Mauna's
+  calls, as 0.4.8 has no way for a plugin's own listener to make them for the request that asked: Mauna answers its
+  503 until Fornax4j has one ([#66](https://github.com/liberation-data/mauna/issues/66)).
 
 ### Docs
 

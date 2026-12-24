@@ -55,6 +55,9 @@ public record Reply(int status, String json) {
             case NOT_LOADED -> error(409, "MODEL_NOT_LOADED", e.clientMessage());
             case FAILED -> error(500, "Internal Server Error", e.clientMessage());
             case UNSUPPORTED -> error(501, "Not Implemented", e.clientMessage());
+            // as the Fornax4j server Mauna runs in answers the same call: its 403, or its 503 where it couldn't decide
+            case REFUSED -> error(403, "FORBIDDEN", e.clientMessage());
+            case UNDECIDED -> error(503, "Service Unavailable", e.clientMessage());
         };
     }
 }

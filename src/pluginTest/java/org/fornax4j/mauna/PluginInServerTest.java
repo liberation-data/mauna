@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.net.ConnectException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -19,6 +20,8 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -31,7 +34,14 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.fornax4j.api.plugin.AccessPolicy;
+import org.fornax4j.api.plugin.Decision;
+import org.fornax4j.api.plugin.Event;
+import org.fornax4j.api.plugin.PluginContext;
+import org.fornax4j.api.plugin.ServerPlugin;
+import org.fornax4j.api.plugin.UsageRecorder;
 import org.fornax4j.server.FornaxServer;
+import org.fornax4j.server.TestEngines;
 
 /**
  * Mauna as a plugin in a real Fornax4j server, loaded from the plugin jar the build makes, pinned by its SHA-256 in a
@@ -321,6 +331,89 @@ class PluginInServerTest {
             String name = bad.substring(0, bad.indexOf(' '));
             assertTrue(e.getMessage().contains(name), e.getMessage());
         }
+    }
+
+    /**
+     * A plugin beside Mauna that only gives the server a usage recorder, or an access policy: so the server binds a
+     * request to each model call, and refuses one bound to none.
+     */
+    private record Beside(String name, UsageRecorder recorder, AccessPolicy policy) implements ServerPlugin {
+        @Override public void start(PluginContext context) {}
+        @Override public void stop() {}
+        @Override public Optional<UsageRecorder> usageRecorder() { return Optional.ofNullable(recorder); }
+        @Override public Optional<AccessPolicy> accessPolicy() { return Optional.ofNullable(policy); }
+    }
+
+    /**
+     * A server on fornax-server's {@link TestEngines}, with kokoro: its own runtime, which a recorder and a policy hold
+     * to (they refuse stand-ins), with Mauna set to speak with kokoro, and {@code beside} given to it.
+     */
+    private FornaxServer.Builder onTestEngines(Beside beside) throws Exception {
+        FornaxServer.Builder b = TestEngines.builder(dir.resolve("hub"), "kokoro").port(0).log(logged::add)
+                .plugins(plugins("MAUNA_SPEAK_MODEL = kokoro"));
+        return beside == null ? b : b.plugin(beside, new InetSocketAddress("127.0.0.1", 0), Map.of());
+    }
+
+    /** A route's refusal: its status and Mauna's words, never a 500 naming a missing model. */
+    private static void refusedAsUndecided(HttpResponse<byte[]> refused) {
+        String body = new String(refused.body());
+        assertEquals(503, refused.statusCode(), body);
+        assertTrue(body.contains("\"err_msg\":\"the server couldn't decide on this request just now; try again\""),
+                body);
+    }
+
+    /**
+     * Mauna in a server with a usage recorder (mauna#66), whose calls the server refuses as undecided where they carry
+     * no request. Fornax4j 0.4.8 gives a plugin's own listener no way to make its calls for the request that asked
+     * (fornax4j#1179): so Mauna says what the refusal is, the server's 503 in a plain reason, never a 500 naming a
+     * missing model. Once a plugin can make its calls for its request, this is a 200 with the audio, and the recorder
+     * sees the call.
+     */
+    @Test
+    void aCallTheServerCantDecideOnForWantOfARequestIsA503NotAMissingModel() throws Exception {
+        // the same server and plugins, with no recorder named: Mauna speaks
+        server = onTestEngines(new Beside("counter", e -> { }, null)).build().start();
+        HttpResponse<byte[]> spoken = speak(maunaUrl(null), null);
+        assertEquals(200, spoken.statusCode(), new String(spoken.body()));
+        assertEquals("audio/wav", spoken.headers().firstValue("Content-Type").orElseThrow());
+        server.close();
+
+        List<Event> recorded = new CopyOnWriteArrayList<>();
+        server = onTestEngines(new Beside("counter", recorded::add, null)).recordFrom("counter").build().start();
+        String url = maunaUrl(null);
+        refusedAsUndecided(speak(url, null));
+        refusedAsUndecided(listen(url, null));
+        refusedAsUndecided(HTTP.send(HttpRequest.newBuilder(URI.create(url + "/v1/models")).build(),
+                HttpResponse.BodyHandlers.ofByteArray()));
+        // each socket, refused as it opens: the model is chosen before the upgrade
+        for (String socket : List.of("/v1/speak?encoding=linear16", "/v1/listen?encoding=linear16&sample_rate=16000",
+                "/v1/realtime"))
+            assertEquals(503, refusedUpgrade(url.replace("http", "ws") + socket), socket);
+        // and the server's log says where the call came from
+        assertTrue(logged.stream().anyMatch(l -> l.contains("no request or server call bound")), logged.toString());
+        // nothing was recorded for the requests, refused before their calls were made: only Mauna's start, which the
+        // server binds to the plugin's own caller
+        assertTrue(recorded.stream().allMatch(e -> e.caller().name().equals("(plugin mauna)")), recorded.toString());
+    }
+
+    /**
+     * Mauna in a server whose access policy refuses everything. Bound to no request on 0.4.8 (fornax4j#1179), its
+     * calls reach the gate undecided, before the policy is asked: the server's 503, never a 500. A refusal the policy
+     * decides is the server's 403 (ReplyTest, FornaxVoiceEnginesTest).
+     */
+    @Test
+    void aServerWithAPolicyNeverHasMaunaAnswerA500() throws Exception {
+        server = onTestEngines(new Beside("gate", null, (caller, action) -> Decision.refuse("no speech here")))
+                .decisionFrom("gate").build().start();
+        refusedAsUndecided(speak(maunaUrl(null), null));
+    }
+
+    /** The status a WebSocket upgrade to {@code url} is refused with. */
+    private static int refusedUpgrade(String url) {
+        var e = assertThrows(java.util.concurrent.CompletionException.class,
+                () -> HTTP.newWebSocketBuilder().buildAsync(URI.create(url), new Heard()).join());
+        assertTrue(e.getCause() instanceof java.net.http.WebSocketHandshakeException, e.toString());
+        return ((java.net.http.WebSocketHandshakeException) e.getCause()).getResponse().statusCode();
     }
 
     /** What a client socket heard, in order: text messages as sent, binary ones as "audio:<bytes>". */

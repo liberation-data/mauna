@@ -966,6 +966,26 @@ class ListenSessionTest {
                 + "last 1.0 s of audio not yet in a final"), summaries);
     }
 
+    /** A stream the server Mauna runs in refuses as it opens: Deepgram's 1011, in Mauna's fixed words (mauna#66). */
+    @Test
+    void aStreamTheServerRefusesClosesWith1011InMaunasWords() {
+        engines.failingToListen(new EngineException(EngineException.Reason.UNDECIDED,
+                "/srv/models/whisper.bin: the policy was late", null));
+        open(CLIENT);
+        assertEquals(StreamDriver.SERVER_ERROR, sink.closeCode);
+        assertEquals("the server couldn't decide on this request just now; try again", sink.closeReason);
+    }
+
+    /** One the server refuses part-way through: the same 1011 and words as one refused as it opens (mauna#66). */
+    @Test
+    void aStreamTheServerRefusesPartWayClosesWith1011InMaunasWords() {
+        open(CLIENT);
+        engines.streams().getLast().emit(new ListenEvent.Failed(new EngineException(EngineException.Reason.REFUSED,
+                "/srv/models/whisper.bin has changed", null)));
+        assertEquals(StreamDriver.SERVER_ERROR, sink.closeCode);
+        assertEquals("the server refused this request", sink.closeReason);
+    }
+
     @Test
     void aStreamThatFailsToOpenSaysSo() {
         engines.failingToListen(new EngineException(EngineException.Reason.NO_ROOM, "no room", null));

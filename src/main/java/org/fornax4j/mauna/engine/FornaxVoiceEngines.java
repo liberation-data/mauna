@@ -18,6 +18,7 @@ import org.fornax4j.api.ModelInfo;
 import org.fornax4j.api.ModelRefusedException;
 import org.fornax4j.api.NoRoomException;
 import org.fornax4j.api.NotLoadedException;
+import org.fornax4j.api.RefusedException;
 import org.fornax4j.api.ServerFailedException;
 import org.fornax4j.api.ServerRefusedException;
 import org.fornax4j.api.ServerUnreachableException;
@@ -227,6 +228,9 @@ public final class FornaxVoiceEngines implements VoiceEngines {
             case UnknownModelException u -> refusal(EngineException.Reason.UNKNOWN_MODEL, asked.unknown(), u);
             case NoRoomException n -> new EngineException(EngineException.Reason.NO_ROOM, n.getMessage(), n);
             case NotLoadedException n -> notLoaded(asked, n);
+            // The server Mauna runs in as a plugin refused the call, or couldn't decide on it: never a missing model.
+            // An IllegalStateException, as ServerRefusedException is, so before the cases that would take it.
+            case RefusedException r -> gateRefusal(r);
             case ModelFailedException _, ServerFailedException _, ServerRefusedException _, ServerUnreachableException _,
                  UnexpectedReplyException _ -> new EngineException(EngineException.Reason.FAILED, e.getMessage(), e);
             // A model of another kind (a speech model named to transcribe): the name is wrong, not the audio.
@@ -247,6 +251,18 @@ public final class FornaxVoiceEngines implements VoiceEngines {
         if (told == null) return new EngineException(EngineException.Reason.FAILED, n.getMessage(), n);
         LOG.log(System.Logger.Level.INFO, "Fornax4j refused a request: {0}", n.getMessage());
         return new EngineException(EngineException.Reason.NOT_LOADED, n.getMessage(), told, n);
+    }
+
+    /**
+     * The server's gate refused the call ({@link EngineException.Reason#REFUSED}, its 403) or couldn't decide on it
+     * ({@link EngineException.Reason#UNDECIDED}, its 503), on any call, a listing too. The gate's reason goes to the
+     * log, an undecided one by the caller, as the server's failure; the client is told only that it was refused.
+     */
+    private static EngineException gateRefusal(RefusedException r) {
+        if (r.isUndecided())
+            return new EngineException(EngineException.Reason.UNDECIDED, r.getMessage(), r);
+        LOG.log(System.Logger.Level.INFO, "the server refused a model call: {0}", r.getMessage());
+        return new EngineException(EngineException.Reason.REFUSED, r.getMessage(), null, r);
     }
 
     /**
@@ -336,7 +352,9 @@ public final class FornaxVoiceEngines implements VoiceEngines {
             case org.fornax4j.api.ListenEvent.Final f ->
                     new ListenEvent.Final(transcript(f.transcription()), f.start(), f.end(), f.endOfSpeech());
             case org.fornax4j.api.ListenEvent.SpeechEnded s -> new ListenEvent.SpeechEnded(s.at());
-            case org.fornax4j.api.ListenEvent.Failed f -> new ListenEvent.Failed(f.error());
+            // A decode the server's gate refuses part-way is told as a call it refuses is.
+            case org.fornax4j.api.ListenEvent.Failed f -> new ListenEvent.Failed(
+                    f.error() instanceof RefusedException r ? gateRefusal(r) : f.error());
         };
     }
 

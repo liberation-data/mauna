@@ -40,6 +40,7 @@ import org.fornax4j.api.ModelInfo;
 import org.fornax4j.api.ModelRefusedException;
 import org.fornax4j.api.NoRoomException;
 import org.fornax4j.api.NotLoadedException;
+import org.fornax4j.api.RefusedException;
 import org.fornax4j.api.ServerBusyException;
 import org.fornax4j.api.ServerFailedException;
 import org.fornax4j.api.ServerRefusedException;
@@ -381,6 +382,57 @@ class FornaxVoiceEnginesTest {
                 got.clientMessage());
     }
 
+    /**
+     * The Fornax4j server Mauna runs in as a plugin refused a call (its 403) or couldn't decide on it (its 503, as for
+     * a call bound to no request where the server has a usage recorder or a policy): told as that, on every call, the
+     * listing too, never as a missing model or a model that failed; and never in the gate's words, which may name a
+     * file on the server (mauna#66).
+     */
+    @ParameterizedTest
+    @CsvSource({"403, forbidden, REFUSED", "503, server_error, UNDECIDED"})
+    void aRefusalByTheServersGateIsToldAsOneOnEveryCall(int status, String code, EngineException.Reason reason) {
+        RefusedException thrown = new RefusedException(status, code, "/srv/models/kokoro.onnx isn't the file decided on");
+        FornaxVoiceEngines e = new FornaxVoiceEngines(() -> { throw thrown; },
+                id -> { throw thrown; }, id -> { throw thrown; });
+        for (Runnable call : List.<Runnable>of(
+                e::models,
+                () -> e.transcribe("whisper", new float[] {0f}, 16000, null),
+                () -> e.listen("whisper", options("en", List.of(), 500, true), ev -> { }),
+                () -> e.speak("kokoro", "hi", null, 0, 0))) {
+            List<LogRecord> logged = new ArrayList<>();
+            EngineException got = logging(logged, () -> assertThrows(EngineException.class, call::run));
+            assertEquals(reason, got.reason());
+            assertSame(thrown, got.getCause());
+            assertEquals(thrown.getMessage(), got.getMessage());
+            assertFalse(got.clientMessage().contains("/srv"), got.clientMessage());
+            // An undecided call is the server's failure, which its caller logs; a refusal is decided, logged here.
+            assertEquals(reason == EngineException.Reason.UNDECIDED, got.serverSide());
+            assertEquals(reason == EngineException.Reason.REFUSED ? 1 : 0, logged.size());
+        }
+        // streamed speech, refused before anything is spoken, is told alike
+        var streamed = assertThrows(ExecutionException.class,
+                () -> e.speakStream("kokoro", "hi", null, 0, 0, a -> {}).get(5, TimeUnit.SECONDS));
+        assertEquals(reason, ((EngineException) streamed.getCause()).reason());
+    }
+
+    @Test
+    void aRefusalByTheServersGatePartWayThroughStreamedSpeechIsToldAsOne() throws Exception {
+        RefusedException thrown = new RefusedException(503, "server_error", "the server couldn't decide just now");
+        Speaker refusing = new Speaker() {
+            @Override public String id() { return "kokoro"; }
+            @Override public Set<Capability> capabilities() { return Set.of(Capability.SPEECH); }
+            @Override public Speech speak(String text, String voice, float speed) { throw thrown; }
+            @Override public java.util.concurrent.CompletableFuture<Void> speakAsync(String text, String voice,
+                    float speed, int sampleRate, java.util.function.Consumer<org.fornax4j.api.SpeechChunk> onChunk) {
+                return java.util.concurrent.CompletableFuture.failedFuture(thrown);
+            }
+        };
+        FornaxVoiceEngines e = engines(List.of(), null, refusing);
+        var streamed = assertThrows(ExecutionException.class,
+                () -> e.speakStream("kokoro", "hi", null, 0, 0, a -> {}).get(5, TimeUnit.SECONDS));
+        assertEquals(EngineException.Reason.UNDECIDED, ((EngineException) streamed.getCause()).reason());
+    }
+
     /** What {@code body} returns, the records FornaxVoiceEngines' log got while it ran added to {@code logged}. */
     private static <T> T logging(List<LogRecord> logged, Supplier<T> body) {
         Logger logger = Logger.getLogger(FornaxVoiceEngines.class.getName());
@@ -564,6 +616,25 @@ class FornaxVoiceEnginesTest {
                     () -> s.finish().get(5, TimeUnit.SECONDS));
             assertSame(failure, got.getCause());
             assertEquals(List.of(new ListenEvent.Failed(failure)), events);
+        }
+    }
+
+    /** Each decode of a live stream is a call of its own, so the server's gate may refuse one part-way (mauna#66). */
+    @ParameterizedTest
+    @CsvSource({"403, forbidden, REFUSED", "503, server_error, UNDECIDED"})
+    void aRefusalByTheServersGatePartWayThroughAStreamIsMaunasFailed(int status, String code,
+            EngineException.Reason reason) {
+        FakeFornaxTranscriber t = new FakeFornaxTranscriber(Capability.TRANSCRIPTION);
+        List<ListenEvent> events = new CopyOnWriteArrayList<>();
+        try (TranscriptionStream s = listen(listening(t), options(null, List.of(), 500, true), events,
+                new ArrayList<>())) {
+            RefusedException thrown = new RefusedException(status, code, "/srv/models/whisper.bin has changed");
+            t.stream().fail(thrown);
+            assertThrows(ExecutionException.class, () -> s.finish().get(5, TimeUnit.SECONDS));
+            assertEquals(1, events.size());
+            var failed = (EngineException) ((ListenEvent.Failed) events.getFirst()).error();
+            assertEquals(reason, failed.reason());
+            assertSame(thrown, failed.getCause());
         }
     }
 
