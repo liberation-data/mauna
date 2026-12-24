@@ -354,10 +354,10 @@ class PluginInServerTest {
         return beside == null ? b : b.plugin(beside, new InetSocketAddress("127.0.0.1", 0), Map.of());
     }
 
-    /** {@code POST /v1/speak}'s refusal: its status and Mauna's words, never a 500 naming a missing model. */
-    private static void refusedAsUndecided(HttpResponse<byte[]> spoken) {
-        String body = new String(spoken.body());
-        assertEquals(503, spoken.statusCode(), body);
+    /** A route's refusal: its status and Mauna's words, never a 500 naming a missing model. */
+    private static void refusedAsUndecided(HttpResponse<byte[]> refused) {
+        String body = new String(refused.body());
+        assertEquals(503, refused.statusCode(), body);
         assertTrue(body.contains("\"err_msg\":\"the server couldn't decide on this request just now; try again\""),
                 body);
     }
@@ -382,8 +382,13 @@ class PluginInServerTest {
         server = onTestEngines(new Beside("counter", recorded::add, null)).recordFrom("counter").build().start();
         String url = maunaUrl(null);
         refusedAsUndecided(speak(url, null));
-        // the speak socket, refused as it opens: the model is chosen before the upgrade
-        assertEquals(503, refusedUpgrade(url.replace("http", "ws") + "/v1/speak?encoding=linear16"));
+        refusedAsUndecided(listen(url, null));
+        refusedAsUndecided(HTTP.send(HttpRequest.newBuilder(URI.create(url + "/v1/models")).build(),
+                HttpResponse.BodyHandlers.ofByteArray()));
+        // each socket, refused as it opens: the model is chosen before the upgrade
+        for (String socket : List.of("/v1/speak?encoding=linear16", "/v1/listen?encoding=linear16&sample_rate=16000",
+                "/v1/realtime"))
+            assertEquals(503, refusedUpgrade(url.replace("http", "ws") + socket), socket);
         // and the server's log says where the call came from
         assertTrue(logged.stream().anyMatch(l -> l.contains("no request or server call bound")), logged.toString());
         // nothing was recorded for the requests, refused before their calls were made: only Mauna's start, which the

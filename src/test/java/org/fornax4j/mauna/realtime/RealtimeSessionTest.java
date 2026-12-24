@@ -761,6 +761,28 @@ class RealtimeSessionTest {
         assertEquals(2, sink.messages.size());
     }
 
+    /**
+     * The server Mauna runs in refusing the stream as it opens (mauna#66): OpenAI's error in Mauna's fixed words, a
+     * refusal the client's and an undecided call the server's, then the close.
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "REFUSED, invalid_request_error, the server refused this request",
+            "UNDECIDED, server_error, the server couldn't decide on this request just now; try again"})
+    void aStreamTheServerRefusesIsAnErrorInMaunasWordsThenTheClose(EngineException.Reason reason, String type,
+            String message) {
+        engines.failingToListen(new EngineException(reason, "/srv/models/whisper.bin isn't the file decided on",
+                null));
+        RealtimeSession s = open();
+        s.text(append(0.1));
+        assertEquals(List.of("session.created", "error"), sink.types());
+        JsonNode e = error(sink.last());
+        assertEquals(type, e.get("type").asString());
+        assertEquals(message, e.get("message").asString());
+        assertEquals(StreamDriver.SERVER_ERROR, sink.closeCode);
+        assertEquals(message, sink.closeReason);
+    }
+
     @Test
     void aStreamThatFailsFailsItsItemThenErrsThenCloses() {
         RealtimeSession s = open();

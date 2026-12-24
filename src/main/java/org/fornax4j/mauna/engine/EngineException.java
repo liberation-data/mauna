@@ -62,8 +62,8 @@ public final class EngineException extends RuntimeException {
 
     /**
      * Whether the failure is on the server's side: a model or server that failed, no room, or a server that couldn't
-     * decide on the call. Its message is written
-     * for the operator and may name files on this machine, so it goes to the log, not the client.
+     * decide on the call. Its message is written for the operator and may name files on this machine, so it goes to
+     * the log, not the client.
      */
     public boolean serverSide() {
         return switch (reason) {
