@@ -19,7 +19,7 @@ class ReplyTest {
     private static final String OWN_WORDS = "can't load /srv/models/whisper.bin";
 
     @ParameterizedTest
-    @CsvSource({"NO_ROOM, 503", "FAILED, 500"})
+    @CsvSource({"NO_ROOM, 503", "FAILED, 500", "UNDECIDED, 503"})
     void aFailureOnTheServersSideIsLoggedAndTheClientGetsAFixedReason(EngineException.Reason reason, int status) {
         EngineException e = new EngineException(reason, OWN_WORDS, null);
         List<LogRecord> logged = new ArrayList<>();
@@ -43,6 +43,23 @@ class ReplyTest {
         assertEquals("model voxcpm2 isn't loaded", json.get("err_msg").asString());
         assertFalse(r.json().contains("/srv"), r.json());
         assertEquals(0, logged.size());
+    }
+
+    /**
+     * A call the server Mauna runs in refused: its 403, in a fixed reason, and no error logged, as a decision is no
+     * failure; never a 500 naming a missing model (mauna#66).
+     */
+    @org.junit.jupiter.api.Test
+    void aRefusalByTheServerIsA403InAFixedReason() {
+        EngineException e = new EngineException(EngineException.Reason.REFUSED, OWN_WORDS, null);
+        List<LogRecord> logged = new ArrayList<>();
+        Reply r = logging(logged, () -> Reply.failure(e));
+        assertEquals(403, r.status());
+        var json = Reply.JSON.readTree(r.json());
+        assertEquals("FORBIDDEN", json.get("err_code").asString());
+        assertEquals("the server refused this request", json.get("err_msg").asString());
+        assertFalse(r.json().contains("/srv"), r.json());
+        assertEquals(List.of(), logged);
     }
 
     @ParameterizedTest

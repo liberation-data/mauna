@@ -270,6 +270,9 @@ sourceSets {
 configurations { pluginTestImplementation.extendsFrom implementation }
 dependencies {
     pluginTestImplementation "org.fornax4j:fornax-server:${fornaxVersion}"
+    // its TestEngines: a server on the server's own runtime, which its rules and records (a plugin's policy and
+    // recorder) hold to, over an engine that loads nothing and gives canned replies
+    pluginTestImplementation testFixtures("org.fornax4j:fornax-server:${fornaxVersion}")
     // ffmpeg's libraries for this machine, which the server decodes compressed uploads with, at the version the BOM
     // names: their own, not Fornax4j's
     pluginTestRuntimeOnly platform("org.fornax4j:fornax-bom:${fornaxVersion}")

@@ -121,5 +121,10 @@ are.
 
 ## Not yet
 
+- **A server with a usage recorder or an access policy** (`record`, `decision`). Such a server decides on and records
+  each model call for the request behind it, and Fornax4j 0.4.8 has no way yet for a plugin's own listener to make
+  its calls for the request that asked, so the server refuses them: Mauna answers each such request 503, "the server
+  couldn't decide on this request just now". A server with an allowed-models file alone serves Mauna, but for the
+  models the file leaves out.
 - **The server's own port.** Mauna serves on a listener of its own until Fornax4j lets a plugin add routes to the
   server's.
