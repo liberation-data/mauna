@@ -102,7 +102,7 @@ public final class MaunaPlugin implements ServerPlugin {
         }
     }
 
-    /** Whether the server's API, as Mauna's class loader sees it, has the named class: asked without loading it. */
+    /** Whether the server's API, as Mauna's class loader sees it, has the named class: asked without initialising it. */
     static boolean serverHas(String className) {
         return serverHas(className, MaunaPlugin.class.getClassLoader());
     }

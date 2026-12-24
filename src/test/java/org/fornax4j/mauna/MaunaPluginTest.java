@@ -319,7 +319,7 @@ class MaunaPluginTest {
     @Test
     void aServerBefore048IsRefusedBeforeAnythingElseIsAsked() {
         // A context that answers nothing: start must refuse before it asks for the config, the models or the decoder.
-        // The real 0.4.7 check is in a real server (the class is on the test class path here); this asks the order.
+        // The class is on the test class path, as in pluginTest's server, so an older server is stood in for here.
         var plugin = new MaunaPlugin();
         IllegalStateException e = assertThrows(IllegalStateException.class,
                 () -> plugin.start(decoding(() -> { throw new AssertionError("not reached"); }),
