@@ -347,6 +347,7 @@ class SpeakSocketTest {
             assertEquals("Metadata", heard.next());
             ws.sendText("{\"type\":\"AddWorkingSound\",\"name\":\"rain\",\"audio\":\"" + file + "\"}", true).join();
             ws.sendText("{\"type\":\"StartWorking\",\"sound\":\"rain\"}", true).join();
+            assertEquals("WorkingStarted", heard.next());   // just before the sound's first frame (mauna#82)
             assertEquals("audio:4800", heard.next());   // the lead: 100 ms at 24 kHz
             long frames = 0;
             for (int i = 0; i < 5; i++) if (heard.next().startsWith("audio:")) frames++;
@@ -354,7 +355,9 @@ class SpeakSocketTest {
             ws.sendText("{\"type\":\"Speak\",\"text\":\"Found it.\"}", true).join();
             ws.sendText("{\"type\":\"Flush\"}", true).join();
             String next;
-            do next = heard.next(); while (!next.equals("audio:4800"));   // the reply, the sound fading under it
+            do next = heard.next(); while (next.startsWith("audio:"));   // the sound's frames, until
+            assertEquals("WorkingStopped", next);   // just before the reply's first frame, as it arrives on the socket
+            assertEquals("audio:4800", heard.next());   // the reply, the sound fading under it
             // The reply, 100 ms, is shorter than the 120 ms fade: the fade's last 20 ms follow it.
             assertEquals("audio:960", heard.next());
             assertEquals("Flushed", heard.next());

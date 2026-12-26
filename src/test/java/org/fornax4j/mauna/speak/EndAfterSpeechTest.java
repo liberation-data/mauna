@@ -243,7 +243,7 @@ class EndAfterSpeechTest {
         SpeakSession s = open();
         s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");   // its lead, 100 ms, is sent at once
         s.text(END);   // its 120 ms fade follows
-        assertEquals(List.of("audio", "audio"), sink.kinds());
+        assertEquals(List.of("WorkingStarted", "audio", "audio", "WorkingStopped"), sink.kinds());
         assertNull(timers.tick, "the sound's ticks stop");
         assertEquals(2220, millis(timers.delay), "220 ms of sound to play, then the grace");
     }

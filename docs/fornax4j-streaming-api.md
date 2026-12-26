@@ -135,6 +135,7 @@ Clients rely on `speech_final` as the fast path, arriving about `endpointing` af
 | `Flush` | `speakAsync` on the pending text, each chunk sent as it is spoken; `Flushed` is sent once the last chunk's audio is written. Text over the speaker's limit (4096 characters for `Speaker.speak`) is split at sentence ends into calls made one after another |
 | `Clear` | Cancels the call in flight (no audio of it comes after), drops pending text, sends `Cleared` |
 | `Close` | Speaks what is left, as Deepgram does: waiting flushes (each answered with `Flushed`), then unflushed text (no `Flushed`); then closes |
+| `StartWorking`, `StopWorking` (Mauna's own) | A working sound between replies, sent paced as audio; `WorkingStarted` (with its `sound`) comes just before its first frame and `WorkingStopped` just before the first frame that isn't the sound alone, so the frames between are the sound and nothing else ([Working sounds](working-sounds.md)) |
 | `encoding=linear16`, `sample_rate` | Chunks as 16-bit PCM at `sampleRate` |
 | `speed` | `speakAsync`'s `speed` |
 | `model=<id>` | A local speech model's id, or one of its voices as `<model>-<voice>`; absent, Mauna's configured model and voice |

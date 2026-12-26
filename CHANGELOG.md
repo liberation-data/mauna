@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### New
+
+- The speak socket says where a working sound starts and stops. `WorkingStarted`, naming the sound, comes just before
+  its first frame, and `WorkingStopped` just before the first frame that isn't the sound alone: the reply's speech, with
+  the fade mixed under it, or nothing more after `StopWorking`, `Close`, `Clear` or the 15-second stop. They come in
+  order with the audio, as `Flushed` does. So a client that ties audio to the `Speak` it asked for can tell the sound
+  from the reply. A socket that never sends `StartWorking` gets neither, so Deepgram's clients see no change
+  ([#82](https://github.com/liberation-data/mauna/issues/82)).
+
 ### Other changes
 
 - A 503 from Mauna says when to try again: `Retry-After: 1`, as the Fornax4j server's own 503s do. Mauna answers a 503
