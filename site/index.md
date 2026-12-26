@@ -7,7 +7,7 @@ by [Fornax4j](https://fornax4j.org).
 
 ![Golden hour over the mountains](https://liberation-data.com/mauna/hero.jpg)
 
-Latest release Mauna 0.3.0 · Apache-2.0 · in a Fornax4j server or on its own
+Latest release Mauna 0.4.1 · Apache-2.0 · in a Fornax4j server or on its own
 
 ## Mauna in action {#watch}
 
@@ -114,12 +114,12 @@ MAUNA_LISTEN_MODEL=whisper-base.en MAUNA_SPEAK_MODEL=kokoro \
 ```
 
 [Read the docs](https://github.com/liberation-data/mauna#readme) ·
-[Download the docs](https://github.com/liberation-data/mauna/releases/download/v0.3.0/mauna-docs-0.3.0.zip) ·
+[Download the docs](https://github.com/liberation-data/mauna/releases/download/v0.4.1/mauna-docs-0.4.1.zip) ·
 [Mauna on GitHub](https://github.com/liberation-data/mauna)
 
-Mauna 0.3.0's docs as Markdown, for an assistant: a zip, or
-[one file](https://github.com/liberation-data/mauna/releases/download/v0.3.0/mauna-docs-0.3.0.md)
-([SHA-256](https://github.com/liberation-data/mauna/releases/tag/v0.3.0)). Also as
+Mauna 0.4.1's docs as Markdown, for an assistant: a zip, or
+[one file](https://github.com/liberation-data/mauna/releases/download/v0.4.1/mauna-docs-0.4.1.md)
+([SHA-256](https://github.com/liberation-data/mauna/releases/tag/v0.4.1)). Also as
 [llms.txt](https://liberation-data.com/mauna/llms.txt) and
 [llms-full.txt](https://liberation-data.com/mauna/llms-full.txt), and the latest as
 [docs.zip](https://liberation-data.com/mauna/docs.zip).
