@@ -25,7 +25,7 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram or OpenAI
 
 **WebSocket compression.** Mauna's sockets (`/v1/listen`, `/v1/speak` and `/v1/realtime`) take none: a client that offers `permessage-deflate` gets a socket without it. Node's built-in WebSocket sometimes dropped a compressed message that came with the close.
 
-**A 503 says when to try again.** Mauna answers a 503 when there's no room for a model, when the server it runs in couldn't decide on a call just now, or when a decoder isn't there, over HTTP and at a socket's handshake alike. Each carries `Retry-After: 1`, as the Fornax4j server's own 503s do: the same request may work a second later.
+**A 503 says when to try again.** Mauna answers a 503 when there's no room for a model, when the server it runs in couldn't decide on a call just now, or when the server's audio decoder takes too long or the server is stopping, over HTTP and at a socket's handshake alike. Each carries `Retry-After: 1`, as the Fornax4j server's own 503s do: the same request may work a second later.
 
 **Pre-recorded transcription: `POST /v1/listen`.**
 - **The body** is the audio: a WAV file, or raw `linear16` with `encoding`, `sample_rate` and `channels`.
