@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Other changes
+
+- A 503 from Mauna says when to try again: `Retry-After: 1`, as the Fornax4j server's own 503s do. Mauna answers a 503
+  when there's no room for a model, when the server it runs in couldn't decide on a call just now, or when that server's
+  audio decoder takes too long or the server is stopping ([#73](https://github.com/liberation-data/mauna/issues/73)).
+
 ### Docs
 
 - The plugin docs say how to run GGUF chat models beside Mauna in a Fornax4j 0.4.7 or 0.4.8 server, which can't load

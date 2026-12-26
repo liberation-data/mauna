@@ -16,7 +16,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.fornax4j.mauna.audio.Wavs;
+import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.FakeVoiceEngines;
 import org.fornax4j.mauna.engine.Transcript;
 import org.fornax4j.mauna.engine.VoiceModel;
@@ -135,6 +138,28 @@ class ListenRouteTest {
             assertEquals(500, r.statusCode());
             assertEquals("application/json", r.headers().firstValue("Content-Type").orElseThrow());
             assertFalse(r.body().contains("/opt/private"), r.body());
+        }
+    }
+
+    /**
+     * A 503 over HTTP carries {@code Retry-After: 1}, so a client that backs off waits as the Fornax4j server asks of its
+     * own 503s: the server short of room for the model, or unable to decide on the call just now (mauna#73).
+     */
+    @ParameterizedTest
+    @EnumSource(value = EngineException.Reason.class,
+            names = {"NO_ROOM", "UNDECIDED"})
+    void a503SaysWhenToTryAgain(EngineException.Reason reason) throws Exception {
+        FakeVoiceEngines busy = new FakeVoiceEngines(
+                List.of(new VoiceModel("whisper", Set.of(VoiceModel.Kind.TRANSCRIPTION), true)))
+                .transcribing(s -> { throw new EngineException(reason, "busy", null); });
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), busy)) {
+            HttpResponse<String> r = post(m, "/v1/listen", null, WAV);
+            assertEquals(503, r.statusCode(), r.body());
+            assertEquals(Optional.of("1"), r.headers().firstValue("Retry-After"));
+        }
+        // A reply that isn't a 503 sends none.
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), engines())) {
+            assertEquals(Optional.empty(), post(m, "/v1/listen", null, WAV).headers().firstValue("Retry-After"));
         }
     }
 

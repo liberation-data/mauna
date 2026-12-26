@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -79,6 +80,20 @@ class ReplyTest {
         assertEquals(status, r.status());
         assertEquals("no model nobody here", Reply.JSON.readTree(r.json()).get("err_msg").asString());
         assertFalse(r.json().contains("/srv"), r.json());
+    }
+
+    /**
+     * A 503 says when to try again, as the Fornax4j server's own 503s do: the server short of room, or undecided, or any
+     * other 503 (mauna#73). Every other status sends no {@code Retry-After}.
+     */
+    @ParameterizedTest
+    @CsvSource({"NO_ROOM, 1", "UNDECIDED, 1", "FAILED, ", "NOT_LOADED, ", "REFUSED, ", "UNKNOWN_MODEL, "})
+    void a503SaysWhenToTryAgainAndNothingElseDoes(EngineException.Reason reason, String retryAfter) {
+        Reply r = logging(new ArrayList<>(), () -> Reply.failure(new EngineException(reason, OWN_WORDS, null)));
+        assertEquals(retryAfter, r.headers().get("Retry-After"), reason.name());
+        assertEquals("1", Reply.error(503, "Service Unavailable", "the decoder isn't there").headers().get("Retry-After"));
+        assertEquals(Map.of(), Reply.error(429, "TOO_MANY_REQUESTS", "slow down").headers());
+        assertEquals(Map.of(), new Reply(200, "{}").headers());
     }
 
     /** What {@code body} returns, the records Reply's log got while it ran added to {@code logged}. */
