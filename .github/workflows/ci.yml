@@ -14,8 +14,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      # Every job's JDK comes through setup-jdk, at the build and SHA-256 .github/jdk-pins.txt names (#81): checked
-      # before anything else, so a workflow that gets its JDK another way fails by name.
+      # Every job's JDK comes through setup-jdk, at the build and SHA-256 .github/jdk-pins.txt names (#81). Checked
+      # first, so drift (a direct setup-java, a JDK install the check knows) fails by name; a hostile change is code
+      # review's job.
       - name: JDK pins
         run: |
           python3 -I -c 'import yaml' 2> /dev/null \
