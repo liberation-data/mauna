@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Build
+
+- CI and the release workflow get their JDK from `.github/jdk-pins.txt`, at an exact Temurin build checked by SHA-256
+  before it unpacks (`.github/actions/setup-jdk`), and a CI check fails any job that gets one another way. Before,
+  `setup-java` took whatever build the runner image or Adoptium served ([#81](https://github.com/liberation-data/mauna/issues/81)).
+
 ### Docs
 
 - The plugin docs say how to run GGUF chat models beside Mauna in a Fornax4j 0.4.7 or 0.4.8 server, which can't load

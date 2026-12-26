@@ -14,10 +14,17 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      # Every job's JDK comes through setup-jdk, at the build and SHA-256 .github/jdk-pins.txt names (#81): checked
+      # before anything else, so a workflow that gets its JDK another way fails by name.
+      - name: JDK pins
+        run: |
+          python3 -I -c 'import yaml' 2> /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q python3-yaml; }
+          shellcheck -S warning .github/scripts/jdk-pins-check-test.sh
+          .github/scripts/jdk-pins-check-test.sh
+          python3 -I .github/scripts/jdk-pins-check.py
+      - uses: ./.github/actions/setup-jdk
         with:
-          distribution: temurin
-          java-version: 25
+          version: 25
       # Keeps Gradle's caches across runs, saved from main and read by pull requests.
       - uses: gradle/actions/setup-gradle@v6
       # From Central in one step, which backs off and tries again when Central refuses a runner (#12).
@@ -43,10 +50,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: ./.github/actions/setup-jdk
         with:
-          distribution: temurin
-          java-version: 25
+          version: 25
       - uses: gradle/actions/setup-gradle@v6
       - uses: astral-sh/setup-uv@v7
       - uses: actions/setup-node@v6
