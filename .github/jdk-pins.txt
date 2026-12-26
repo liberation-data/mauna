@@ -5,7 +5,7 @@
 # step runs on is pinned and every pin is used, and that a job's JDK comes only through setup-jdk. It catches drift,
 # not a hostile change: what other actions and steps do is code review's job. Every job runs on ubuntu-24.04, so the
 # one platform pinned is linux-x64. The action, the check and this pin are liberation-data/fornax4j's (its pull
-# request #1297), which pins the same build.
+# requests #1297 and #1300), which pins the same build.
 #
 # Where the SHA-256 comes from, and why it can be trusted (checked 2026-12-25, from the GitHub release, while
 # api.adoptium.net was offline):
