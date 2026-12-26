@@ -910,6 +910,7 @@ public final class Mauna implements AutoCloseable {
             if (!response.getRequest().consumeAvailable()) response.getHeaders().put(HttpHeader.CONNECTION, "close");
             response.setStatus(reply.status());
             response.getHeaders().put(HttpHeader.CONTENT_TYPE, "application/json");
+            reply.headers().forEach(response.getHeaders()::put);
             response.write(true, ByteBuffer.wrap(reply.json().getBytes(StandardCharsets.UTF_8)), callback);
             return true;
         }
