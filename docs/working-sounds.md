@@ -55,8 +55,10 @@ messages. They arrive in order with the audio, as `Flushed` does:
 
 `WorkingStarted` comes just before the sound's first frame. It comes again when the sound plays on after speech flushed
 before it, and when another sound takes over, naming that sound. `WorkingStopped` comes just before the reply's first
-frame. After `StopWorking`, `Close` or the 15-second stop, it comes after the sound's fade. On `Clear` it comes at once,
-before `Cleared`. If the socket closes or fails while the sound plays, neither message is sent.
+frame; where that speech is shorter than the 120 ms fade, the rest of the fade follows it, before its `Flushed`, as part
+of the reply's audio. After `StopWorking`, `Close`, `EndAfterSpeech` or the 15-second stop, it comes after the sound's
+fade. On `Clear` it comes at once, before `Cleared`. If the socket closes or fails while the sound plays, no
+`WorkingStopped` follows.
 
 A sound that never got to play, stopped or cleared while it waited for speech before it, sends neither message. So
 does a socket that never sends `StartWorking`, which is why Deepgram's clients see no change. A client that ties audio

@@ -578,6 +578,50 @@ class WorkingSessionTest {
         assertEquals(2, sink.audio().size(), "one fade, then none until the client reads: " + sink.kinds());
     }
 
+    /** A switch made while the last frame waits to be written is announced by the new name once it is (mauna#82). */
+    @Test
+    void aSwitchWhileTheLastWaitsToBeWrittenIsAnnouncedOnceItIs() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        var held = new CompletableFuture<Void>();
+        sink.writes = held;   // the client stops reading
+        at(20);
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");
+        at(40);
+        assertEquals(List.of("WorkingStarted hum"), said(), "no fade, and nothing of ambience yet");
+        sink.writes = CompletableFuture.completedFuture(null);
+        held.complete(null);
+        at(60);
+        assertEquals(List.of("WorkingStarted hum", "WorkingStarted ambience"), said());
+        assertEquals("audio", sink.kinds().getLast());
+    }
+
+    /**
+     * {@code sound: "none"} fades the sound out and says so after the fade; a refused {@code StartWorking} changes
+     * nothing, and says only its {@code Warning}.
+     */
+    @Test
+    void noneAndARefusedStartWorkingSayOnlyWhatTheyDo() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"nothing-here\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"none\"}");
+        assertEquals(List.of("WorkingStarted", "audio", "Warning", "audio", "WorkingStopped"), sink.kinds());
+        assertEquals(FADE, sink.audio().getLast().length);
+    }
+
+    /** The socket failing while the sound plays sends no {@code WorkingStopped}: it closes, 1011, and that is all. */
+    @Test
+    void failingWhileItPlaysSaysNoMore() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text(speak("Found it."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).future.completeExceptionally(new IllegalStateException("boom"));
+        assertEquals(SpeakSession.SERVER_ERROR, sink.closeCode);
+        assertEquals(List.of("WorkingStarted", "audio"), sink.kinds());
+    }
+
     @Test
     void aSoundStillWaitingAfterFifteenSecondsIsDroppedUnheard() {
         SpeakSession s = open();
