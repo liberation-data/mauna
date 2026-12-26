@@ -982,6 +982,20 @@ describe('the card on file', () => {
         expect(cues.filter((c) => c.cue === 'processing-started')).toEqual([{ cue: 'processing-started', detail: { what: 'price' } }])
     })
 
+    it('turns typing from a price to a charge with nothing said between, the sound playing on unasked', async () => {
+        const { ear, chat, voice, cues, session } = setup()
+        session.tap()
+        await tick()
+        ear.hear('All the extras, and put it on my card.')
+        await tick()
+        chat.open.push({ kind: 'tool_call_started', name: 'price_stay' })
+        chat.open.push({ kind: 'tool_call_started', name: 'charge_card_on_file' })
+        await tick()
+        expect(voice.working).toEqual([typing(0)])
+        expect(session.current.processing).toBe('charge')
+        expect(cues.filter((c) => c.cue === 'processing-started').map((c) => c.detail)).toEqual([{ what: 'price' }, { what: 'charge' }])
+    })
+
     it('asks for no sound while she looks the catalogue up', async () => {
         const { ear, chat, voice, session } = setup()
         session.tap()

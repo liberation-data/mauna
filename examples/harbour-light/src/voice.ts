@@ -86,14 +86,10 @@ export class MaunaVoice implements Voice {
         this.pieces.push(piece)
         this.waiting.push(piece)
         this.working = false
-        const reply = this.reply
-        void this.open()
-            .then((socket) => {
-                if (reply !== this.reply) return
-                socket.sendText({ type: 'Speak', text })
-                socket.sendFlush({ type: 'Flush' })
-            })
-            .catch((error) => this.fail(error))
+        this.send(this.open(), (socket) => {
+            socket.sendText({ type: 'Speak', text })
+            socket.sendFlush({ type: 'Flush' })
+        })
     }
 
     /**
@@ -102,12 +98,7 @@ export class MaunaVoice implements Voice {
      */
     startWorking(sound: string): void {
         this.working = true
-        const reply = this.reply
-        void this.open()
-            .then((socket) => {
-                if (reply === this.reply) socket.sendText({ type: 'StartWorking', sound } as never)
-            })
-            .catch((error) => this.fail(error))
+        this.send(this.open(), (socket) => socket.sendText({ type: 'StartWorking', sound } as never))
     }
 
     end(): void {
@@ -272,10 +263,15 @@ export class MaunaVoice implements Voice {
     /** Stops the working sound on the socket it plays on; one that closed took the sound with it, so none is opened. */
     private stopWorking(): void {
         this.working = false
+        this.send(this.socket, (socket) => socket.sendText({ type: 'StopWorking' } as never))
+    }
+
+    /** Sends on `socket`, once open, unless the reply it is for has been stopped or followed by then. */
+    private send(socket: Promise<SpeakSocket> | null, message: (socket: SpeakSocket) => void): void {
         const reply = this.reply
-        void this.socket
-            ?.then((socket) => {
-                if (reply === this.reply) socket.sendText({ type: 'StopWorking' } as never)
+        void socket
+            ?.then((open) => {
+                if (reply === this.reply) message(open)
             })
             .catch((error) => this.fail(error))
     }

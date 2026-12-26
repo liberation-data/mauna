@@ -360,6 +360,24 @@ describe('the voice', () => {
             await vi.waitFor(() => expect(events).toEqual(['finished']))
         })
 
+        it("takes a new socket's audio as speech after one closed while the sound played", async () => {
+            const { voice, playback, events, handlers } = setup()
+            voice.begin(handlers)
+            voice.startWorking('typing')
+            await settle()
+            sockets[0].workingStarted()
+            sockets[0].emit('close')
+
+            // No WorkingStopped followed on the closed socket.
+            voice.say('Declined.')
+            voice.end()
+            await settle()
+            sockets[1].audio(2)
+            sockets[1].flushed()
+            await vi.waitFor(() => expect(events).toEqual(['start 0 Declined.', 'finished']))
+            expect(playback.filler).toEqual([])
+        })
+
         it('sends no Clear when cut off once a piece after it has been spoken', async () => {
             const { voice, handlers } = setup()
             voice.begin(handlers)
