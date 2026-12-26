@@ -215,6 +215,8 @@ job $'  other:
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: Gradle/Actions/Setup-Gradle@main
+      - uses: astral-sh/setup-uv@v7
+        with: { python-version: "3.13" }
       - uses: msys2/setup-msys2@v2
         with: { msystem: UCRT64, install: make }
       - uses: ./.github/actions/setup-jdk
