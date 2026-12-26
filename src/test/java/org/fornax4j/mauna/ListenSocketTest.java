@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.fornax4j.mauna.engine.Audio;
+import org.fornax4j.mauna.engine.EngineException;
 import org.fornax4j.mauna.engine.FakeVoiceEngines;
 import org.fornax4j.mauna.engine.ListenEvent;
 import org.fornax4j.mauna.engine.ListenOptions;
@@ -248,8 +249,35 @@ class ListenSocketTest {
 
     @Test
     void aFailureBeforeTheUpgradeIsJsonWithoutItsMessage() throws Exception {
-        VoiceEngines broken = new VoiceEngines() {
-            @Override public List<VoiceModel> models() { throw new IllegalStateException("/home/someone/models"); }
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null),
+                listingFails(new IllegalStateException("/home/someone/models")))) {
+            CompletionException e = org.junit.jupiter.api.Assertions.assertThrows(CompletionException.class,
+                    () -> connect(m, new Heard()));
+            HttpResponse<?> r = ((java.net.http.WebSocketHandshakeException) e.getCause()).getResponse();
+            assertEquals(500, r.statusCode());
+            String body = String.valueOf(r.body());
+            assertFalse(body.contains("/home") || body.contains("Exception"), body);
+            assertEquals(java.util.Optional.empty(), r.headers().firstValue("Retry-After"));
+        }
+    }
+
+    /** A socket refused with a 503 at its handshake says when to try again, as a 503 over HTTP does (mauna#73). */
+    @Test
+    void a503AtTheHandshakeSaysWhenToTryAgain() throws Exception {
+        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), listingFails(new EngineException(
+                EngineException.Reason.UNDECIDED, "the server couldn't decide just now", null)))) {
+            CompletionException e = org.junit.jupiter.api.Assertions.assertThrows(CompletionException.class,
+                    () -> connect(m, new Heard()));
+            HttpResponse<?> r = ((java.net.http.WebSocketHandshakeException) e.getCause()).getResponse();
+            assertEquals(503, r.statusCode());
+            assertEquals(java.util.Optional.of("1"), r.headers().firstValue("Retry-After"));
+        }
+    }
+
+    /** The test's engines, but for their listing of models, which throws {@code failure}. */
+    private VoiceEngines listingFails(RuntimeException failure) {
+        return new VoiceEngines() {
+            @Override public List<VoiceModel> models() { throw failure; }
             @Override public Transcript transcribe(String model, float[] samples, int rate, String language) {
                 return engines.transcribe(model, samples, rate, language);
             }
@@ -261,14 +289,6 @@ class ListenSocketTest {
                 return engines.listen(model, options, onEvent);
             }
         };
-        try (Mauna m = Mauna.start(new MaunaConfig("127.0.0.1", 0, null), broken)) {
-            CompletionException e = org.junit.jupiter.api.Assertions.assertThrows(CompletionException.class,
-                    () -> connect(m, new Heard()));
-            HttpResponse<?> r = ((java.net.http.WebSocketHandshakeException) e.getCause()).getResponse();
-            assertEquals(500, r.statusCode());
-            String body = String.valueOf(r.body());
-            assertFalse(body.contains("/home") || body.contains("Exception"), body);
-        }
     }
 
     @Test
