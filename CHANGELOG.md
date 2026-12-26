@@ -17,6 +17,13 @@
   when there's no room for a model, when the server it runs in couldn't decide on a call just now, or when that server's
   audio decoder takes too long or the server is stopping ([#73](https://github.com/liberation-data/mauna/issues/73)).
 
+### Build
+
+- CI and the release workflow get their JDK from `.github/jdk-pins.txt`, at an exact Temurin build checked by SHA-256
+  before it unpacks (`.github/actions/setup-jdk`), and a CI check fails a job that gets one another way it knows
+  (a direct `setup-java`, a JDK install in a step). Before, `setup-java` took whatever build the runner image or
+  Adoptium served ([#81](https://github.com/liberation-data/mauna/issues/81)).
+
 ### Docs
 
 - The plugin docs say how to run GGUF chat models beside Mauna in a Fornax4j 0.4.7 or 0.4.8 server, which can't load

@@ -28,10 +28,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v6
+      - uses: ./.github/actions/setup-jdk
         with:
-          distribution: temurin
-          java-version: 25
+          version: 25
       - uses: gradle/actions/setup-gradle@v6
       # The version is gradle.properties' own: a release one, and the tag's, for a tag.
       - name: Version
@@ -109,10 +108,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v6
+      - uses: ./.github/actions/setup-jdk
         with:
-          distribution: temurin
-          java-version: 25
+          version: 25
       # Keyed by the run and not the attempt, so a re-run of publish alone finds it. A re-run of this job finds it too
       # when it was saved, and skips the rest: a cache key can be saved only once.
       - name: Look for this run's cache
@@ -176,10 +174,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v6
+      - uses: ./.github/actions/setup-jdk
         with:
-          distribution: temurin
-          java-version: 25
+          version: 25
       # What gradle-deps fetched before the approval, so the build downloads nothing. Not --offline: the upload to the
       # Central Portal is the Gradle plugin's own HTTP call, and is left to run as it always has.
       - uses: actions/cache/restore@v6
@@ -237,10 +234,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v6
+      - uses: ./.github/actions/setup-jdk
         with:
-          distribution: temurin
-          java-version: 25
+          version: 25
       # What gradle-deps fetched: the jar builds --offline, asking Central for nothing while it waits for Central.
       - uses: actions/cache/restore@v6
         with:

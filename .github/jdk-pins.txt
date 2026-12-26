@@ -1,0 +1,28 @@
+# The JDKs the workflows run on (#81), one line each: <major> <platform> <build> <sha256> <url>. The local action
+# .github/actions/setup-jdk downloads the line for the runner's platform, checks its SHA-256 before anything unpacks or
+# runs it, and hands it to actions/setup-java as distribution: jdkfile. A new JDK is a reviewed change to this file.
+# .github/scripts/jdk-pins-check.py (run in ci.yml) checks the lines' form, that every platform a workflow's setup-jdk
+# step runs on is pinned and every pin is used, and that a job's JDK comes only through setup-jdk. It catches drift,
+# not a hostile change: what other actions and steps do is code review's job. Every job runs on ubuntu-24.04, so the
+# one platform pinned is linux-x64. The action, the check and this pin are liberation-data/fornax4j's (its pull
+# requests #1297 and #1300), which pins the same build.
+#
+# Where the SHA-256 comes from, and why it can be trusted (checked 2026-12-25, from the GitHub release, while
+# api.adoptium.net was offline):
+# - It is the .sha256.txt beside the asset in Eclipse Adoptium's GitHub release, and GitHub's own digest of the
+#   uploaded file, which GitHub computes as the file is uploaded.
+# - The asset and its .sha256.txt were last updated (GitHub's updated_at) on 2026-11-18, at 21:05:53Z and 21:05:09Z,
+#   well before 2026-12-24, when the API went offline, so neither was replaced since.
+# - Cross-checked against a record outside the distributor: nixpkgs'
+#   pkgs/development/compilers/temurin-bin/sources.json at commit 4d01f8aaa153 (2026-11-20) gives the same sha256 for
+#   25.0.5.1 linux x86_64.
+# To bump the pin, or add one, in a reviewed pull request:
+# 1. Set the line's <build> and <url> to the Temurin release's asset on github.com/adoptium/temurin<major>-binaries.
+# 2. Take <sha256> from the asset's GitHub digest (gh api repos/adoptium/temurin<major>-binaries/releases/tags/<tag>,
+#    .assets[].digest) and check that it equals the .sha256.txt beside it.
+# 3. Record the evidence above: the asset's updated_at, and a record of the hash from outside the distributor where one
+#    exists (nixpkgs' temurin-bin, Homebrew's temurin cask for macOS). An asset updated after a known problem at the
+#    distributor needs more.
+# 4. Run python3 -I .github/scripts/jdk-pins-check.py. ci.yml runs on every pull request, so the pin is fetched and
+#    checked before it merges; release.yml uses the same pin.
+25 linux-x64 25.0.5.1+2 760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0 https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz
