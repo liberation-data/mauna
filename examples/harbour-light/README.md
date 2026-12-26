@@ -14,8 +14,9 @@ file. Say yes: she types it through, and it is declined.
 
 **[Watch the demo](https://liberation-data.com/mauna/)**
 
-> **Needs Mauna later than 0.2.0:** Mauna 0.3.0 or later, or Mauna built from this checkout ([step 1](#run-it)). The
-> app names its voice by Mauna's own id, which 0.2.0 doesn't know.
+> **Needs Mauna 0.4.1 or later,** or Mauna built from this checkout ([step 1](#run-it)). The typing heard while she
+> works is Mauna's working sound, and the app tells it from her speech by the `WorkingStarted` and `WorkingStopped`
+> messages 0.4.1 added.
 
 <img src="docs/declined.png" width="390" alt="The Harbour Light at phone size: the booking card, Declined, with the Presidential Suite for two nights and all four extras, $11,300 in all, above the end of the conversation and Call ended">
 
@@ -30,12 +31,14 @@ screen.
   her: she isn't cut off.
 - **Totals from the app, not the model.** Asked for the extras, she prices the stay with a tool, `price_stay`, which
   works the total out from the catalogue, and asks to put it on the card on file. While she prices it, a keyboard
-  clacks until she speaks. The booking card fills in with the extras from your words.
+  clacks until she speaks: Mauna's working sound. The booking card fills in with the extras from your words.
 - **The card on file.** Told yes, the model charges the whole stay to the card on file: the dates, guests and room
   from the booking card, which she is shown, and the add-ons. The tool refuses a charge missing any of them, and
   always declines; it is made up, with no card or processor behind it. The booking card becomes exactly the charged
-  stay, and nothing changes it after that. While the charge goes through, a keyboard clacks for at least 1.5 s,
-  until she speaks: a sound effect (a recorded keyboard, looped), named on screen as one. The card shows Declined as
+  stay, and nothing changes it after that. While the charge goes through, a keyboard clacks until she speaks: a sound
+  effect, named on screen as one. It is Mauna's working sound `typing`, which the app asks for on the speak socket
+  (`StartWorking`) as she begins the call, and nothing more: her reply's speech fades it out
+  ([Working sounds](../../docs/working-sounds.md)). The card shows Declined as
   she says so. Said after that, a goodbye ends the call: the app reads the line, and if it says goodbye, shows Call
   ended and sends no reply.
 - **Streaming all the way.** Each sentence of the reply is sent to be spoken as soon as it is written, so she starts
@@ -70,7 +73,7 @@ You need JDK 25 (to build Mauna), the `fornax` command (Fornax4j 0.4.8 or later)
 models in the Hugging Face cache (`fornax pull whisper-large-v3-turbo`, `fornax pull qwen3-4b`, `fornax pull kokoro`).
 
 **1. Build Mauna's plugin** from this checkout, at the repository's root. The app names its voice by Mauna's own id
-(`kokoro-af_heart`), which takes Mauna after 0.2.0:
+(`kokoro-af_heart`), and its working sounds, which take Mauna 0.4.1 or later:
 
 ```sh
 ./gradlew pluginJar     # build/libs/mauna-<version>-fornax-plugin.jar
@@ -108,11 +111,7 @@ Open it at phone size (a browser's device mode) and allow the microphone. The de
 only, which is also what lets the page use the microphone; a phone would need HTTPS and the servers' URLs set.
 `VITE_MAUNA_URL`, `VITE_FORNAX_URL`, `VITE_LISTEN_MODEL`, `VITE_CHAT_MODEL`, `VITE_VOICE`, `VITE_SPEED` (the
 voice's pace: Mauna's speak `speed`, 0.7 to 1.5, 1.15 by default) and `VITE_ENDPOINTING` (the pause that ends a
-turn, 500 ms by default) change the defaults; see `src/config.ts`. The typing sound is our own
-recording of a keyboard (`public/sounds/typing.ogg`, a 3 s loop, denoised and levelled to about −30 LUFS);
-`VITE_TYPING_SOUND`, a URL the page can fetch, plays one of your own instead. If neither loads, the app makes its
-own key clicks with Web Audio. A Mauna
-with keys wants `VITE_MAUNA_KEY`, best a short-lived token from `/v1/auth/grant`.
+turn, 500 ms by default) change the defaults; see `src/config.ts`. A Mauna with keys wants `VITE_MAUNA_KEY`, best a short-lived token from `/v1/auth/grant`.
 
 ## How fast it is
 
@@ -126,7 +125,7 @@ the pause that ends the turn.
 Those dry runs came before the app looked the catalogue up for her: her first reply no longer waits for her to write
 the call. In the end-to-end run below, on the same laptop with nothing else on the GPU (CPU load about 4), her first
 reply starts 1.9 to 2.0 s after the guest stops, and as she prices the stay or charges the card, the typing sound
-starts about 1.8 s after, when she begins the call.
+is asked for about 1.8 s after, when she begins the call.
 
 Her pace is Kokoro's own speed setting, which Mauna's speak takes as `speed` and Fornax4j passes to the model, so
 her pitch is untouched. Kokoro shortens speech by less than the factor asked: at 1.15 a reply takes 7 to 9%
@@ -148,7 +147,7 @@ e2e` makes them again). The guest cuts in and answers as in the dry run. It fail
 cut-in or the answer doesn't land as in the dry run, the card isn't declined at $11,300 with all four extras, the
 goodbye doesn't end the call, or her finished replies aren't heard back word for word; with `TIMING=1`, also if her
 first audio comes later than its limit: 3.0 s after the guest stops for a plain reply, 4.0 s for one that calls a tool,
-and 3.5 s after the typing sound's least 1.5 s for the charge. The CPU's load is printed with the times. See the top of
+and 5.0 s after she begins the charge for the reply after it (her speech, not the working sound). The CPU's load is printed with the times. See the top of
 `scripts/e2e.ts`.
 
 ## Optional: cues for a recording
@@ -166,7 +165,7 @@ starts playing), `price` (when the sentence quoting the Presidential Suite's pri
 where in it the price ends, as a share of its text), `on-file` (when the sentence asking to put it on the card on
 file starts playing, with `endsAt`, where its "file" ends), `another` (when the sentence asking for another card starts
 playing, with `endsAt`, where its "ano" ends), `speech-ended` (`interrupted` if cut off), `booking`,
-`processing-started` (with `what`, `price` or `charge`; a price that turns into a charge gives a second, for the charge) and `processing-ended` (the typing sound), `declined` (when the card shows Declined, with the
+`processing-started` (with `what`, `price` or `charge`; a price that turns into a charge gives a second, for the charge) and `processing-ended` (while she types, Mauna's working sound playing until her speech), `declined` (when the card shows Declined, with the
 total) and `call-ended`.
 
 `npm run dry-run` uses them: it plays five recorded lines into the app as its microphone in a headless Chromium at

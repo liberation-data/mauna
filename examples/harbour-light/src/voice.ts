@@ -3,6 +3,10 @@
 // Each piece is sent as a Speak and a Flush, so the audio that comes before a piece's Flushed is that piece's: the
 // voice knows which piece is playing, which is what a cut-in keeps. Stopping drops what is queued and sends Clear;
 // audio still on its way is dropped until Mauna says Cleared.
+//
+// While a tool runs, Mauna plays a working sound on the same socket (StartWorking), until the next piece's speech
+// begins. Its frames come between WorkingStarted and WorkingStopped: they are played, but are no piece's, so they don't
+// start a piece, end one, or count in what is left to play.
 
 import { DeepgramClient } from '@deepgram/sdk'
 import type { Voice, VoiceHandlers } from './session.ts'
@@ -24,8 +28,8 @@ interface Piece {
 export interface Playback {
     /** The context's clock, in seconds. */
     readonly currentTime: number
-    /** Queues mono linear16 samples to play from `at` (context time); gives when it ends. */
-    play(samples: Int16Array, at: number): number
+    /** Queues mono linear16 samples to play from `at` (context time); gives when it ends. `filler`: a working sound's. */
+    play(samples: Int16Array, at: number, filler?: boolean): number
     /** Stops everything queued or playing. */
     stopAll(): void
 }
@@ -50,6 +54,10 @@ export class MaunaVoice implements Voice {
     /** A chunk's odd last byte, the first half of a sample the next chunk finishes. */
     private carry: Uint8Array | null = null
     private reply = 0
+    /** Whether the frames coming now are the working sound's: between WorkingStarted and WorkingStopped. */
+    private filler = false
+    /** Whether a working sound was asked for with no piece sent after it to end it. */
+    private working = false
 
     /** `speed` is the voice's pace, 0.7 to 1.5 times its own, as Mauna's speak takes it; left out, its own. */
     constructor(options: { url: string; apiKey: string; model: string; speed?: number; playback: () => Playback }) {
@@ -68,6 +76,7 @@ export class MaunaVoice implements Voice {
         this.nextAt = 0
         this.lastEndsAt = 0
         this.carry = null
+        this.working = false
         // Opened now, while the reply is being written, so the first piece needn't wait for it.
         void this.open().catch((error) => this.fail(error))
     }
@@ -76,6 +85,7 @@ export class MaunaVoice implements Voice {
         const piece: Piece = { text, index: this.pieces.length, startsAt: null }
         this.pieces.push(piece)
         this.waiting.push(piece)
+        this.working = false
         const reply = this.reply
         void this.open()
             .then((socket) => {
@@ -86,8 +96,24 @@ export class MaunaVoice implements Voice {
             .catch((error) => this.fail(error))
     }
 
+    /**
+     * Mauna plays the working sound `sound` after what was said before it, until the next piece's speech begins.
+     * StartWorking and StopWorking are Mauna's own messages, which Deepgram's SDK doesn't type: sent as JSON, as Speak is.
+     */
+    startWorking(sound: string): void {
+        this.working = true
+        const reply = this.reply
+        void this.open()
+            .then((socket) => {
+                if (reply === this.reply) socket.sendText({ type: 'StartWorking', sound } as never)
+            })
+            .catch((error) => this.fail(error))
+    }
+
     end(): void {
         this.ended = true
+        // A working sound with nothing said after it would play on until Mauna stops it: stop it now.
+        if (this.working) this.stopWorking()
         this.finishIfDone()
     }
 
@@ -98,9 +124,9 @@ export class MaunaVoice implements Voice {
         this.playback?.stopAll()
         for (const timer of this.timers) clearTimeout(timer)
         this.timers = []
-        if (this.waiting.length > 0 && this.socket) {
-            // Mauna is still speaking some of it: have it drop the rest, and drop what arrives until it says so. A
-            // socket that never opened sends nothing, so there is nothing to wait for.
+        if ((this.waiting.length > 0 || this.working) && this.socket) {
+            // Mauna is still speaking some of it, or playing the working sound: have it drop the rest, and drop what
+            // arrives until it says so. A socket that never opened sends nothing, so there is nothing to wait for.
             this.clearing = true
             void this.socket
                 .then((socket) => socket.sendClear({ type: 'Clear' }))
@@ -110,6 +136,7 @@ export class MaunaVoice implements Voice {
         }
         this.waiting = []
         this.pieces = []
+        this.working = false
         this.handlers = null
         return heard
     }
@@ -137,6 +164,8 @@ export class MaunaVoice implements Voice {
                 this.socket = null
                 this.chunks = this.chunks.then(() => {
                     this.clearing = false
+                    // No WorkingStopped follows a socket that closed while the sound played.
+                    this.filler = false
                 })
                 if (this.waiting.length > 0) this.fail(new Error('the speak socket closed'))
             })
@@ -168,6 +197,13 @@ export class MaunaVoice implements Voice {
         if (type === 'Cleared') {
             this.chunks = this.chunks.then(() => {
                 this.clearing = false
+                this.filler = false
+            })
+        } else if (type === 'WorkingStarted' || type === 'WorkingStopped') {
+            // In order with the audio, as Flushed is, and kept while clearing: WorkingStopped comes before Cleared.
+            const filler = type === 'WorkingStarted'
+            this.chunks = this.chunks.then(() => {
+                this.filler = filler
             })
         } else if (type === 'Flushed') {
             const reply = this.reply
@@ -196,9 +232,14 @@ export class MaunaVoice implements Voice {
 
     private onAudio(samples: Int16Array, reply: number): void {
         if (this.clearing || reply !== this.reply || samples.length === 0) return
+        const playback = (this.playback ??= this.makePlayback())
+        if (this.filler) {
+            // The working sound: played in turn, but no piece's, and not what is left of the reply.
+            this.nextAt = playback.play(samples, Math.max(playback.currentTime + LEAD_SECONDS, this.nextAt), true)
+            return
+        }
         const piece = this.waiting[0]
         if (!piece) return
-        const playback = (this.playback ??= this.makePlayback())
         const at = Math.max(playback.currentTime + LEAD_SECONDS, this.nextAt)
         const endsAt = playback.play(samples, at)
         this.nextAt = endsAt
@@ -226,6 +267,16 @@ export class MaunaVoice implements Voice {
                 if (reply === this.reply) handlers.onFinished()
             }, left * 1000),
         )
+    }
+
+    private stopWorking(): void {
+        this.working = false
+        const reply = this.reply
+        void this.open()
+            .then((socket) => {
+                if (reply === this.reply) socket.sendText({ type: 'StopWorking' } as never)
+            })
+            .catch((error) => this.fail(error))
     }
 
     private fail(error: unknown): void {
