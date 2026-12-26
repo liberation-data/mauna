@@ -269,11 +269,12 @@ export class MaunaVoice implements Voice {
         )
     }
 
+    /** Stops the working sound on the socket it plays on; one that closed took the sound with it, so none is opened. */
     private stopWorking(): void {
         this.working = false
         const reply = this.reply
-        void this.open()
-            .then((socket) => {
+        void this.socket
+            ?.then((socket) => {
                 if (reply === this.reply) socket.sendText({ type: 'StopWorking' } as never)
             })
             .catch((error) => this.fail(error))

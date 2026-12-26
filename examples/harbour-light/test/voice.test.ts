@@ -345,6 +345,21 @@ describe('the voice', () => {
             expect(playback.played).toEqual([[1], [9], [2]])
         })
 
+        it('opens no socket just to stop it once the socket it played on has closed', async () => {
+            const { voice, events, handlers } = setup()
+            voice.begin(handlers)
+            voice.startWorking('typing')
+            await settle()
+            sockets[0].workingStarted()
+            sockets[0].emit('close')
+            voice.end()
+            await settle()
+            // The sound went with the socket: nothing to stop, and no new socket that could fail a finished reply.
+            expect(sockets).toHaveLength(1)
+            expect(sockets[0].sent).toEqual(['StartWorking typing'])
+            await vi.waitFor(() => expect(events).toEqual(['finished']))
+        })
+
         it('sends no Clear when cut off once a piece after it has been spoken', async () => {
             const { voice, handlers } = setup()
             voice.begin(handlers)

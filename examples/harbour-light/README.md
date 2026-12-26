@@ -37,8 +37,8 @@ screen.
   always declines; it is made up, with no card or processor behind it. The booking card becomes exactly the charged
   stay, and nothing changes it after that. While the charge goes through, a keyboard clacks until she speaks: a sound
   effect, named on screen as one. It is Mauna's working sound `typing`, which the app asks for on the speak socket
-  (`StartWorking`) as she begins the call, and nothing more: her reply's speech fades it out
-  ([Working sounds](../../docs/working-sounds.md)). The card shows Declined as
+  (`StartWorking`) as she begins the call: her reply's speech fades it out, and the app stops it if she says nothing
+  after it (`StopWorking`) or is cut off (`Clear`) ([Working sounds](../../docs/working-sounds.md)). The card shows Declined as
   she says so. Said after that, a goodbye ends the call: the app reads the line, and if it says goodbye, shows Call
   ended and sends no reply.
 - **Streaming all the way.** Each sentence of the reply is sent to be spoken as soon as it is written, so she starts
