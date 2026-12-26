@@ -23,6 +23,8 @@ nothing changes for a client that doesn't use them.
 | `{"type":"StopWorking"}` | Fades the sound out. |
 | `{"type":"AddWorkingSound","name":"cafe","audio":"<base64>"}` | Adds your own sound to this socket, under a name you choose. |
 
+Mauna answers with `WorkingStarted` and `WorkingStopped` around the sound's own frames ([below](#where-it-starts-and-stops)).
+
 A message Mauna can't act on is answered with a `Warning`, as a bad `Speak` is: an unknown sound, a sound that isn't
 audio, or a server with working sounds off. Nothing else is sent in answer.
 
@@ -40,6 +42,26 @@ audio, or a server with working sounds off. Nothing else is sent in answer.
 - **It stops 15 seconds after `StartWorking`,** fading out, so a lost `StopWorking` never loops forever. Time spent
   waiting for speech flushed before it counts. Send `StartWorking` again to keep it going: that renews the 15 seconds.
 - **Another sound can take over.** `StartWorking` with another name fades the playing sound out and starts the new one.
+
+### Where it starts and stops
+
+The sound comes as binary audio messages, as speech does, so Mauna tells you which frames are the sound with two text
+messages. They arrive in order with the audio, as `Flushed` does:
+
+| Message | Means |
+|---|---|
+| `{"type":"WorkingStarted","sound":"typing"}` | The frames from here are this working sound alone. |
+| `{"type":"WorkingStopped"}` | The frames from here aren't the working sound alone: the reply's speech follows, with the sound's fade mixed under its start, or nothing more of the sound. |
+
+`WorkingStarted` comes just before the sound's first frame. It comes again when the sound plays on after speech flushed
+before it, and when another sound takes over, naming that sound. `WorkingStopped` comes just before the reply's first
+frame. After `StopWorking`, `Close` or the 15-second stop, it comes after the sound's fade. On `Clear` it comes at once,
+before `Cleared`. If the socket closes or fails while the sound plays, neither message is sent.
+
+A sound that never got to play, stopped or cleared while it waited for speech before it, sends neither message. So
+does a socket that never sends `StartWorking`, which is why Deepgram's clients see no change. A client that ties audio
+to the `Speak` it asked for treats the frames between the two messages as the sound's, so a reply's audio starts after
+`WorkingStopped`. A client that just plays what comes can ignore both.
 
 ### How it's sent
 

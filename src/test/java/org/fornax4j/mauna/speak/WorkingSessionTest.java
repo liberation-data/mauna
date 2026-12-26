@@ -170,7 +170,7 @@ class WorkingSessionTest {
         at(200);
         assertEquals(3, sink.audio().size(), "it sends no more");
         assertNull(ticks.tick);
-        assertEquals(List.of("audio", "audio", "audio", "Flushed"), sink.kinds());
+        assertEquals(List.of("WorkingStarted", "audio", "audio", "WorkingStopped", "audio", "Flushed"), sink.kinds());
     }
 
     @Test
@@ -203,7 +203,7 @@ class WorkingSessionTest {
         assertEquals(0, b[rest - 1], "and ends at zero");
         assertEquals(0, peak(b, rest, 4800), "then the speech is alone");
         speech(0).done();
-        assertEquals(List.of("audio", "audio", "audio", "Flushed"), sink.kinds());
+        assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio", "audio", "Flushed"), sink.kinds());
     }
 
     @Test
@@ -214,7 +214,7 @@ class WorkingSessionTest {
         s.text("{\"type\":\"Flush\"}");
         speech(0).chunk(new Audio(new float[480], RATE));
         speech(0).done();
-        assertEquals(List.of("audio", "audio", "audio", "Flushed"), sink.kinds());
+        assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio", "audio", "Flushed"), sink.kinds());
         short[] rest = sink.audio().get(2);
         assertEquals(FADE - 480, rest.length);
         assertTrue(peak(rest, 0, 480) > 0);
@@ -233,11 +233,11 @@ class WorkingSessionTest {
         sink.writes = rest;
         speech(0).done();
         at(60);
-        assertEquals(List.of("audio", "audio", "audio"), sink.kinds(), "the rest of the fade, then nothing yet");
+        assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio", "audio"), sink.kinds(), "the rest of the fade, then nothing yet");
         sink.writes = CompletableFuture.completedFuture(null);
         rest.complete(null);
         at(80);
-        assertEquals(List.of("audio", "audio", "audio", "Flushed", "audio"), sink.kinds());
+        assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio", "audio", "Flushed", "WorkingStarted", "audio"), sink.kinds());
     }
 
     @Test
@@ -252,7 +252,7 @@ class WorkingSessionTest {
         s.text("{\"type\":\"Flush\"}");
         speech(1).chunk(new Audio(new float[FADE], RATE));
         speech(1).done();
-        assertEquals(List.of("audio", "audio", "Cleared", "audio", "Flushed"), sink.kinds());
+        assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio", "Cleared", "audio", "Flushed"), sink.kinds());
         assertEquals(0, peak(sink.audio().get(2), 0, FADE), "the next speech goes as it is");
     }
 
@@ -265,7 +265,7 @@ class WorkingSessionTest {
         speech(0).chunk(new Audio(new float[480], RATE));
         s.text("{\"type\":\"Close\"}");
         speech(0).done();
-        assertEquals(List.of("audio", "audio", "audio", "Flushed"), sink.kinds());
+        assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio", "audio", "Flushed"), sink.kinds());
         assertEquals(FADE - 480, sink.audio().get(2).length);
         assertEquals(SpeakSession.NORMAL, sink.closeCode);
     }
@@ -283,7 +283,7 @@ class WorkingSessionTest {
         speech(0).done();
         assertEquals(List.of("audio", "Flushed"), sink.kinds());
         at(60);
-        assertEquals(List.of("audio", "Flushed", "audio"), sink.kinds());
+        assertEquals(List.of("audio", "Flushed", "WorkingStarted", "audio"), sink.kinds());
         assertEquals(LEAD, sink.audio().get(1).length, "its pacing starts when it begins playing");
     }
 
@@ -327,7 +327,7 @@ class WorkingSessionTest {
         SpeakSession s = open();
         s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
         s.text("{\"type\":\"Clear\"}");
-        assertEquals(List.of("audio", "Cleared"), sink.kinds());
+        assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "Cleared"), sink.kinds());
         assertNull(ticks.tick);
     }
 
@@ -336,7 +336,7 @@ class WorkingSessionTest {
         SpeakSession s = open();
         s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
         s.text("{\"type\":\"Close\"}");
-        assertEquals(List.of("audio", "audio"), sink.kinds());
+        assertEquals(List.of("WorkingStarted", "audio", "audio", "WorkingStopped"), sink.kinds());
         assertEquals(FADE, sink.audio().get(1).length);
         assertEquals(SpeakSession.NORMAL, sink.closeCode);
     }
@@ -427,7 +427,7 @@ class WorkingSessionTest {
         speech(0).chunk(new Audio(new float[FADE], RATE));
         speech(0).done();
         at(60);
-        assertEquals(List.of("audio", "audio", "Flushed", "audio"), sink.kinds());
+        assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio", "Flushed", "WorkingStarted", "audio"), sink.kinds());
         assertEquals(0, sink.audio().get(2)[0]);
     }
 
@@ -519,7 +519,7 @@ class WorkingSessionTest {
                 () -> new DecodedAudio(WorkingSoundsTest.noise(1, 16000).samples(), 16000, 1))));
         s.text(add);
         s.text("{\"type\":\"StartWorking\",\"sound\":\"cafe\"}");
-        assertEquals(List.of("audio"), sink.kinds());
+        assertEquals(List.of("WorkingStarted", "audio"), sink.kinds());
     }
 
     private static AudioReader decoding(FakeAudioDecoder d) {
@@ -558,10 +558,10 @@ class WorkingSessionTest {
         short[] reply = sink.audio().get(1);
         assertTrue(peak(reply, 0, 480) > 4 * peak(reply, FADE - 480, FADE), "the sound fades under the reply");
         at(40);
-        assertEquals(List.of("audio", "audio"), sink.kinds(), "no sound goes between the reply's audio");
+        assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio"), sink.kinds(), "no sound goes between the reply's audio");
         speech(0).done();
         at(60);
-        assertEquals(List.of("audio", "audio", "Flushed", "audio"), sink.kinds());
+        assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio", "Flushed", "WorkingStarted", "audio"), sink.kinds());
         assertEquals(LEAD, sink.audio().get(2).length, "it plays on once the reply is sent");
         assertNotNull(ticks.tick);
     }
@@ -610,5 +610,99 @@ class WorkingSessionTest {
         s.closed();
         assertNull(ticks.tick);
         assertFalse(sink.kinds().contains("Warning"));
+    }
+
+    /** The text messages sent, in order, with their fields: {@code WorkingStarted} with its sound, and the rest by type. */
+    private List<String> said() {
+        return sink.sent.stream().filter(JsonNode.class::isInstance).map(JsonNode.class::cast)
+                .map(j -> j.get("type").asString() + (j.has("sound") ? " " + j.get("sound").asString() : "")).toList();
+    }
+
+    /**
+     * {@code WorkingStarted}, naming the sound, comes just before its first frame, and {@code WorkingStopped} just
+     * before the reply's first, the fade mixed under it: the frames between are the sound alone (mauna#82).
+     */
+    @Test
+    void theClientIsToldWhereTheSoundAloneStartsAndStops() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        at(20);
+        at(40);
+        assertEquals(List.of("WorkingStarted", "audio", "audio", "audio"), sink.kinds());
+        assertEquals(List.of("WorkingStarted hum"), said());
+        s.text(speak("Here."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).chunk(new Audio(new float[4800], RATE));
+        speech(0).done();
+        at(200);
+        assertEquals(List.of("WorkingStarted", "audio", "audio", "audio", "WorkingStopped", "audio", "Flushed"),
+                sink.kinds());
+    }
+
+    /** The server's default, asked for by no name, is named. */
+    @Test
+    void theDefaultSoundIsNamed() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\"}");
+        assertEquals(List.of("WorkingStarted typing"), said());
+    }
+
+    /** Another sound taking over: the old one's fade is the old sound's, then the new one is announced. */
+    @Test
+    void anotherSoundTakingOverIsAnnounced() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");
+        at(200);
+        assertEquals(List.of("WorkingStarted", "audio", "audio", "WorkingStarted", "audio"), sink.kinds());
+        assertEquals(List.of("WorkingStarted hum", "WorkingStarted ambience"), said());
+        // Renewing the sound playing announces nothing more.
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");
+        at(220);
+        assertEquals(List.of("WorkingStarted hum", "WorkingStarted ambience"), said());
+    }
+
+    /** Stopping by itself after fifteen seconds: its fade, then {@code WorkingStopped}. */
+    @Test
+    void stoppingByItselfIsSaidAfterTheFade() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        at(15_000);
+        assertNull(ticks.tick);
+        assertEquals("WorkingStopped", sink.kinds().getLast());
+        assertEquals("audio", sink.kinds().get(sink.kinds().size() - 2));
+        assertEquals(FADE, sink.audio().getLast().length);
+    }
+
+    /** A sound that never played, stopped or dropped before it began, is never announced. */
+    @Test
+    void aSoundThatNeverPlayedIsNeverAnnounced() {
+        SpeakSession s = open();
+        s.text(speak("One moment."));
+        s.text("{\"type\":\"Flush\"}");
+        s.text("{\"type\":\"StartWorking\"}");
+        s.text("{\"type\":\"Clear\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"nothing-here\"}");
+        assertEquals(List.of("Cleared", "Warning"), said());
+    }
+
+    /**
+     * A client that never asks for a working sound, as Deepgram's never do, gets exactly what it did before: speech,
+     * {@code Flushed}, {@code Cleared}, and no message of Mauna's own (mauna#82).
+     */
+    @Test
+    void aClientThatNeverAsksForOneSeesNoChange() {
+        SpeakSession s = open();
+        s.text(speak("Hello there."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).chunk(new Audio(new float[4800], RATE));
+        speech(0).done();
+        at(100);
+        s.text(speak("And again."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(1).chunk(new Audio(new float[480], RATE));
+        s.text("{\"type\":\"Clear\"}");
+        s.text("{\"type\":\"Close\"}");
+        assertEquals(List.of("audio", "Flushed", "audio", "Cleared"), sink.kinds());
     }
 }
