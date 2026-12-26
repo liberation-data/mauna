@@ -54,7 +54,8 @@ import tools.jackson.databind.node.ObjectNode;
  * flush begins, when it fades out under that speech's start; {@code StopWorking}, {@code Clear}, {@code Close} and
  * {@link #MAX_WORKING} end it too. It is sent paced, {@link #FRAME} at a time and {@link #LEAD} ahead of when it
  * plays, so speech never queues behind a long stretch of it. {@code AddWorkingSound} adds a client's own sound for the
- * socket ({@link WorkingSounds}).
+ * socket ({@link WorkingSounds}). {@code WorkingStarted} and {@code WorkingStopped}, in order with the audio, bracket the
+ * frames that are the sound alone, so a client can tell them from speech.
  *
  * <p>{@code EndAfterSpeech} ends the conversation for an app whose agent decided to hang up (mauna#47): what is left is
  * spoken, as for {@code Close} but answered with {@code Flushed}, and once it has played and a grace window has passed
@@ -190,6 +191,16 @@ public final class SpeakSession implements Protocol {
     private final Map<String, Double> addedSeconds = new HashMap<>();
     /** The working sound: asked for, playing, or none. */
     private final WorkingPlayer player;
+    /**
+     * The working sound's name, as the client is told it in {@code WorkingStarted}: the one asked for last. Null until a
+     * {@code StartWorking} names one.
+     */
+    private String soundName;
+    /**
+     * The working sound the client was last told of with {@code WorkingStarted}, while the frames being sent are that
+     * sound alone; null once {@code WorkingStopped} has said they no longer are, or before any.
+     */
+    private String announced;
     /** The ticks that send it, to stop: running while one is asked for. */
     private Runnable ticks;
     /** The last of its frames sent: no more is sent while one waits to be written. */
@@ -418,6 +429,7 @@ public final class SpeakSession implements Protocol {
 
     private void clear() {
         stopBed();
+        bedStopped();
         pending.setLength(0);
         flushes.clear();
         queued = 0;
@@ -457,6 +469,7 @@ public final class SpeakSession implements Protocol {
         if (seat != null) seat.leave();
         dropEnd();
         stopBed();
+        announced = null;
         stop();
         flushes.clear();
         state = State.ENDED;
@@ -545,6 +558,7 @@ public final class SpeakSession implements Protocol {
         // that of one sent before a StartWorking renewing it, which is spoken first, pauses it until all is sent.
         float[] samples = player.underSpeech(f.sequence, audio.samples());
         if (player.none()) stopTicks();
+        bedStopped();
         lastWrite = play(samples);
     }
 
@@ -611,6 +625,7 @@ public final class SpeakSession implements Protocol {
         if (ending != null) cancelEnd("working");
         float[] fade = player.start(loop, nextSequence, nanos.getAsLong(), bedWrite.isDone());
         if (fade != null) sendBed(fade);
+        soundName = name;
         if (ticks == null) ticks = ticker.every(FRAME, () -> events.post(this::tick));
         tick();
     }
@@ -710,7 +725,28 @@ public final class SpeakSession implements Protocol {
      * hold speech back for as long as the sound plays.
      */
     private void sendBed(float[] samples) {
+        if (!soundName.equals(announced)) {
+            // The frames from here are this sound alone: the client is told before the first of them.
+            announced = soundName;
+            ObjectNode m = Reply.JSON.createObjectNode();
+            m.put("type", "WorkingStarted");
+            m.put("sound", soundName);
+            sink.text(Reply.JSON.writeValueAsString(m));
+        }
         bedWrite = play(samples);
+    }
+
+    /**
+     * Tells the client, with {@code WorkingStopped}, that the frames from here are no longer the working sound alone:
+     * speech follows, with the sound's fade mixed under its start, or nothing more of the sound. Once only, and only
+     * after a {@code WorkingStarted}: a client that never asked for a working sound never hears of one.
+     */
+    private void bedStopped() {
+        if (announced == null) return;
+        announced = null;
+        ObjectNode m = Reply.JSON.createObjectNode();
+        m.put("type", "WorkingStopped");
+        sink.text(Reply.JSON.writeValueAsString(m));
     }
 
     /**
@@ -729,6 +765,7 @@ public final class SpeakSession implements Protocol {
             sendBed(fade);
             lastWrite = bedWrite;
         }
+        if (state != State.ENDED) bedStopped();
         stopTicks();
     }
 
