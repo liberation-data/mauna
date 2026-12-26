@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
+
+Mauna is built against Fornax4j 0.4.8, and its plugin runs in a Fornax4j 0.4.8 server or later, as 0.4.0's did. New:
+the speak socket says where a working sound starts and stops (`WorkingStarted`, `WorkingStopped`), so a client can
+tell the sound from the reply; a 503 says when to try again; and CI and the release build on a pinned JDK.
 
 ### New
 
