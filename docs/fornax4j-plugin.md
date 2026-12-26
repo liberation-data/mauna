@@ -31,7 +31,8 @@ compressed uploads for it and says when it refuses a model call, and refuses to 
 ```
 
 The build is reproducible: the same commit, built with JDK 25 (the build's toolchain), gives the same jar, byte for
-byte, so its SHA-256 can be checked against the one on Central.
+byte, so its SHA-256 can be checked against the one on Central. Releases build with the Temurin build that
+[`.github/jdk-pins.txt`](../.github/jdk-pins.txt) names.
 
 It is one jar holding Mauna and the libraries it runs with (Jetty, Jackson, SLF4J and its binding to
 `java.util.logging`), as the server gives a plugin's class loader nothing but the JDK and Fornax4j's API. It doesn't

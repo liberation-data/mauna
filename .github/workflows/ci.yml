@@ -18,7 +18,8 @@ jobs:
       # before anything else, so a workflow that gets its JDK another way fails by name.
       - name: JDK pins
         run: |
-          python3 -I -c 'import yaml' 2> /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q python3-yaml; }
+          python3 -I -c 'import yaml' 2> /dev/null \
+            || { sudo apt-get update -q && sudo apt-get install -y -q python3-yaml; }
           shellcheck -S warning .github/scripts/jdk-pins-check-test.sh
           .github/scripts/jdk-pins-check-test.sh
           python3 -I .github/scripts/jdk-pins-check.py

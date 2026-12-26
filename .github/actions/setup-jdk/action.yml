@@ -1,7 +1,8 @@
-# A JDK pinned in .github/jdk-pins.txt (#81, as liberation-data/fornax4j pins its own): the runner's platform's line for this major, downloaded, its SHA-256
-# checked before anything unpacks or runs it, then installed by actions/setup-java as distribution: jdkfile. Like
-# setup-java with temurin, it sets JAVA_HOME_<major>_<ARCH> (JAVA_HOME_22_X64), JAVA_HOME and PATH: a job that needs
-# two JDKs calls it twice, the one for JAVA_HOME last, as the last of a multi-line java-version was.
+# A JDK pinned in .github/jdk-pins.txt (#81, as liberation-data/fornax4j pins its own): the runner's platform's line
+# for this major, downloaded, its SHA-256 checked before anything unpacks or runs it, then installed by
+# actions/setup-java as distribution: jdkfile. Like setup-java with temurin, it sets JAVA_HOME_<major>_<ARCH>
+# (JAVA_HOME_22_X64), JAVA_HOME and PATH: a job that needs two JDKs calls it twice, the one for JAVA_HOME last, as the
+# last of a multi-line java-version was.
 name: Set up a pinned JDK
 description: Installs the JDK pinned in .github/jdk-pins.txt for this major and the runner's platform, checked by SHA-256.
 inputs:

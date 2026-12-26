@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""jdk-pins-check.py [<pins file> [<workflows dir>]]: the JDK pins (#81; the same check as liberation-data/fornax4j's). Defaults: the repository's
-.github/jdk-pins.txt and .github/workflows; the local actions are the workflows dir's sibling `actions`.
+"""jdk-pins-check.py [<pins file> [<workflows dir>]]: the JDK pins (#81; liberation-data/fornax4j's check). Defaults:
+the repository's .github/jdk-pins.txt and .github/workflows; the local actions are the workflows dir's sibling
+`actions`.
 
 A job's JDK comes through .github/actions/setup-jdk, which installs the exact build and SHA-256 that jdk-pins.txt
 names. This check keeps it that way as the workflows change. It parses each workflow and local action as YAML
