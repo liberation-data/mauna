@@ -29,7 +29,7 @@ class WorkingPlayerTest {
 
     private void playing(short[] loop) {
         assertNull(player.start(loop, 1, 0, true));
-        assertEquals(LEAD, player.tick(true, true, 0).length);
+        assertEquals(LEAD, player.tick(true, 0, true, 0).length);
     }
 
     @Test
@@ -37,22 +37,41 @@ class WorkingPlayerTest {
         assertTrue(player.none());
         assertNull(player.start(steady(), 0, 0, true));
         assertInstanceOf(WorkingPlayer.Waiting.class, player.sound());
-        assertNull(player.tick(false, true, 0), "speech isn't idle");
+        assertNull(player.tick(false, 0, true, 0), "speech isn't idle");
         assertInstanceOf(WorkingPlayer.Waiting.class, player.sound());
-        float[] lead = player.tick(true, true, 5 * MS);
+        float[] lead = player.tick(true, 0, true, 5 * MS);
         assertEquals(LEAD, lead.length);
         assertEquals(0f, lead[0], "it fades in");
         assertInstanceOf(WorkingPlayer.Playing.class, player.sound());
-        assertNull(player.tick(true, true, 5 * MS), "nothing more is due");
-        assertNull(player.tick(true, false, 25 * MS), "not while its last frame waits to be written");
-        assertEquals(FRAME, player.tick(true, true, 25 * MS).length);
+        assertNull(player.tick(true, 0, true, 5 * MS), "nothing more is due");
+        assertNull(player.tick(true, 0, false, 25 * MS), "not while its last frame waits to be written");
+        assertEquals(FRAME, player.tick(true, 0, true, 25 * MS).length);
+    }
+
+    /** It begins a lead before the speech before it has played, and its pacing counts from there (mauna#88). */
+    @Test
+    void itBeginsALeadBeforeTheSpeechBeforeItHasPlayed() {
+        player.start(steady(), 0, 0, true);
+        assertNull(player.tick(true, 3000 * MS, true, 0), "speech plays for three seconds yet");
+        assertNull(player.tick(true, 100 * MS, true, 2900 * MS), "only a lead from its end");
+        assertInstanceOf(WorkingPlayer.Waiting.class, player.sound());
+        float[] first = player.tick(true, 80 * MS, true, 2920 * MS);
+        assertEquals(FRAME, first.length, "what plays by a lead from now: 20 ms of it");
+        assertEquals(0f, first[0], "it fades in");
+        assertInstanceOf(WorkingPlayer.Playing.class, player.sound());
+        assertEquals(3000 * MS, ((WorkingPlayer.Playing) player.sound()).started());
+        assertEquals(FRAME, player.tick(true, 0, true, 2940 * MS).length);
+        // 20 ms into it, LEAD + FRAME sent in all: a lead ahead of where it plays, as ever.
+        assertEquals(LEAD - FRAME, player.tick(true, 0, true, 3020 * MS).length);
+        assertFalse(player.expired(14_999 * MS), "its fifteen seconds still count from when it was asked for");
+        assertTrue(player.expired(15_000 * MS));
     }
 
     @Test
     void aClientThatFellBehindGetsOnlyWhatIsDueNow() {
         playing(steady());
-        assertEquals(LEAD + FRAME, player.tick(true, true, 1000 * MS).length);
-        assertEquals(FRAME, player.tick(true, true, 1020 * MS).length);
+        assertEquals(LEAD + FRAME, player.tick(true, 0, true, 1000 * MS).length);
+        assertEquals(FRAME, player.tick(true, 0, true, 1020 * MS).length);
     }
 
     @Test
@@ -70,7 +89,7 @@ class WorkingPlayerTest {
         playing(steady());
         player.underSpeech(0, new float[FADE]);
         assertInstanceOf(WorkingPlayer.Waiting.class, player.sound(), "paused under speech sent before it");
-        assertEquals(LEAD, player.tick(true, true, 0).length, "and plays on once speech is idle");
+        assertEquals(LEAD, player.tick(true, 0, true, 0).length, "and plays on once speech is idle");
         player.underSpeech(1, new float[FADE]);
         assertTrue(player.none(), "ended by speech sent after it");
         playing(steady());
