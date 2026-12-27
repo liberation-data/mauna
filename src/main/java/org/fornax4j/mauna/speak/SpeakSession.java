@@ -50,7 +50,7 @@ import tools.jackson.databind.node.ObjectNode;
  * theirs, and those of a piece cleared or ended meanwhile are dropped.
  *
  * <p>Mauna's own messages fill a voice agent's pauses with a working sound (mauna#40); stock clients never send them.
- * {@code StartWorking} plays a sound, looped, once the speech sent before it has been sent, until the speech of a later
+ * {@code StartWorking} plays a sound, looped, once the speech sent before it has played, until the speech of a later
  * flush begins, when it fades out under that speech's start; {@code StopWorking}, {@code Clear}, {@code Close} and
  * {@link #MAX_WORKING} end it too. It is sent paced, {@link #FRAME} at a time and {@link #LEAD} ahead of when it
  * plays, so speech never queues behind a long stretch of it. {@code AddWorkingSound} adds a client's own sound for the
@@ -494,8 +494,7 @@ public final class SpeakSession implements Protocol {
             if (done && !closing) {
                 // An end asked for: all its speech written, it waits for that to play, then the grace window.
                 long now = nanos.getAsLong();
-                long toPlay = playedBy == Long.MIN_VALUE ? 0 : Math.max(0, playedBy - now);   // none sent: none
-                long wait = toPlay + ending.grace.toNanos();
+                long wait = toPlay(now) + ending.grace.toNanos();
                 Ending e = ending;   // a timer that fires after its end was taken back, or replaced, ends nothing
                 e.timer = ticker.after(Duration.ofNanos(wait), () -> events.post(() -> conversationEnded(e)));
                 return;
@@ -705,7 +704,8 @@ public final class SpeakSession implements Protocol {
 
     /**
      * A tick of the working sound's pacing: stops it at {@link #MAX_WORKING}; starts it once the speech before it has
-     * been sent and written; and sends what is due, unless its last frame still waits to be written.
+     * been sent and written, and has played but for a {@link #LEAD}; and sends what is due, unless its last frame
+     * still waits to be written.
      */
     private void tick() {
         if (player.none() || state == State.ENDED) return;
@@ -715,7 +715,7 @@ public final class SpeakSession implements Protocol {
             return;
         }
         boolean idle = state == State.IDLE && current == null && flushes.isEmpty() && lastWrite.isDone();
-        float[] frame = player.tick(idle, bedWrite.isDone(), now);
+        float[] frame = player.tick(idle, toPlay(now), bedWrite.isDone(), now);
         if (frame != null) sendBed(frame);
     }
 
@@ -783,6 +783,9 @@ public final class SpeakSession implements Protocol {
 
     /** {@code d} in samples at {@code rate}. */
     static int samples(Duration d, int rate) { return (int) (d.toNanos() * rate / 1_000_000_000L); }
+
+    /** How long until the audio sent so far has played, from {@code now}: 0 if it has, or none was sent. */
+    private long toPlay(long now) { return playedBy == Long.MIN_VALUE ? 0 : Math.max(0, playedBy - now); }
 
     /**
      * Sends audio, and counts it toward {@link #playedBy}: what is sent plays once the audio before it has, or from

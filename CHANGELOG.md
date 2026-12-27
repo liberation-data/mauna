@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Other changes
+
+- A working sound asked for after speech begins once that speech has played, not once it has been sent. Speech is
+  sent faster than it plays, so the sound's frames queued behind the rest of it at the client, and the reply after the
+  sound waited behind that much sound, not the 100 ms lead. Now the sound's first frame is sent 100 ms before the
+  speech ends, and the same goes for a sound playing on after speech flushed before it
+  ([#88](https://github.com/liberation-data/mauna/issues/88)).
+
 ## 0.4.1
 
 Mauna is built against Fornax4j 0.4.8, and its plugin runs in a Fornax4j 0.4.8 server or later, as 0.4.0's did. New:
