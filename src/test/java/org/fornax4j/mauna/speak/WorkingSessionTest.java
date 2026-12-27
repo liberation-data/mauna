@@ -237,6 +237,8 @@ class WorkingSessionTest {
         sink.writes = CompletableFuture.completedFuture(null);
         rest.complete(null);
         at(80);
+        assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio", "audio", "Flushed"), sink.kinds(), "the sound waits for what is before it to play");
+        at(140);   // all sent before it plays by 220 ms: a lead before then, and a tick
         assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio", "audio", "Flushed", "WorkingStarted", "audio"), sink.kinds());
     }
 
@@ -284,7 +286,69 @@ class WorkingSessionTest {
         assertEquals(List.of("audio", "Flushed"), sink.kinds());
         at(60);
         assertEquals(List.of("audio", "Flushed", "WorkingStarted", "audio"), sink.kinds());
-        assertEquals(LEAD, sink.audio().get(1).length, "its pacing starts when it begins playing");
+        // The speech, sent at 40 ms, plays until 140 ms: the sound is due a lead ahead of where it plays after it.
+        assertEquals(FRAME, sink.audio().get(1).length, "its pacing starts where it begins playing");
+    }
+
+    /**
+     * Speech sent faster than it plays, and then {@code StartWorking}: the sound is sent from a lead before that speech
+     * has played, not as soon as it is sent, so the reply after it waits behind a lead of sound, not the rest of the
+     * speech's length too (mauna#88).
+     */
+    @Test
+    void aSoundAfterSpeechStartsWhereThatSpeechHasPlayedNotWhereItWasSent() {
+        SpeakSession s = open();
+        s.text(speak("Let me look that up."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).chunk(new Audio(new float[3 * RATE], RATE));   // three seconds of it, sent at once
+        speech(0).done();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        for (int t = 20; t <= 2900; t += 20) at(t);
+        assertEquals(List.of("audio", "Flushed"), sink.kinds(), "nothing of the sound before a lead from the speech's end");
+        at(2920);
+        assertEquals(List.of("audio", "Flushed", "WorkingStarted", "audio"), sink.kinds());
+        assertEquals(FRAME, sink.audio().get(1).length, "what plays by a lead from now, from three seconds on");
+        for (int t = 2940; t <= 5000; t += 20) at(t);
+        // The reply comes at five seconds: all sent so far less what has played is what it waits behind.
+        int sent = sink.audio().stream().mapToInt(a -> a.length).sum();
+        assertEquals(LEAD, sent - 5 * RATE, "a lead of sound, sent ahead");
+        s.text(speak("Found it."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(1).chunk(new Audio(new float[4800], RATE));
+        speech(1).done();
+        List<String> kinds = sink.kinds();
+        assertEquals(List.of("audio", "WorkingStopped", "audio", "Flushed"), kinds.subList(kinds.size() - 4, kinds.size()));
+        assertTrue(peak(sink.audio().getLast(), 0, 480) > 0, "the sound fades out under the reply's start");
+    }
+
+    @Test
+    void aReplyFlushedBeforeTheSpeechBeforeTheSoundHasPlayedGetsNoSound() {
+        SpeakSession s = open();
+        s.text(speak("Let me look that up."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).chunk(new Audio(new float[3 * RATE], RATE));
+        speech(0).done();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        at(1000);
+        s.text(speak("Found it."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(1).chunk(new Audio(new float[4800], RATE));
+        speech(1).done();
+        assertEquals(List.of("audio", "Flushed", "audio", "Flushed"), sink.kinds());
+        assertNull(ticks.tick);
+    }
+
+    @Test
+    void aSoundAfterAClearDoesntWaitForTheSpeechItDropped() {
+        SpeakSession s = open();
+        s.text(speak("Let me look that up."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).chunk(new Audio(new float[3 * RATE], RATE));
+        speech(0).done();
+        s.text("{\"type\":\"Clear\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        assertEquals(List.of("audio", "Flushed", "Cleared", "WorkingStarted", "audio"), sink.kinds());
+        assertEquals(LEAD, sink.audio().get(1).length);
     }
 
     @Test
@@ -426,7 +490,7 @@ class WorkingSessionTest {
         s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");
         speech(0).chunk(new Audio(new float[FADE], RATE));
         speech(0).done();
-        at(60);
+        at(140);   // the lead and the speech, sent at once, play until 220 ms
         assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio", "Flushed", "WorkingStarted", "audio"), sink.kinds());
         assertEquals(0, sink.audio().get(2)[0]);
     }
@@ -546,7 +610,7 @@ class WorkingSessionTest {
     }
 
     @Test
-    void speechFlushedBeforeARenewalPausesTheSoundUntilItIsSent() {
+    void speechFlushedBeforeARenewalPausesTheSoundUntilItHasPlayed() {
         // Playing, a reply is flushed, and then StartWorking comes again before the reply speaks: the reply is speech
         // sent before that StartWorking, so it's spoken first, the sound fading under it, and the sound plays on after.
         SpeakSession s = open();
@@ -561,8 +625,10 @@ class WorkingSessionTest {
         assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio"), sink.kinds(), "no sound goes between the reply's audio");
         speech(0).done();
         at(60);
+        assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio", "Flushed"), sink.kinds(), "sent, the reply hasn't played yet");
+        at(140);   // the lead and the reply, sent at once, play until 220 ms
         assertEquals(List.of("WorkingStarted", "audio", "WorkingStopped", "audio", "Flushed", "WorkingStarted", "audio"), sink.kinds());
-        assertEquals(LEAD, sink.audio().get(2).length, "it plays on once the reply is sent");
+        assertEquals(FRAME, sink.audio().get(2).length, "it plays on where the reply has played, a lead ahead");
         assertNotNull(ticks.tick);
     }
 

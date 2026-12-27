@@ -31,8 +31,9 @@ audio, or a server with working sounds off. Nothing else is sent in answer.
 ### When it plays and stops
 
 - **It waits for speech already flushed.** Speech you flushed before `StartWorking` is spoken first, and the sound
-  begins once that speech has all been sent. If the sound is already playing, it fades out under that speech and plays
-  on once it has been sent.
+  begins once that speech has played: Mauna sends its first frame 100 ms before that speech ends, taking the speech to
+  play in real time from when it was sent, so the sound follows on with no gap and doesn't queue up behind it. If the
+  sound is already playing, it fades out under that speech and plays on once that speech has played, in the same way.
 - **The next reply ends it.** It plays until speech from a flush sent after `StartWorking` begins. Then it fades out
   over 120 ms under the start of that speech, so there is no gap between them. The speech can be heard up to about
   100 ms later than with no sound playing: that much sound has already been sent ahead when the reply begins, and your
@@ -40,7 +41,8 @@ audio, or a server with working sounds off. Nothing else is sent in answer.
 - **`StopWorking`, `Clear` and `Close` end it too.** `StopWorking` and `Close` fade it out; `Clear` stops it at once,
   as it stops speech.
 - **It stops 15 seconds after `StartWorking`,** fading out, so a lost `StopWorking` never loops forever. Time spent
-  waiting for speech flushed before it counts. Send `StartWorking` again to keep it going: that renews the 15 seconds.
+  waiting for speech flushed before it to play counts. Send `StartWorking` again to keep it going: that renews the 15
+  seconds.
 - **Another sound can take over.** `StartWorking` with another name fades the playing sound out and starts the new one.
 
 ### Where it starts and stops
@@ -60,9 +62,10 @@ of the reply's audio. After `StopWorking`, `Close`, `EndAfterSpeech` or the 15-s
 fade. On `Clear` it comes at once, before `Cleared`. If the socket closes or fails while the sound plays, no
 `WorkingStopped` follows.
 
-A sound that never got to play, stopped or cleared while it waited for speech before it, sends neither message. So
-does a socket that never sends `StartWorking`, which is why Deepgram's clients see no change. A client that ties audio
-to the `Speak` it asked for treats the frames between the two messages as the sound's, so a reply's audio starts after
+A sound that never got to play sends neither message: one stopped or cleared while it waited for speech before it,
+overtaken by the next reply, or out of its 15 seconds. Nor is either sent on a socket that never sends `StartWorking`,
+which is why Deepgram's clients see no change. A client that ties audio to the `Speak` it asked for treats the frames
+between the two messages as the sound's, so a reply's audio starts after
 `WorkingStopped`. A client that just plays what comes can ignore both.
 
 ### How it's sent
