@@ -322,6 +322,36 @@ class WorkingSessionTest {
     }
 
     @Test
+    void aReplyFlushedBeforeTheSpeechBeforeTheSoundHasPlayedGetsNoSound() {
+        SpeakSession s = open();
+        s.text(speak("Let me look that up."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).chunk(new Audio(new float[3 * RATE], RATE));
+        speech(0).done();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        at(1000);
+        s.text(speak("Found it."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(1).chunk(new Audio(new float[4800], RATE));
+        speech(1).done();
+        assertEquals(List.of("audio", "Flushed", "audio", "Flushed"), sink.kinds());
+        assertNull(ticks.tick);
+    }
+
+    @Test
+    void aSoundAfterAClearDoesntWaitForTheSpeechItDropped() {
+        SpeakSession s = open();
+        s.text(speak("Let me look that up."));
+        s.text("{\"type\":\"Flush\"}");
+        speech(0).chunk(new Audio(new float[3 * RATE], RATE));
+        speech(0).done();
+        s.text("{\"type\":\"Clear\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        assertEquals(List.of("audio", "Flushed", "Cleared", "WorkingStarted", "audio"), sink.kinds());
+        assertEquals(LEAD, sink.audio().get(1).length);
+    }
+
+    @Test
     void stopWorkingFadesItOut() {
         SpeakSession s = open();
         s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");

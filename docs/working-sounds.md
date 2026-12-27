@@ -62,9 +62,10 @@ of the reply's audio. After `StopWorking`, `Close`, `EndAfterSpeech` or the 15-s
 fade. On `Clear` it comes at once, before `Cleared`. If the socket closes or fails while the sound plays, no
 `WorkingStopped` follows.
 
-A sound that never got to play, stopped or cleared while it waited for speech before it, sends neither message. So
-does a socket that never sends `StartWorking`, which is why Deepgram's clients see no change. A client that ties audio
-to the `Speak` it asked for treats the frames between the two messages as the sound's, so a reply's audio starts after
+A sound that never got to play sends neither message: one stopped or cleared while it waited for speech before it,
+overtaken by the next reply, or out of its 15 seconds. Nor is either sent on a socket that never sends `StartWorking`,
+which is why Deepgram's clients see no change. A client that ties audio to the `Speak` it asked for treats the frames
+between the two messages as the sound's, so a reply's audio starts after
 `WorkingStopped`. A client that just plays what comes can ignore both.
 
 ### How it's sent
