@@ -554,7 +554,7 @@ public final class SpeakSession implements Protocol {
         }
         f.samples += audio.samples().length;
         // Speech fades a playing working sound out under its start. That of a flush sent after StartWorking ends it;
-        // that of one sent before a StartWorking renewing it, which is spoken first, pauses it until all is sent.
+        // that of one sent before a StartWorking renewing it, which is spoken first, pauses it until that has played.
         float[] samples = player.underSpeech(f.sequence, audio.samples());
         if (player.none()) stopTicks();
         bedStopped();

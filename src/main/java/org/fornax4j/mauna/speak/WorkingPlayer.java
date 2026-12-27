@@ -136,7 +136,7 @@ final class WorkingPlayer {
      * Speech of the flush {@code sequence} (-1 for a {@code Close}'s) is about to be sent. A playing sound fades out
      * under it, over {@link SpeakSession#FADE}: mixed into this chunk and, where it is shorter, the chunks after, so the
      * speech waits for none of it. Speech of a flush sent after the sound was asked for ends the sound; speech sent
-     * before pauses it, to play on once that speech is all sent.
+     * before pauses it, to play on once that speech has played.
      *
      * @return the samples to send: {@code speech} itself where nothing is mixed in
      */
