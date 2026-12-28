@@ -622,8 +622,7 @@ public final class SpeakSession implements Protocol {
             loop = working.loop(name, params.sampleRate());
         }
         if (ending != null) cancelEnd("working");
-        float[] fade = player.start(loop, nextSequence, nanos.getAsLong(), bedWrite.isDone());
-        if (fade != null) sendBed(fade);
+        player.start(loop, nextSequence, nanos.getAsLong());
         soundName = name;
         if (ticks == null) ticks = ticker.every(FRAME, () -> events.post(this::tick));
         tick();
