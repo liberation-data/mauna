@@ -10,8 +10,8 @@
 // - the booking: not two nights from a Friday in the Presidential Suite with all four extras, declined at $11,300;
 // - the call not ended by the goodbye;
 // - with TIMING=1 (only on a GPU no other job is using): her first audio later than its limit (LIMITS: 3.0 s after
-//   the guest stopped for a plain reply, 4.0 s for one that calls a tool, 3.5 s after the typing sound's least time
-//   for the charge);
+//   the guest stopped for a plain reply, 4.0 s for one that calls a tool, 5.0 s after she begins the charge for the
+//   reply after it);
 // - her speech not heard back word for word: each reply she finished, transcribed by Mauna's listen.
 //
 // Start Mauna and a Fornax4j server with a chat model (README), then:
@@ -32,7 +32,7 @@ import type { ChatSpan } from './chat-timing.ts'
 import { fornaxChat } from '../src/chat.ts'
 import { now } from '../src/cues.ts'
 import type { Cue, CueName } from '../src/cues.ts'
-import { PROCESSING_MS, Session } from '../src/session.ts'
+import { Session } from '../src/session.ts'
 import type { Ear, EarHandlers, Listening } from '../src/session.ts'
 import { AS_HEARD, EXPECTED_TOTAL, SCRIPT } from '../src/script.ts'
 import { TurnText } from '../src/turn-text.ts'
@@ -56,25 +56,25 @@ const TIMING = process.env.TIMING === '1'
  * - plain: a reply with no tool call, from the guest's speech ending. 3.0 s, met (1.6 s measured).
  * - tool: a reply that needs a tool (her first, with the rooms looked up for her before it rather than by her, and
  *   pricing the stay), from the guest's speech ending: 4.0 s; 1.9–2.0 s and 3.6–3.7 s measured. While she prices the stay,
- *   the typing sound plays from when she begins the call, about 1.8 s after the guest stops.
- * - charge: the reply after the card is charged, from the end of the typing sound's least time: the app plays it for
- *   at least PROCESSING_MS (1.5 s) on purpose, from when she begins the charge, as she puts the card through: 3.5 s,
- *   met (0.9 s measured).
+ *   Mauna's working sound plays from when she begins the call, about 1.8 s after the guest stops.
+ * - charge: the reply after the card is charged, from when she begins the charge (and Mauna's working sound with it) to
+ *   her first audio after it: 5.0 s, the bound it had when the app played its own typing sound for at least 1.5 s and
+ *   allowed 3.5 s after that (2.4 s from the charge's start measured then).
  */
-export const LIMITS = { plain: 3000, tool: 4000, charge: 3500 } as const
+export const LIMITS = { plain: 3000, tool: 4000, charge: 5000 } as const
 /** The kind of each of her four replies, in the script's order. */
 export const REPLY_KINDS = ['tool', 'plain', 'tool', 'charge'] as const
 
 /**
- * The charge's reply: from the end of the typing sound's least time (`processingMs` after the charge's
- * 'processing-started', which comes as she begins the call where the chat server streams it) to her
- * first audio after the charge, which is when the typing sound stops ('processing-ended'); null if either is missing.
- * ('speech-started' can't be used: it is the reply's first audio, before the charge if she spoke first.)
+ * The charge's reply: from the charge's 'processing-started', as she begins the call where the chat server streams it
+ * and Mauna's working sound is asked for, to her first audio after the charge, not the working sound's, which is when
+ * she stops typing ('processing-ended'); null if either is missing. ('speech-started' can't be used: it is the reply's
+ * first audio, before the charge if she spoke first.)
  */
-export function chargeLatency(cues: readonly Cue[], processingMs = PROCESSING_MS): number | null {
+export function chargeLatency(cues: readonly Cue[]): number | null {
     const started = cues.find((c) => c.cue === 'processing-started' && c.what === 'charge')
     const ended = started && cues.find((c) => c.cue === 'processing-ended' && c.t >= started.t)
-    return started && ended ? ended.t - (started.t + processingMs) : null
+    return started && ended ? ended.t - started.t : null
 }
 
 /**
@@ -307,7 +307,10 @@ class WavEar implements Ear {
 
 // ---- the voice's speakers: a clock, and what was played on it ----
 
-/** Plays nothing: keeps time as speakers would, and keeps each reply's audio as it was scheduled. */
+/**
+ * Plays nothing: keeps time as speakers would, and keeps each reply's speech as it was scheduled. Mauna's working sound
+ * isn't kept: what is kept is heard back as her words.
+ */
 export class ClockPlayback implements Playback {
     private readonly zero = performance.now()
     /** The audio scheduled since the last take, with when each part plays. */
@@ -318,8 +321,8 @@ export class ClockPlayback implements Playback {
         return (performance.now() - this.zero) / 1000
     }
 
-    play(samples: Int16Array, at: number): number {
-        this.scheduled.push({ samples, at })
+    play(samples: Int16Array, at: number, filler = false): number {
+        if (!filler) this.scheduled.push({ samples, at })
         return at + samples.length / RATE
     }
 
@@ -435,7 +438,7 @@ async function call(lines: Int16Array[]): Promise<void> {
     const state = session.current
     console.log('the call:')
     for (const turn of state.turns) console.log(`  ${turn.who}: ${turn.text}${turn.cutOff ? ' [cut off]' : ''}`)
-    console.log(`  latencies: ${state.latencies.map((l) => `${Math.round(l)} ms`).join(', ')}; the charge after the typing sound's least time: ${chargeMs === null ? 'none' : `${Math.round(chargeMs)} ms`}`)
+    console.log(`  latencies: ${state.latencies.map((l) => `${Math.round(l)} ms`).join(', ')}; the charge's reply after she began it: ${chargeMs === null ? 'none' : `${Math.round(chargeMs)} ms`}`)
     // the CPU's load skews GPU timing on a machine whose CPU and GPU share a power limit: said with the times
     console.log("  where each reply's time went, in ms from the guest's speech ending:")
     for (const line of replyTimelines(cues, spans)) console.log(`    ${line}`)
@@ -460,7 +463,7 @@ async function call(lines: Int16Array[]): Promise<void> {
     check(state.latencies.length === 4, `she answered four times (${state.latencies.length})`)
     if (TIMING) {
         for (const r of latencyChecks(state.latencies, chargeMs)) {
-            const from = r.kind === 'charge' ? "the typing sound's least time" : 'the guest stopped'
+            const from = r.kind === 'charge' ? 'she began the charge' : 'the guest stopped'
             check(r.ms <= r.limit, `reply ${r.reply} (${r.kind}): first audio ${Math.round(r.ms)} ms after ${from}, at most ${r.limit}`)
         }
     }

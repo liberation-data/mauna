@@ -12,8 +12,8 @@ class FakeSocket {
     }
     connect() {}
     async waitForOpen() {}
-    sendText(message: { text: string }) {
-        this.sent.push(`Speak ${message.text}`)
+    sendText(message: { type: string; text?: string; sound?: string }) {
+        this.sent.push(message.type === 'Speak' ? `Speak ${message.text}` : [message.type, message.sound].filter(Boolean).join(' '))
     }
     sendFlush() {
         this.sent.push('Flush')
@@ -32,6 +32,12 @@ class FakeSocket {
     }
     flushed() {
         this.emit('message', { type: 'Flushed' })
+    }
+    workingStarted(sound = 'typing') {
+        this.emit('message', { type: 'WorkingStarted', sound })
+    }
+    workingStopped() {
+        this.emit('message', { type: 'WorkingStopped' })
     }
 }
 
@@ -58,8 +64,11 @@ vi.mock('@deepgram/sdk', () => ({
 class FakePlayback implements Playback {
     currentTime = 100
     played: number[][] = []
-    play(samples: Int16Array, at: number): number {
+    /** The working sound's samples, of those played. */
+    filler: number[][] = []
+    play(samples: Int16Array, at: number, filler = false): number {
         this.played.push([...samples])
+        if (filler) this.filler.push([...samples])
         return at + samples.length / 24000
     }
     stopAll() {}
@@ -241,5 +250,149 @@ describe('the voice', () => {
         socket.audio(7)
         await vi.waitFor(() => expect(playback.played).toHaveLength(2))
         expect(playback.played[1]).toEqual([7])
+    })
+
+    describe("with Mauna's working sound", () => {
+        it('asks for it after what was said, plays its frames as no piece, and starts the piece after WorkingStopped', async () => {
+            const { voice, playback, events, handlers } = setup()
+            voice.begin(handlers)
+            voice.say('One moment.')
+            voice.startWorking('typing')
+            voice.say('It has been declined.')
+            voice.end()
+            await settle()
+            const socket = sockets[0]
+            // A piece followed it, which ends it: no StopWorking.
+            expect(socket.sent).toEqual(['Speak One moment.', 'Flush', 'StartWorking typing', 'Speak It has been declined.', 'Flush'])
+            socket.audio(1)
+            socket.flushed()
+            socket.workingStarted()
+            socket.audio(9, 9)
+            socket.audio(9)
+            await vi.waitFor(() => expect(playback.played).toHaveLength(3))
+            // The sound isn't the next piece starting, nor what is left of the reply.
+            expect(events).toEqual(['start 0 One moment.'])
+            expect(voice.remainingMs()).toBeNull()
+            socket.workingStopped()
+            socket.audio(2)
+            socket.flushed()
+            await vi.waitFor(() => expect(events).toEqual(['start 0 One moment.', 'start 1 It has been declined.', 'finished']))
+            expect(playback.played).toEqual([[1], [9, 9], [9], [2]])
+            expect(playback.filler).toEqual([[9, 9], [9]])
+        })
+
+        it('plays its frames with no piece waiting, and stops it if nothing is said after it', async () => {
+            const { voice, playback, events, handlers } = setup()
+            voice.begin(handlers)
+            voice.say('One moment.')
+            voice.startWorking('typing')
+            await settle()
+            const socket = sockets[0]
+            socket.audio(1)
+            socket.flushed()
+            socket.workingStarted()
+            socket.audio(9)
+            await vi.waitFor(() => expect(playback.filler).toEqual([[9]]))
+            expect(events).toEqual(['start 0 One moment.'])
+            voice.end()
+            await settle()
+            expect(socket.sent.at(-1)).toBe('StopWorking')
+            // The fade, then WorkingStopped with nothing after it: the reply was over at its last piece.
+            socket.audio(8)
+            socket.workingStopped()
+            await vi.waitFor(() => expect(events).toEqual(['start 0 One moment.', 'finished']))
+            expect(playback.filler).toEqual([[9], [8]])
+
+            // The next reply's audio is its own, not the sound's.
+            voice.begin(handlers)
+            voice.say('Lovely.')
+            voice.end()
+            await settle()
+            socket.audio(3)
+            socket.flushed()
+            await vi.waitFor(() => expect(events).toEqual(['start 0 One moment.', 'finished', 'start 0 Lovely.', 'finished']))
+            expect(playback.filler).toEqual([[9], [8]])
+        })
+
+        it('clears it when cut off while it plays, with WorkingStopped before Cleared', async () => {
+            const { voice, playback, events, handlers } = setup()
+            voice.begin(handlers)
+            voice.say('One moment.')
+            voice.startWorking('typing')
+            await settle()
+            const socket = sockets[0]
+            socket.audio(1)
+            socket.flushed()
+            socket.workingStarted()
+            socket.audio(9)
+            await vi.waitFor(() => expect(playback.filler).toHaveLength(1))
+            playback.currentTime = 101
+            // Every piece is spoken, but the sound plays on: Mauna is asked to drop it.
+            expect(voice.stop()).toEqual(['One moment.'])
+            await settle()
+            expect(socket.sent.at(-1)).toBe('Clear')
+
+            voice.begin(handlers)
+            voice.say('Two.')
+            voice.end()
+            socket.audio(9)
+            socket.workingStopped()
+            socket.emit('message', { type: 'Cleared' })
+            socket.audio(2)
+            socket.flushed()
+            await vi.waitFor(() => expect(events).toContain('finished'))
+            expect(events).toEqual(['start 0 One moment.', 'start 0 Two.', 'finished'])
+            expect(playback.played).toEqual([[1], [9], [2]])
+        })
+
+        it('opens no socket just to stop it once the socket it played on has closed', async () => {
+            const { voice, events, handlers } = setup()
+            voice.begin(handlers)
+            voice.startWorking('typing')
+            await settle()
+            sockets[0].workingStarted()
+            sockets[0].emit('close')
+            voice.end()
+            await settle()
+            // The sound went with the socket: nothing to stop, and no new socket that could fail a finished reply.
+            expect(sockets).toHaveLength(1)
+            expect(sockets[0].sent).toEqual(['StartWorking typing'])
+            await vi.waitFor(() => expect(events).toEqual(['finished']))
+        })
+
+        it("takes a new socket's audio as speech after one closed while the sound played", async () => {
+            const { voice, playback, events, handlers } = setup()
+            voice.begin(handlers)
+            voice.startWorking('typing')
+            await settle()
+            sockets[0].workingStarted()
+            sockets[0].emit('close')
+
+            // No WorkingStopped followed on the closed socket.
+            voice.say('Declined.')
+            voice.end()
+            await settle()
+            sockets[1].audio(2)
+            sockets[1].flushed()
+            await vi.waitFor(() => expect(events).toEqual(['start 0 Declined.', 'finished']))
+            expect(playback.filler).toEqual([])
+        })
+
+        it('sends no Clear when cut off once a piece after it has been spoken', async () => {
+            const { voice, handlers } = setup()
+            voice.begin(handlers)
+            voice.startWorking('typing')
+            voice.say('Declined.')
+            await settle()
+            const socket = sockets[0]
+            socket.workingStarted()
+            socket.workingStopped()
+            socket.audio(2)
+            socket.flushed()
+            await settle()
+            voice.stop()
+            await settle()
+            expect(socket.sent).toEqual(['StartWorking typing', 'Speak Declined.', 'Flush'])
+        })
     })
 })

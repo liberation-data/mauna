@@ -80,11 +80,17 @@ class FakeVoice implements Voice {
     ended = false
     started = 0
     stops = 0
+    /** Each working sound asked for: its name, and how many pieces had been said before it. */
+    working: { sound: string; after: number }[] = []
     begin(handlers: VoiceHandlers) {
         this.handlers = handlers
         this.said = []
+        this.working = []
         this.ended = false
         this.started = 0
+    }
+    startWorking(sound: string) {
+        this.working.push({ sound, after: this.said.length })
     }
     say(piece: string) {
         this.said.push(piece)
@@ -108,28 +114,17 @@ class FakeVoice implements Voice {
     }
 }
 
-/** The keyboard: whether it is playing, and how often it started. */
-class FakeKeyboard {
-    playing = false
-    starts = 0
-    start() {
-        this.playing = true
-        this.starts++
-    }
-    stop() {
-        this.playing = false
-    }
-}
-
-function setup(processingMs = 0) {
+function setup() {
     const ear = new FakeEar()
     const voice = new FakeVoice()
     const chat = new FakeChat()
-    const keyboard = new FakeKeyboard()
     const cues: { cue: CueName; detail?: Record<string, unknown> }[] = []
-    const session = new Session({ ear, voice, chat, keyboard, processingMs, today: () => TODAY, cue: (cue, detail) => cues.push({ cue, detail }) })
-    return { ear, voice, chat, keyboard, cues, session }
+    const session = new Session({ ear, voice, chat, today: () => TODAY, cue: (cue, detail) => cues.push({ cue, detail }) })
+    return { ear, voice, chat, cues, session }
 }
+
+/** Mauna's typing, asked for after `after` pieces. */
+const typing = (after: number) => ({ sound: 'typing', after })
 
 describe('a turn', () => {
     it('listens on a tap, replies to what was heard, and speaks it piece by piece', async () => {
@@ -602,7 +597,6 @@ describe('the card on file', () => {
             before?: (s: ReturnType<typeof setup>) => void
             stay?: unknown
             stillWriting?: boolean
-            processingMs?: number
             lead?: string
             text?: string
             /** Run once she has begun the charge, its name streamed, before its arguments come. */
@@ -611,7 +605,7 @@ describe('the card on file', () => {
             first?: (s: ReturnType<typeof setup>) => Promise<void>
         } = {},
     ) {
-        const s = setup(options.processingMs ?? 0)
+        const s = setup()
         s.chat.bookings.push(JSON.stringify({ latest_line: 'adds an extra', check_in: 'friday', nights: 2, guests: null, room: 'presidential', add_ons: EXTRAS }))
         options.before?.(s)
         s.session.tap()
@@ -743,7 +737,8 @@ describe('the card on file', () => {
         // The charge waits: nothing is answered or charged while the line is read.
         expect(replies(s.chat)).toBe(2)
         expect(s.session['charged']).toBeNull()
-        expect(s.keyboard.playing).toBe(false)
+        expect(s.voice.working).toEqual([])
+        expect(s.session.current.processing).toBeNull()
         s.release()
         for (let i = 0; i < 4; i++) await tick()
         // The card changed as it waited: refused, with the card as it now is.
@@ -761,7 +756,8 @@ describe('the card on file', () => {
         await tick()
         expect(s.chat.requests.filter((r) => !r.response_format).at(-1)!.messages.at(-1)).toMatchObject({ tool_call_id: 'd', content: '{"status":"declined","total":"$11,300"}' })
         expect(s.session.current.booking).toEqual({ ...CHARGED, payment: 'none' })
-        expect(s.keyboard.playing).toBe(true)
+        expect(s.voice.working).toEqual([typing(0)])
+        expect(s.session.current.processing).toBe('charge')
     })
 
     it('lets her charge again after a refusal for a changed card, even in her last tool round', async () => {
@@ -780,9 +776,10 @@ describe('the card on file', () => {
         expect(s.session.current.booking).toEqual({ ...CHARGED, payment: 'none' })
     })
 
-    it('keeps the keyboard playing from a refused charge through what she says before charging again', async () => {
+    it('types on from a refused charge through what she says before charging again, asking for the sound again after it', async () => {
         const s = await yesWhileRead(false, true)
-        expect(s.keyboard.playing).toBe(true)
+        expect(s.voice.working).toEqual([typing(0)])
+        expect(s.session.current.processing).toBe('charge')
         s.release()
         for (let i = 0; i < 4; i++) await tick()
         s.chat.text('Let me try that again.')
@@ -796,11 +793,12 @@ describe('the card on file', () => {
         s.chat.open.close()
         for (let i = 0; i < 4; i++) await tick()
         expect(s.voice.said[0]).toBe('Let me try that again.')
+        // What she said ends Mauna's sound, so it is asked for again after it: once, though the charge then goes through.
+        expect(s.voice.working).toEqual([typing(0), typing(1)])
         s.voice.play(2)
-        expect(s.keyboard.playing).toBe(true)
+        expect(s.session.current.processing).toBe('charge')
         s.voice.play(3)
-        expect(s.keyboard.playing).toBe(false)
-        expect(s.keyboard.starts).toBe(1)
+        expect(s.session.current.processing).toBeNull()
     })
 
     it('charges nothing if the guest cuts in while the charge waits, and the card still gets the read', async () => {
@@ -809,7 +807,8 @@ describe('the card on file', () => {
         s.release()
         for (let i = 0; i < 4; i++) await tick()
         expect(s.session['charged']).toBeNull()
-        expect(s.keyboard.playing).toBe(false)
+        expect(s.voice.working).toEqual([])
+        expect(s.session.current.processing).toBeNull()
         expect(s.session.current.booking).toMatchObject({ roomId: 'presidential', addOnIds: EXTRAS, payment: 'none' })
         // The waiting charge was never answered.
         expect(s.chat.requests.filter((r) => !r.response_format)).toHaveLength(2)
@@ -896,55 +895,46 @@ describe('the card on file', () => {
         expect(s.session.current.booking).toMatchObject({ roomId: 'garden', addOnIds: [] })
     })
 
-    it('plays the keyboard while the charge goes through, holds her words its least time, and stops as she speaks', async () => {
-        const { voice, keyboard, cues, session } = await bookIt({ processingMs: 60 })
-        expect(keyboard.playing).toBe(true)
+    it("asks for Mauna's working sound as the charge goes through, says what she writes at once, and stops typing as she speaks", async () => {
+        const { voice, cues, session } = await bookIt()
+        expect(voice.working).toEqual([typing(0)])
         expect(session.current.processing).toBe('charge')
-        // Written, but held: she says nothing until the keyboard has played its least time.
-        expect(voice.said).toEqual([])
-        expect(cues.map((c) => c.cue)).toContain('processing-started')
-        await new Promise((resolve) => setTimeout(resolve, 80))
+        // Nothing held: the sound plays until her speech begins.
         expect(voice.said).toHaveLength(2)
         expect(voice.ended).toBe(true)
-        // Until her first audio, the keyboard plays on.
-        expect(keyboard.playing).toBe(true)
         voice.play(2)
-        expect(keyboard.playing).toBe(false)
         expect(session.current.processing).toBeNull()
         expect(cues.filter((c) => c.cue.startsWith('processing')).map((c) => c.cue)).toEqual(['processing-started', 'processing-ended'])
-        expect(keyboard.starts).toBe(1)
+        // The sound is asked for and nothing more: her speech ends it.
+        expect(voice.working).toHaveLength(1)
     })
 
-    it('starts the keyboard as she begins the charge, and holds her words only what is left of its least time', async () => {
-        const { voice, keyboard, cues, session } = await bookIt({
-            processingMs: 60,
-            begun: async ({ keyboard, session }) => {
-                expect(keyboard.playing).toBe(true)
+    it('asks for the sound as she begins the charge, and once only', async () => {
+        const { voice, cues, session } = await bookIt({
+            begun: async ({ voice, session }) => {
+                expect(voice.working).toEqual([typing(0)])
                 expect(session.current.processing).toBe('charge')
-                await new Promise((resolve) => setTimeout(resolve, 80))
             },
         })
-        // The least time went by while she wrote the call: her words go to the voice at once.
-        expect(voice.said).toHaveLength(2)
-        expect(keyboard.starts).toBe(1)
+        expect(voice.working).toEqual([typing(0)])
         expect(cues.filter((c) => c.cue === 'processing-started')).toEqual([{ cue: 'processing-started', detail: { what: 'charge' } }])
         voice.play(2)
-        expect(keyboard.playing).toBe(false)
+        expect(session.current.processing).toBeNull()
     })
 
-    it('keeps the keyboard playing through what she said before the charge, and stops it as she speaks after', async () => {
-        const { voice, keyboard } = await bookIt({ lead: 'One moment', begun: async () => {} })
-        // "One moment" went to the voice as the charge began, and plays over the keyboard.
+    it('asks for the sound after what she said before the charge, and stops typing as she speaks after', async () => {
+        const { voice, session } = await bookIt({ lead: 'One moment', begun: async () => {} })
+        // "One moment" went to the voice as the charge began: the sound plays after it.
         expect(voice.said[0]).toBe('One moment')
+        expect(voice.working).toEqual([typing(1)])
         voice.play(2)
-        expect(keyboard.playing).toBe(true)
+        expect(session.current.processing).toBe('charge')
         voice.play(3)
-        expect(keyboard.playing).toBe(false)
+        expect(session.current.processing).toBeNull()
     })
 
-    it('turns the keyboard from a price to a charge, playing over what she says between, and holds her words from the charge', async () => {
-        const { voice, keyboard, cues, session } = await bookIt({
-            processingMs: 60,
+    it('turns typing from a price to a charge, asking for the sound again after the price she says between', async () => {
+        const { voice, cues, session } = await bookIt({
             first: async ({ chat }) => {
                 chat.open.push({ kind: 'tool_call_started', name: 'price_stay' })
                 await tick()
@@ -954,31 +944,28 @@ describe('the card on file', () => {
                 await tick()
                 chat.text('That comes to $11,300.')
                 await tick()
-                await new Promise((resolve) => setTimeout(resolve, 80))
             },
             begun: async () => {},
         })
         expect(cues.filter((c) => c.cue === 'processing-started').map((c) => c.detail)).toEqual([{ what: 'price' }, { what: 'charge' }])
         expect(session.current.processing).toBe('charge')
-        // The price she says before the charge plays over the keyboard; the decline waits the charge's least time.
-        expect(voice.said).toEqual(['That comes to $11,300.'])
+        expect(voice.said[0]).toBe('That comes to $11,300.')
+        expect(voice.working).toEqual([typing(0), typing(1)])
         voice.play(2)
-        expect(keyboard.playing).toBe(true)
-        await new Promise((resolve) => setTimeout(resolve, 80))
+        expect(session.current.processing).toBe('charge')
         voice.play(3)
-        expect(keyboard.playing).toBe(false)
-        expect(keyboard.starts).toBe(1)
+        expect(session.current.processing).toBeNull()
     })
 
-    it('plays the keyboard while she prices the stay, from when she begins the call until she speaks', async () => {
-        const { ear, chat, voice, keyboard, cues, session } = setup(60)
+    it('asks for the sound while she prices the stay, from when she begins the call until she speaks', async () => {
+        const { ear, chat, voice, cues, session } = setup()
         session.tap()
         await tick()
         ear.hear('All the extras, please.')
         await tick()
         chat.open.push({ kind: 'tool_call_started', name: 'price_stay' })
         await tick()
-        expect(keyboard.playing).toBe(true)
+        expect(voice.working).toEqual([typing(0)])
         expect(session.current.processing).toBe('price')
         chat.open.push({ kind: 'tool_calls', calls: [{ id: 'p', type: 'function', function: { name: 'price_stay', arguments: JSON.stringify({ room: 'presidential', nights: 2, add_ons: EXTRAS }) } }] })
         chat.open.close()
@@ -988,68 +975,74 @@ describe('the card on file', () => {
         chat.open.close()
         await tick()
         await tick()
-        // Nothing held for a price: she speaks as soon as it is written, and the keyboard stops as she does.
         expect(voice.said).toEqual(['That’s $11,300.'])
         voice.play(2)
-        expect(keyboard.playing).toBe(false)
         expect(session.current.processing).toBeNull()
+        expect(voice.working).toHaveLength(1)
         expect(cues.filter((c) => c.cue === 'processing-started')).toEqual([{ cue: 'processing-started', detail: { what: 'price' } }])
     })
 
-    it('plays no keyboard while she looks the catalogue up', async () => {
-        const { ear, chat, keyboard, session } = setup()
+    it('turns typing from a price to a charge with nothing said between, the sound playing on unasked', async () => {
+        const { ear, chat, voice, cues, session } = setup()
+        session.tap()
+        await tick()
+        ear.hear('All the extras, and put it on my card.')
+        await tick()
+        chat.open.push({ kind: 'tool_call_started', name: 'price_stay' })
+        chat.open.push({ kind: 'tool_call_started', name: 'charge_card_on_file' })
+        await tick()
+        expect(voice.working).toEqual([typing(0)])
+        expect(session.current.processing).toBe('charge')
+        expect(cues.filter((c) => c.cue === 'processing-started').map((c) => c.detail)).toEqual([{ what: 'price' }, { what: 'charge' }])
+    })
+
+    it('asks for no sound while she looks the catalogue up', async () => {
+        const { ear, chat, voice, session } = setup()
         session.tap()
         await tick()
         ear.hear('All the extras, please.')
         await tick()
         chat.open.push({ kind: 'tool_call_started', name: 'look_up_catalogue' })
         await tick()
-        expect(keyboard.playing).toBe(false)
+        expect(voice.working).toEqual([])
         expect(session.current.processing).toBeNull()
     })
 
-    it('stops the keyboard as she speaks after the charge, even if she spoke before it', async () => {
-        const { voice, keyboard, session } = await bookIt({ lead: 'One moment. ' })
-        expect(keyboard.playing).toBe(true)
+    it('stops typing as she speaks after the charge, even if she spoke before it', async () => {
+        const { voice, session } = await bookIt({ lead: 'One moment. ' })
+        expect(voice.working).toEqual([typing(1)])
+        expect(session.current.processing).toBe('charge')
         // "One moment." played before the charge; the decline line is the first piece after it.
         voice.play(3)
-        expect(keyboard.playing).toBe(false)
         expect(session.current.processing).toBeNull()
     })
 
-    it('stops the keyboard, and says nothing held, if the guest cuts in while it plays', async () => {
-        const { voice, keyboard, session } = await bookIt({ processingMs: 60 })
+    it('stops typing, and the voice, if the guest cuts in while she types', async () => {
+        const { voice, session } = await bookIt()
         session.tap()
-        expect(keyboard.playing).toBe(false)
+        expect(voice.stops).toBe(1)
         expect(session.current.processing).toBeNull()
-        await new Promise((resolve) => setTimeout(resolve, 80))
-        expect(voice.said).toEqual([])
     })
 
-    it('stops the keyboard, and says nothing held, if the voice fails while it plays', async () => {
-        const { voice, keyboard, session } = await bookIt({ processingMs: 60 })
+    it('stops typing if the voice fails while she types', async () => {
+        const { voice, session } = await bookIt()
         voice.handlers!.onError(new Error('gone'))
-        expect(keyboard.playing).toBe(false)
+        expect(voice.stops).toBe(1)
         expect(session.current).toMatchObject({ processing: null, phase: 'idle' })
-        await new Promise((resolve) => setTimeout(resolve, 80))
-        expect(voice.said).toEqual([])
     })
 
-    it('ends a charged reply with nothing to say once the keyboard has played, and stops it', async () => {
-        const { voice, keyboard, session } = await bookIt({ text: '', processingMs: 20 })
-        expect(voice.ended).toBe(false)
-        await new Promise((resolve) => setTimeout(resolve, 40))
+    it('ends a charged reply with nothing to say, and stops typing', async () => {
+        const { voice, session } = await bookIt({ text: '' })
         expect(voice.said).toEqual([])
         expect(voice.ended).toBe(true)
         voice.handlers!.onFinished()
-        expect(keyboard.playing).toBe(false)
         expect(session.current.processing).toBeNull()
     })
 
-    it('stops the keyboard on Start over', async () => {
-        const { keyboard, session } = await bookIt({ processingMs: 60 })
+    it('stops typing, and the voice, on Start over', async () => {
+        const { voice, session } = await bookIt()
         session.reset()
-        expect(keyboard.playing).toBe(false)
+        expect(voice.stops).toBe(1)
         expect(session.current.processing).toBeNull()
     })
 
