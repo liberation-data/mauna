@@ -595,7 +595,8 @@ public final class SpeakSession implements Protocol {
 
     /**
      * Starts the working sound named, or the server's default for none; {@code none} stops it. Asked for again, it
-     * renews {@link #MAX_WORKING}, and a sound of another name takes over from the one playing after a fade.
+     * renews {@link #MAX_WORKING}, and a sound of another name takes over from the one playing, which fades out
+     * under its first frames.
      */
     private void startWorking(JsonNode sound) {
         if (!working.on()) {

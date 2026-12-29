@@ -480,6 +480,25 @@ class WorkingSessionTest {
                 "the fade all mixed in, the new sound plays alone");
     }
 
+    /**
+     * A switch while a reply is spoken that brings no audio: the old sound's fade stays under the new one's first
+     * frames, not sent ahead of them as the rest of a fade under speech (mauna#90).
+     */
+    @Test
+    void aSwitchDuringSpeechWithNoAudioKeepsTheFadeUnderTheNewSound() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text(speak("..."));
+        s.text("{\"type\":\"Flush\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");
+        speech(0).done();
+        assertEquals(List.of("WorkingStarted", "audio", "Flushed"), sink.kinds(), "no fade sent ahead");
+        at(20);
+        assertEquals(List.of("WorkingStarted", "audio", "Flushed", "WorkingStarted", "audio"), sink.kinds());
+        short[] hum = WorkingSounds.DEFAULT.loop("hum", RATE);
+        assertTrue(peak(sink.audio().getLast(), 0, 48) > peak(hum, 0, hum.length) / 4, "the old sound's fade is in it");
+    }
+
     @Test
     void itFadesInWhereItStartsAndWhereItPlaysOnAfterAPause() {
         // Ambience's loop starts mid-waveform: sent as it is, its first sample would be a step out of silence, a click.

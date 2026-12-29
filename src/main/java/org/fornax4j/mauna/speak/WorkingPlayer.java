@@ -187,10 +187,11 @@ final class WorkingPlayer {
     /**
      * The fade still owed where speech ended before it was all mixed in, to send just after that speech so the sound
      * still dies away to silence rather than stop on a step; null for none. Only speech shorter than the fade leaves
-     * one.
+     * one. A fade owed while the sound plays is a switch's, still to be mixed under its next frames: none is handed
+     * back then, so speech that brought no audio doesn't send it ahead of them.
      */
     float[] restOfFade() {
-        if (fading == null) return null;
+        if (fading == null || sound instanceof Playing) return null;
         float[] rest = Arrays.copyOfRange(fading, faded, fading.length);
         fading = null;
         return rest;

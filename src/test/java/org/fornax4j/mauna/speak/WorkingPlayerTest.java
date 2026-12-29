@@ -191,6 +191,31 @@ class WorkingPlayerTest {
         assertEquals(FADE - 1000, player.restOfFade().length);
     }
 
+    /** A switch's fade is the new sound's to carry, not a fade under speech: no rest of it is handed back. */
+    @Test
+    void aSwitchsFadeIsNoRestOfAFade() {
+        playing(steady());
+        player.start(steady(), 2, 0);
+        assertNull(player.restOfFade(), "speech with no audio, ended while it plays");
+        assertTrue(player.tick(true, 0, true, 20 * MS)[0] > 0.49f, "the fade is still under its first frame");
+    }
+
+    /**
+     * A sound playing on after a pause, none of it sent yet, was not heard: one taking over from it owes no fade, and the
+     * new one rises from silence alone.
+     */
+    @Test
+    void aSoundNotYetSentAfterAPauseOwesNoFade() {
+        playing(steady());
+        player.underSpeech(0, new float[FADE]);
+        assertNull(player.tick(true, 0, false, 0), "playing on, but its last frame waits to be written");
+        assertInstanceOf(WorkingPlayer.Playing.class, player.sound());
+        player.start(steady(), 2, 0);
+        float[] first = player.tick(true, 0, true, 0);
+        assertEquals(0f, first[0], "the new sound rises from silence");
+        assertEquals(0.5f, first[FRAME], "and plays alone once risen: nothing of the old one is mixed in");
+    }
+
     @Test
     void itExpiresFifteenSecondsOnEvenWaiting() {
         assertFalse(player.expired(0));
