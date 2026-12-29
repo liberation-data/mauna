@@ -212,7 +212,10 @@ class WorkingPlayerTest {
         player.start(steady(), 2, 0);
         player.start(steady(), 2, 0);
         float[] first = player.tick(true, 0, true, 20 * MS);
-        assertEquals(0.5f * (1f - 1f / FADE), first[0], 1e-6f, "the heard sound's fade, once, under silence");
+        for (int i = 0; i < FRAME; i++) {
+            float rising = 0.5f * i / FRAME, old = 0.5f * (1f - (float) (i + 1) / FADE);
+            assertEquals(rising + old, first[i], 1e-6f, "the new sound rising, and the heard one's fade, once");
+        }
     }
 
     /** A switch's fade is the new sound's to carry, not a fade under speech: no rest of it is handed back. */
