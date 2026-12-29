@@ -18,6 +18,10 @@
   recording, `VITE_TYPING_SOUND` and the 1.5 s it held her reply after a charge are gone, and the e2e run times the
   charge's reply from when she begins the charge. It needs Mauna 0.4.1 or later
   ([#54](https://github.com/liberation-data/mauna/issues/54)).
+- Harbour Light's e2e run and dry run time the guest's answer to "on file?" from the end of the desk's audio, 150 ms
+  before it, not from Whisper's time for "file?". That time moved by over 100 ms from run to run on the same audio,
+  and with it the answer across the 300 ms the app takes as an answer, so the check failed now and then
+  ([#93](https://github.com/liberation-data/mauna/issues/93)).
 
 ## 0.4.1
 

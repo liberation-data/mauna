@@ -20,6 +20,7 @@ import { chromium } from 'playwright-core'
 import type { Page } from 'playwright-core'
 import type { Cue } from '../src/cues.ts'
 import { EXPECTED_TOTAL } from '../src/script.ts'
+import { REPLY_TAIL_MS } from '../src/session.ts'
 
 const APP = process.env.APP_URL ?? 'http://localhost:5173'
 const MAUNA = process.env.MAUNA_URL ?? 'http://localhost:54155'
@@ -45,8 +46,13 @@ const END_CARD = ['Mauna + Fornax4j:', 'speech, voice and reasoning, all on your
 const BEAT_MS = 1000
 const END_CARD_MS = 3000
 
-/** When the guest answers her question as she finishes it: the line starts this long after her last word. */
-const ANSWER_AFTER_MS = Number(process.env.ANSWER_AFTER_MS || 500)
+/**
+ * When the guest answers her question as she finishes it: the tap this long before the end of her audio, halfway into
+ * the last REPLY_TAIL_MS that the app takes as an answer. Timed from the end of her audio, not from Whisper's time for
+ * her last word, which moves by over 100 ms from run to run on the same audio, and with it the answer across that
+ * edge (mauna#93).
+ */
+const ANSWER_BEFORE_END_MS = REPLY_TAIL_MS / 2
 
 /**
  * Where the guest comes in on her, by the line it is before: on the cue for the piece she is saying, after the word
@@ -92,7 +98,7 @@ async function cue(name: string, after: number, timeoutMs = 60000): Promise<Cue>
  * words timed by Mauna's listen. If the word isn't among those heard, it is estimated from where it falls in the
  * text (`share`, from the cue), scaled by the audio's length.
  */
-async function wordSaid(piece: string, word: RegExp, part: number, share: number): Promise<{ ms: number; by: 'words' | 'estimate' }> {
+async function wordSaid(piece: string, word: RegExp, part: number, share: number): Promise<{ ms: number; by: 'words' | 'estimate'; length: number }> {
     const speech = await fetch(`${MAUNA}/v1/speak?model=${encodeURIComponent(VOICE)}&encoding=linear16&container=wav&sample_rate=24000&speed=${SPEED}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Token local' },
@@ -111,9 +117,9 @@ async function wordSaid(piece: string, word: RegExp, part: number, share: number
         const answer = (await heard.json()) as { results?: { channels?: { alternatives?: { words?: Word[] }[] }[] } }
         const words = answer.results?.channels?.[0]?.alternatives?.[0]?.words ?? []
         const found = words.find((w) => word.test(w.punctuated_word ?? w.word))
-        if (found) return { ms: (found.start + part * (found.end - found.start)) * 1000, by: 'words' }
+        if (found) return { ms: (found.start + part * (found.end - found.start)) * 1000, by: 'words', length }
     }
-    return { ms: share * length, by: 'estimate' }
+    return { ms: share * length, by: 'estimate', length }
 }
 
 /**
@@ -239,10 +245,11 @@ for (let i = 0; i < LINES.length; i++) {
         await page.waitForTimeout(PAUSE_MS)
     }
     if (cutIn) {
-        // Cut in as she says the word: the guest's line starts just after it.
+        // Cut in as she says the word: the guest's line starts just after it. An answer comes in the quiet after her
+        // question, as she finishes.
         const on = await cue(cutIn.cue, timings.at(-1)?.ended ?? 0, 90000)
         const said = await wordSaid(String(on.piece), cutIn.word, cutIn.part, Number(on.endsAt))
-        const at = on.t + said.ms + (cutIn.answer ? ANSWER_AFTER_MS : CUT_IN_AFTER_MS) - LINE_LEAD_MS
+        const at = cutIn.answer ? on.t + said.length - ANSWER_BEFORE_END_MS : on.t + said.ms + CUT_IN_AFTER_MS - LINE_LEAD_MS
         await page.waitForTimeout(Math.max(0, at - Date.now()))
         cutIns.push({ line: i + 1, what: cutIn.what, said: on.t + said.ms, by: said.by, tapped: Date.now() })
     }
