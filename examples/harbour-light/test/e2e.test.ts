@@ -50,7 +50,13 @@ describe('the e2e run', () => {
         expect(cut[24000]).toBe(2)
         expect(playback.take().length).toBe(0)
     })
-    it('judges each reply by its kind, the charge from the end of the typing sound', () => {
+    it('keeps her speech for hearing back, not the working sound', () => {
+        const playback = new ClockPlayback()
+        playback.play(new Int16Array(240).fill(9), 0, true)
+        playback.play(new Int16Array(240).fill(1), 0.01)
+        expect(Array.from(new Set(playback.take()))).toEqual([1])
+    })
+    it('judges each reply by its kind, the charge from when she began it', () => {
         const checks = latencyChecks([2746, 1559, 3332, 4409], 2909)
         expect(checks.map((c) => [c.kind, c.ms, c.limit])).toEqual([
             ['tool', 2746, LIMITS.tool],
@@ -59,31 +65,31 @@ describe('the e2e run', () => {
             ['charge', 2909, LIMITS.charge],
         ])
         expect(checks.every((c) => c.ms <= c.limit)).toBe(true)
-        // a charge with no typing sound heard, or a reply missing, fails rather than passing unmeasured
+        // a charge with no reply after it heard, or a reply missing, fails rather than passing unmeasured
         expect(latencyChecks([2746, 1559], null).filter((c) => c.ms > c.limit).map((c) => c.reply)).toEqual([3, 4])
     })
-    it("times the charge's reply from the typing sound's least time to her first audio after the charge", () => {
-        // The typing sound stops as she speaks: 'processing-ended' comes with her first audio after the charge.
+    it("times the charge's reply from when she began it to her first audio after it, not the working sound's", () => {
+        // She stops typing as she speaks: 'processing-ended' comes with her first audio after the charge.
         const quiet = [
             { cue: 'processing-started' as const, t: 10000, what: 'charge' },
-            { cue: 'processing-ended' as const, t: 14409 },
-            { cue: 'speech-started' as const, t: 14409 },
+            { cue: 'processing-ended' as const, t: 12909 },
+            { cue: 'speech-started' as const, t: 12909 },
         ]
-        expect(chargeLatency(quiet, 1500)).toBe(2909)
-        // She spoke before the charge: her reply's 'speech-started' came first, and none follows the typing sound.
+        expect(chargeLatency(quiet)).toBe(2909)
+        // She spoke before the charge: her reply's 'speech-started' came first, and none follows the charge.
         const spokeFirst = [
             { cue: 'speech-started' as const, t: 9000 },
             { cue: 'processing-started' as const, t: 10000, what: 'charge' },
-            { cue: 'processing-ended' as const, t: 14409 },
+            { cue: 'processing-ended' as const, t: 12909 },
         ]
-        expect(chargeLatency(spokeFirst, 1500)).toBe(2909)
-        expect(chargeLatency([{ cue: 'processing-started' as const, t: 10000, what: 'charge' }], 1500)).toBeNull()
-        // The keyboard played earlier while she priced the stay: only the charge's counts.
+        expect(chargeLatency(spokeFirst)).toBe(2909)
+        expect(chargeLatency([{ cue: 'processing-started' as const, t: 10000, what: 'charge' }])).toBeNull()
+        // She typed earlier while she priced the stay: only the charge's counts.
         const pricedFirst = [
             { cue: 'processing-started' as const, t: 5000, what: 'price' },
             { cue: 'processing-ended' as const, t: 6000 },
             ...quiet,
         ]
-        expect(chargeLatency(pricedFirst, 1500)).toBe(2909)
+        expect(chargeLatency(pricedFirst)).toBe(2909)
     })
 })

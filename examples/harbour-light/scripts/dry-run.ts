@@ -10,9 +10,8 @@
 //     CHROMIUM=/path/to/chrome npm run dry-run
 //
 // LINES are the guest's lines, in the script's order, as WAV files. COLOR_SCHEME is light (default) or dark. SPEED
-// is the voice's pace the app was started with (VITE_SPEED, 1.15 by default). TYPING_SOUND is a sound file to play
-// while she charges the card (start the app with VITE_TYPING_SOUND=/__typing-sound); without it, the app's own
-// typing sound plays. The clip is muxed with ffmpeg, which must be on the PATH.
+// is the voice's pace the app was started with (VITE_SPEED, 1.15 by default). The clip is muxed with ffmpeg, which
+// must be on the PATH.
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -23,11 +22,6 @@ import type { Cue } from '../src/cues.ts'
 import { EXPECTED_TOTAL } from '../src/script.ts'
 
 const APP = process.env.APP_URL ?? 'http://localhost:5173'
-/**
- * A typing sound file to play while she charges the card, if any: served to the app at /__typing-sound, so start the
- * app with VITE_TYPING_SOUND=/__typing-sound. The file is read where it is; nothing is copied.
- */
-const TYPING_SOUND = process.env.TYPING_SOUND || null
 const MAUNA = process.env.MAUNA_URL ?? 'http://localhost:54155'
 const VOICE = process.env.VOICE ?? 'kokoro-af_heart'
 /** The voice's pace, as the app was started with (VITE_SPEED); the app's default is 1.15. */
@@ -226,7 +220,6 @@ const context = await browser.newContext({
     recordVideo: { dir: WORK, size: { width: 780, height: 1688 } },
 })
 await context.addInitScript(stage)
-if (TYPING_SOUND) await context.route('**/__typing-sound', (route) => route.fulfill({ path: TYPING_SOUND }))
 const videoStarted = Date.now()
 const page = await context.newPage()
 page.on('console', (m) => {

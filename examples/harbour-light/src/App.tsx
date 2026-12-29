@@ -13,7 +13,6 @@ import { cueSink } from './cues.ts'
 import { MaunaEar } from './ear.ts'
 import { Session } from './session.ts'
 import type { Phase, SessionState } from './session.ts'
-import { KeyboardSound } from './keyboard.ts'
 import { MaunaVoice, webAudioPlayback } from './voice.ts'
 
 const WINDOW = 'front-desk'
@@ -33,7 +32,6 @@ function makeSession(): Session {
         }),
         chat: fornaxChat(config.fornaxUrl, config.chatModel),
         cue: cueSink(config.cues),
-        keyboard: new KeyboardSound({ url: config.typingSound }),
     })
 }
 

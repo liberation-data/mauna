@@ -11,10 +11,8 @@ import type { ChatClient } from './chat.ts'
 import { CHARGE_TOOL, PRICE_TOOL } from './payment.ts'
 import { Conversation } from './conversation.ts'
 import type { Turn } from './conversation.ts'
-import { now } from './cues.ts'
 import type { CueSink } from './cues.ts'
 import { RECEPTIONIST_PROMPT } from './prompts.ts'
-import type { Sound } from './keyboard.ts'
 import { readBooking, runReply } from './reply.ts'
 import type { PieceSink, Reply } from './reply.ts'
 
@@ -54,6 +52,8 @@ export interface Voice extends PieceSink {
     stop(): string[]
     /** Once the reply is written and all its audio is in: how much is left to play, in ms. Otherwise null. */
     remainingMs(): number | null
+    /** Plays a working sound (Mauna's, by name) after what was said so far, until her next piece begins. */
+    startWorking(sound: string): void
 }
 
 /** `ended`: the guest said goodbye after the card on file was declined; only Start over goes on from there. */
@@ -73,8 +73,8 @@ export interface SessionState {
     /** Whether the guest's line is being read to see if it ends the call: she isn't writing a reply yet. */
     readonly checking: boolean
     /**
-     * What she is typing, the keyboard clacking while she is quiet: pricing the stay, or charging the card on file,
-     * until she speaks again. Null when she isn't.
+     * What she is typing, Mauna's working sound playing while she is quiet: pricing the stay, or charging the card on
+     * file, until she speaks again. Null when she isn't.
      */
     readonly processing: Processing | null
 }
@@ -88,14 +88,10 @@ export interface SessionDeps {
     readonly chat: ChatClient
     readonly cue?: CueSink
     readonly today?: () => Date
-    /** The keyboard, played while she prices the stay or charges the card on file. */
-    readonly keyboard?: Sound
-    /** The least time the keyboard plays for a charge before she speaks again, in ms. */
-    readonly processingMs?: number
 }
 
-/** The least time the keyboard plays for a charge, so it reads as her putting it through. */
-export const PROCESSING_MS = 1500
+/** Mauna's working sound while she prices the stay or charges the card on file: keystrokes. */
+export const WORKING_SOUND = 'typing'
 
 /** A tap with no more than this left of her reply to play answers it, rather than cutting in. */
 export const REPLY_TAIL_MS = 300
@@ -120,8 +116,8 @@ export class Session {
     private charged: { readonly before: Booking } | null = null
     /** How many turns the latest queued booking update reads, so a line is read for the card once. */
     private readUpTo = 0
-    /** While the keyboard plays: when it started, and the index of the first piece of hers that stops it. */
-    private typing: { readonly at: number; readonly from: number } | null = null
+    /** While she types: the index of the first piece of hers that stops it, said after the working sound was asked for. */
+    private typing: { readonly from: number } | null = null
 
     constructor(deps: SessionDeps) {
         this.deps = deps
@@ -232,18 +228,12 @@ export class Session {
         if (this.state.booking.payment === 'declined' && (await this.hangsUp(conversation, heardSoFar, turn))) return
         const reply: Reply = { toolMessages: [], pieces: [], text: '' }
         const abort = new AbortController()
-        // After a charge, what she says waits for the keyboard to have played its least time.
-        let held: string[] | null = null
-        let heldEnd = false
-        const sink = {
-            say: (piece: string) => (held ? held.push(piece) : this.deps.voice.say(piece)),
-            end: () => (held ? (heldEnd = true) : this.deps.voice.end()),
-        }
         this.reply = { reply, abort, turn, heard: heardSoFar.length }
         this.deps.voice.begin({
             onPieceStart: (piece, index, at) => {
                 if (this.reply?.reply !== reply) return
-                // The keyboard stops as she speaks again after the tool call; what she said before it may play over it.
+                // She stops typing as she speaks again after the tool call, which ends Mauna's working sound; what she
+                // said before it plays first.
                 if (this.typing && index >= this.typing.from) this.stopProcessing()
                 if (index === 0) {
                     const latency = at - speechEndedAt
@@ -273,7 +263,7 @@ export class Session {
             },
         })
         try {
-            await runReply(this.deps.chat, this.conversation.messages(), sink, {
+            await runReply(this.deps.chat, this.conversation.messages(), this.deps.voice, {
                 signal: abort.signal,
                 reply,
                 lookUpFirst,
@@ -301,18 +291,9 @@ export class Session {
                     this.charged = { before: this.state.booking }
                     this.set({ booking })
                     this.cue('booking', { roomId: booking.roomId, addOnIds: booking.addOnIds })
-                    // She puts it through: the keyboard clacks until she speaks again, and at least its least time from
-                    // when it began, which was as she began the call where the chat server says so.
+                    // She puts it through: typing until she speaks again, from when she began the call where the chat
+                    // server says so.
                     this.startProcessing('charge', reply)
-                    const since = now() - (this.typing?.at ?? now())
-                    held = []
-                    setTimeout(() => {
-                        const pieces = held ?? []
-                        held = null
-                        if (this.reply?.reply !== reply) return
-                        for (const piece of pieces) this.deps.voice.say(piece)
-                        if (heldEnd) this.deps.voice.end()
-                    }, Math.max(0, (this.deps.processingMs ?? PROCESSING_MS) - since))
                 },
             })
         } catch (error) {
@@ -356,29 +337,26 @@ export class Session {
     }
 
     /**
-     * The keyboard starts, for `what`, and plays until she speaks a piece after those already written. Already playing,
-     * it plays on, over what she wrote since; a price becomes a charge, whose least time counts from now.
+     * She types, for `what`, until she speaks a piece after those already written: Mauna plays its working sound after
+     * them, until that piece's speech begins. Already typing, she types on; the sound is asked for again only if she
+     * said something since, which ended it. A price becomes a charge.
      */
     private startProcessing(what: Processing, reply: Reply): void {
-        if (this.state.processing && this.typing) {
-            if (what === 'charge' && this.state.processing !== 'charge') {
-                this.typing = { at: now(), from: reply.pieces.length }
-                this.set({ processing: what })
-                this.cue('processing-started', { what })
-            } else this.typing = { ...this.typing, from: reply.pieces.length }
-            return
-        }
-        this.typing = { at: now(), from: reply.pieces.length }
-        this.deps.keyboard?.start()
+        const from = reply.pieces.length
+        if (!this.typing || from > this.typing.from) this.deps.voice.startWorking(WORKING_SOUND)
+        this.typing = { from }
+        if (this.state.processing === what || this.state.processing === 'charge') return
         this.set({ processing: what })
         this.cue('processing-started', { what })
     }
 
-    /** The keyboard stops: she speaks, or the reply is over. */
+    /**
+     * She stops typing: she speaks, or the reply is over. Her speech ends Mauna's working sound, and the voice stops it
+     * when the reply ends or is cut off.
+     */
     private stopProcessing(): void {
         if (!this.state.processing) return
         this.typing = null
-        this.deps.keyboard?.stop()
         this.set({ processing: null })
         this.cue('processing-ended')
     }
