@@ -55,9 +55,10 @@ const END_CARD_MS = 3000
 const ANSWER_BEFORE_END_MS = REPLY_TAIL_MS / 2
 
 /**
- * Where the guest comes in on her, by the line it is before: on the cue for the piece she is saying, after the word
- * matched, or after `part` of it ("ano" is three letters of the seven in "another"). A cut-in stops her; an answer
- * comes as she finishes her question, a natural reply's beat after it, and must not cut her off.
+ * Where the guest comes in on her, by the line it is before: on the cue for the piece she is saying. A cut-in stops
+ * her, after the word matched, or after `part` of it ("ano" is three letters of the seven in "another"). An answer
+ * comes as she finishes her question, timed from the end of the piece's audio, and must not cut her off; its word
+ * only times the log.
  */
 const CUT_INS: Record<number, { readonly cue: string; readonly word: RegExp; readonly part: number; readonly what: string; readonly answer?: boolean }> = {
     1: { cue: 'price', word: /^\$?4,?800/, part: 1, what: 'the price' },
