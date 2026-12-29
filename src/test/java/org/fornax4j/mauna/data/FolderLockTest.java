@@ -57,9 +57,7 @@ class FolderLockTest {
 
     @Test
     void aFolderAnotherProcessHoldsIsRefusedUntilItLetsGo() throws Exception {
-        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        Process other = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), Holder.class.getName(),
-                dir.toString()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        Process other = anotherProcess(Holder.class, dir);
         try {
             BufferedReader said =
                     new BufferedReader(new InputStreamReader(other.getInputStream(), StandardCharsets.UTF_8));
@@ -168,11 +166,22 @@ class FolderLockTest {
         return (Map<?, ?>) kept.get(null);
     }
 
+    /**
+     * Starts {@code main} in another JVM on this test's class path, given {@code folder}. Like the test run's own
+     * workers, it keeps no perf data and its temporary files in the run's folder: killed with the run, it leaves
+     * nothing in the shared {@code /tmp} (#72).
+     */
+    private static Process anotherProcess(Class<?> main, Path folder) throws Exception {
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        return new ProcessBuilder(java, "-XX:-UsePerfData", "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir"),
+                        "-cp", System.getProperty("java.class.path"), main.getName(), folder.toString())
+                .redirectError(ProcessBuilder.Redirect.INHERIT)
+                .start();
+    }
+
     /** Has another process try to take {@code folder} and let it go: "took" or "refused". */
     private static String tryFromAnotherProcess(Path folder) throws Exception {
-        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        Process other = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), Trier.class.getName(),
-                folder.toString()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        Process other = anotherProcess(Trier.class, folder);
         try {
             BufferedReader said =
                     new BufferedReader(new InputStreamReader(other.getInputStream(), StandardCharsets.UTF_8));
