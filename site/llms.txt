@@ -3,17 +3,17 @@
 > Realtime voice on your own hardware: live speech to text and text to speech over an API compatible with
 > Deepgram's, with open models running on your own GPU through Fornax4j.
 
-These are the docs of Mauna 0.4.1. All of them in one file: llms-full.txt, beside this one, or
-https://github.com/liberation-data/mauna/releases/download/v0.4.1/mauna-docs-0.4.1.md; as a zip of Markdown files:
-https://github.com/liberation-data/mauna/releases/download/v0.4.1/mauna-docs-0.4.1.zip.
+These are the docs of Mauna 0.4.2. All of them in one file: llms-full.txt, beside this one, or
+https://github.com/liberation-data/mauna/releases/download/v0.4.2/mauna-docs-0.4.2.md; as a zip of Markdown files:
+https://github.com/liberation-data/mauna/releases/download/v0.4.2/mauna-docs-0.4.2.zip.
 
 ## Docs
 
-- [Mauna](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.1/README.md)
-- [Moving a client from Deepgram to Mauna](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.1/docs/switching-from-deepgram.md)
-- [Compatibility](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.1/docs/compatibility.md)
-- [Mauna in a Fornax4j server](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.1/docs/fornax4j-plugin.md)
-- [The Fornax4j streaming API Mauna builds on](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.1/docs/fornax4j-streaming-api.md)
-- [Working sounds](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.1/docs/working-sounds.md)
-- [Ending a call](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.1/docs/ending-a-call.md)
-- [Changelog](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.1/CHANGELOG.md)
+- [Mauna](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.2/README.md)
+- [Moving a client from Deepgram to Mauna](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.2/docs/switching-from-deepgram.md)
+- [Compatibility](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.2/docs/compatibility.md)
+- [Mauna in a Fornax4j server](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.2/docs/fornax4j-plugin.md)
+- [The Fornax4j streaming API Mauna builds on](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.2/docs/fornax4j-streaming-api.md)
+- [Working sounds](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.2/docs/working-sounds.md)
+- [Ending a call](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.2/docs/ending-a-call.md)
+- [Changelog](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.2/CHANGELOG.md)
