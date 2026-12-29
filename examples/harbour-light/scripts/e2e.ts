@@ -1,8 +1,8 @@
 // The demo end to end with no browser and no one at the microphone, for a nightly run: the app's own Session, with
 // its own voice (Mauna's speak socket, played on a clock instead of speakers) and an ear that streams the guest's five
 // lines, fixed WAV files, into Mauna's listen socket in real time, as the microphone would. The guest cuts in as she
-// says the Presidential Suite's price and as she asks for another card, and answers her question about the card on
-// file, timed as the dry run times them. Exits 1, saying why, if anything is off:
+// says the Presidential Suite's price and as she asks for another card, timed as the dry run times them, and answers
+// her question about the card on file in the quiet after it. Exits 1, saying why, if anything is off:
 //
 // - a guest line heard other than as the script (or AS_HEARD) has it;
 // - a cut-in not cutting her off after the suite's price or as she asks for another card, or the answer to "on file?"
@@ -32,7 +32,7 @@ import type { ChatSpan } from './chat-timing.ts'
 import { fornaxChat } from '../src/chat.ts'
 import { now } from '../src/cues.ts'
 import type { Cue, CueName } from '../src/cues.ts'
-import { Session } from '../src/session.ts'
+import { REPLY_TAIL_MS, Session } from '../src/session.ts'
 import type { Ear, EarHandlers, Listening } from '../src/session.ts'
 import { AS_HEARD, EXPECTED_TOTAL, SCRIPT } from '../src/script.ts'
 import { TurnText } from '../src/turn-text.ts'
@@ -93,8 +93,13 @@ const LINES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'e2e')
 const RATE = 24000
 /** When the guest cuts in: the line starts this long after she says the word cut in on (the dry run's). */
 const CUT_IN_AFTER_MS = 400
-/** When the guest answers her question: the line starts this long after she says "file?", ending it (the dry run's). */
-const ANSWER_AFTER_MS = 500
+/**
+ * When the guest answers her question: the tap this long before the end of the reply's audio, halfway into the last
+ * REPLY_TAIL_MS that the app takes as an answer rather than a cut-in. Timed from the end of her audio, which the clock
+ * plays to the millisecond, not from Whisper's time for "file?", which moves by over 100 ms from run to run on the same
+ * audio, and with it the answer across that edge (#93).
+ */
+const ANSWER_BEFORE_END_MS = REPLY_TAIL_MS / 2
 /** From a tap to the guest's line starting, as in the dry run: the app starts listening, then the guest speaks. */
 const LINE_LEAD_MS = 280
 /** A breath between her reply ending and the guest's next line, when the guest doesn't cut in. */
@@ -380,6 +385,11 @@ async function wordSaid(piece: string, word: RegExp, part: number, share: number
     return share * (samples.length / RATE) * 1000
 }
 
+/** How long a piece's audio is, in ms: the piece said again by Mauna's speak in her voice, as wordSaid has it. */
+async function spokenMs(piece: string): Promise<number> {
+    return (readWav(await speak(piece, VOICE, SPEED), 'speak').length / RATE) * 1000
+}
+
 async function call(lines: Int16Array[]): Promise<void> {
     const cues: Cue[] = []
     const spans: ChatSpan[] = []
@@ -405,6 +415,8 @@ async function call(lines: Int16Array[]): Promise<void> {
     const tapWhen = async (name: CueName, after: number, at: (c: Cue) => Promise<number>) => {
         const c = await cue(cues, name, after)
         await sleep(c.t + (await at(c)) - now())
+        const left = voice.remainingMs()
+        console.log(`  ${name}: tapped ${Math.round(now() - c.t)} ms into the piece, ${left === null ? 'the reply not all in' : `${Math.round(left)} ms of it left`}`)
         session.tap()
         return c
     }
@@ -419,10 +431,10 @@ async function call(lines: Int16Array[]): Promise<void> {
     await replyEnded(t)
     await sleep(PAUSE_MS)
     // 3: all the extras. She prices them, and asks to put it on the card on file; the guest answers as she finishes,
-    // a beat after "file?", which must not cut her off.
+    // in the quiet after "file?", which must not cut her off.
     t = now()
     session.tap()
-    await tapWhen('on-file', t, async (c) => (await wordSaid(String(c.piece), /^file/i, 1, Number(c.endsAt))) + ANSWER_AFTER_MS - LINE_LEAD_MS)
+    await tapWhen('on-file', t, async (c) => (await spokenMs(String(c.piece))) - ANSWER_BEFORE_END_MS)
     await replyEnded(t)
     // 4: "Yes, please." The card is charged, and declined; the guest cuts in as she asks for another card.
     t = now()
