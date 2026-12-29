@@ -170,7 +170,7 @@ total) and `call-ended`.
 
 `npm run dry-run` uses them: it plays five recorded lines into the app as its microphone in a headless Chromium at
 phone size (drawn at twice its size, so the clip is 780 x 1688), cuts in just as she says the suite's price,
-answers "Yes, please." half a second after she asks to put it on the card on file, cuts in again as she asks for
+answers "Yes, please." as she finishes asking to put it on the card on file, cuts in again as she asks for
 another card, and writes an MP4 of the screen with both voices. A beat after the call ends,
 it shows an end card. See the top of `scripts/dry-run.ts` for its settings.
 
