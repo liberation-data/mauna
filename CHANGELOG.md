@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.2
+
+Mauna is built against Fornax4j 0.4.8, and its plugin runs in a Fornax4j 0.4.8 server or later, as 0.4.1's did.
+Working sounds no longer hold speech back: a sound after speech starts where that speech has played, not where it was
+sent, and a switch between sounds fades the old one under the new one, so speech after them waits only for the 100 ms
+of sound sent ahead. The Harbour Light example now uses Mauna's working sound.
 
 ### Other changes
 
