@@ -191,6 +191,20 @@ class WorkingPlayerTest {
         assertEquals(FADE - 1000, player.restOfFade().length);
     }
 
+    /** A switch's fade partly mixed already is carried on from where it got to, not begun again. */
+    @Test
+    void aFadePartWayThroughASwitchCarriesOnFromWhereItGotTo() {
+        playing(steady());
+        player.start(steady(), 2, 0);
+        player.tick(true, 0, true, 20 * MS);
+        float[] fade = player.fade();
+        assertEquals(FADE, fade.length);
+        for (int i = 0; i < FADE; i++) {
+            float old = i < FADE - FRAME ? 0.5f * (1f - (float) (FRAME + i + 1) / FADE) : 0;
+            assertEquals(0.5f * (1f - (float) (i + 1) / FADE) + old, fade[i], 1e-6f);
+        }
+    }
+
     /** A switch's fade is the new sound's to carry, not a fade under speech: no rest of it is handed back. */
     @Test
     void aSwitchsFadeIsNoRestOfAFade() {

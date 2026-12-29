@@ -174,12 +174,7 @@ final class WorkingPlayer {
      * or two switches close together, still die away together rather than one cutting off the other.
      */
     private void owe(float[] f) {
-        if (fading != null) {
-            int left = fading.length - faded;
-            float[] both = Arrays.copyOf(f, Math.max(f.length, left));
-            for (int i = 0; i < left; i++) both[i] += fading[faded + i];
-            f = both;
-        }
+        if (fading != null) f = mixFading(Arrays.copyOf(f, Math.max(f.length, fading.length - faded)));
         fading = f;
         faded = 0;
     }
