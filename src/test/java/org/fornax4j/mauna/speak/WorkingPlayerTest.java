@@ -205,6 +205,16 @@ class WorkingPlayerTest {
         }
     }
 
+    /** A second switch before any frame owes nothing for the unheard sound, and keeps the heard one's fade. */
+    @Test
+    void aSecondSwitchBeforeAnyFrameKeepsTheHeardSoundsFade() {
+        playing(steady());
+        player.start(steady(), 2, 0);
+        player.start(steady(), 2, 0);
+        float[] first = player.tick(true, 0, true, 20 * MS);
+        assertEquals(0.5f * (1f - 1f / FADE), first[0], 1e-6f, "the heard sound's fade, once, under silence");
+    }
+
     /** A switch's fade is the new sound's to carry, not a fade under speech: no rest of it is handed back. */
     @Test
     void aSwitchsFadeIsNoRestOfAFade() {
