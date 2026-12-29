@@ -6,7 +6,9 @@ import java.util.Arrays;
  * A speak socket's working sound (mauna#40): whether one was asked for, whether it plays, and what of it is due. It
  * knows nothing of the socket: it hands back the frames to send, and {@link SpeakSession} sends every one it is given.
  * Sound and speech take turns: the sound plays only while speech is idle, and speech that begins fades it out under
- * its start, ending it or, for speech sent before the sound was asked for, pausing it.
+ * its start, ending it or, for speech sent before the sound was asked for, pausing it. One sound taking over from
+ * another fades the old one out under the new one's first frames, so a switch sends no more audio ahead than the
+ * pacing does, and speech never waits behind more than that.
  *
  * <p>Not thread-safe: the session's queue runs it, one event at a time.
  */
@@ -39,9 +41,17 @@ final class WorkingPlayer {
 
     private final int rate, lead, most, fade, fadeIn;
     private Sound sound = NONE;
-    /** A fade-out still being mixed under speech, and how much of it has been: null once it all has. */
+    /**
+     * A fade-out still being mixed, and how much of it has been: under speech, or under the frames of a sound that took
+     * over from another. Null once it all has.
+     */
     private float[] fading;
     private int faded;
+    /**
+     * Whether any of the playing sound's bed has been sent: one never sent was never heard, so taking over from it owes
+     * no fade, and switches made while a client stops reading don't pile their fades up, all to be mixed at once.
+     */
+    private boolean heard;
 
     /** @param rate the socket's sample rate */
     WorkingPlayer(int rate) {
@@ -60,33 +70,26 @@ final class WorkingPlayer {
 
     /**
      * Asks for {@code loop}, until {@link SpeakSession#MAX_WORKING} from {@code now}. One playing plays on, renewed;
-     * a playing one of another loop is faded out and the new one fades in where it left off. One not yet playing is
-     * replaced, and waits for the speech before it.
+     * a playing one of another loop is faded out under the new one's first frames, which fade in where it left off.
+     * The fade is mixed in, not sent ahead of them: sent ahead, it would put a fade's length more sound before the
+     * next speech. One not yet playing is replaced, and waits for the speech before it.
      *
-     * @param from    the sequence of the next flush: it and those after end the sound
-     * @param written whether the last frame sent has been written: the fade of a switch is made only then, so a
-     *                client that stops reading doesn't have one queued for it with each switch
-     * @return the fade of the sound it takes over from, to send, or null
+     * @param from the sequence of the next flush: it and those after end the sound
      */
-    float[] start(short[] loop, int from, long now, boolean written) {
+    void start(short[] loop, int from, long now) {
         long until = now + SpeakSession.MAX_WORKING.toNanos();
         if (sound instanceof Playing p) {
             WorkingBed bed = p.bed();
-            long sent = p.sent();
-            float[] out = null;
             if (bed.loop() != loop) {
-                if (written) {
-                    out = bed.fadeOut(fade);
-                    sent += out.length;
-                }
+                if (heard) owe(bed.fadeOut(fade));
+                heard = false;
                 bed = new WorkingBed(loop);
                 bed.fadeIn(fadeIn);
             }
-            sound = new Playing(bed, from, until, p.started(), sent);
-            return out;
+            sound = new Playing(bed, from, until, p.started(), p.sent());
+            return;
         }
         sound = new Waiting(new WorkingBed(loop), from, until);
-        return null;
     }
 
     /** Whether the sound asked for has run out its time, at {@code now}. */
@@ -114,6 +117,7 @@ final class WorkingPlayer {
             if (!speechIdle || toPlay >= SpeakSession.LEAD.toNanos()) return null;
             w.bed().fadeIn(fadeIn);
             sound = new Playing(w.bed(), w.from(), w.until(), now + toPlay, 0);
+            heard = false;
         }
         if (!(sound instanceof Playing p) || !written) return null;
         // In whole seconds and the rest: nanoseconds times the rate would overflow after some days of renewals. Just
@@ -129,7 +133,8 @@ final class WorkingPlayer {
             behind = most;
         }
         sound = new Playing(p.bed(), p.from(), p.until(), p.started(), sent + behind);
-        return p.bed().next((int) behind);
+        heard = true;
+        return mixFading(p.bed().next((int) behind));
     }
 
     /**
@@ -147,38 +152,57 @@ final class WorkingPlayer {
                 if (sequence >= w.from() || sequence < 0) sound = NONE;
             }
             case Playing p -> {
-                fading = p.bed().fadeOut(fade);
-                faded = 0;
+                owe(p.bed().fadeOut(fade));
                 sound = sequence >= p.from() || sequence < 0 ? NONE : new Waiting(p.bed(), p.from(), p.until());
             }
         }
-        if (fading == null) return speech;
-        float[] out = speech.clone();
-        int n = Math.min(out.length, fading.length - faded);
-        for (int i = 0; i < n; i++) out[i] += fading[faded + i];
+        return fading == null ? speech : mixFading(speech.clone());
+    }
+
+    /** Mixes what is due of the fade still owed into {@code samples}, in place: they come back. */
+    private float[] mixFading(float[] samples) {
+        if (fading == null) return samples;
+        int n = Math.min(samples.length, fading.length - faded);
+        for (int i = 0; i < n; i++) samples[i] += fading[faded + i];
         faded += n;
         if (faded == fading.length) fading = null;
-        return out;
+        return samples;
+    }
+
+    /**
+     * Owes the fade {@code f}, with what is left of one still owed mixed into its start: a switch just before speech,
+     * or two switches close together, still die away together rather than one cutting off the other.
+     */
+    private void owe(float[] f) {
+        if (fading != null) f = mixFading(Arrays.copyOf(f, Math.max(f.length, fading.length - faded)));
+        fading = f;
+        faded = 0;
     }
 
     /**
      * The fade still owed where speech ended before it was all mixed in, to send just after that speech so the sound
      * still dies away to silence rather than stop on a step; null for none. Only speech shorter than the fade leaves
-     * one.
+     * one. A fade owed while the sound plays is a switch's, still to be mixed under its next frames: none is handed
+     * back then, so speech that brought no audio doesn't send it ahead of them.
      */
     float[] restOfFade() {
-        if (fading == null) return null;
+        if (fading == null || sound instanceof Playing) return null;
         float[] rest = Arrays.copyOfRange(fading, faded, fading.length);
         fading = null;
         return rest;
     }
 
     /**
-     * Ends the sound with a fade: a playing one's fade, to send, or null where it doesn't play. A fade still under
-     * speech carries on.
+     * Ends the sound with a fade: a playing one's fade, with what is left of a switch's, to send, or null where it
+     * doesn't play. A fade still under speech carries on.
      */
     float[] fade() {
-        float[] out = sound instanceof Playing p ? p.bed().fadeOut(fade) : null;
+        float[] out = null;
+        if (sound instanceof Playing p) {
+            owe(p.bed().fadeOut(fade));
+            out = fading;
+            fading = null;
+        }
         sound = NONE;
         return out;
     }

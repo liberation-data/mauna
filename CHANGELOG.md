@@ -9,6 +9,9 @@
   sound waited behind that much sound, not the 100 ms lead. Now the sound's first frame is sent 100 ms before the
   speech ends, and the same goes for a sound playing on after speech flushed before it
   ([#88](https://github.com/liberation-data/mauna/issues/88)).
+- Another working sound taking over fades the old one out under the new one's first frames. Its fade used to be sent
+  ahead of them, so speech just after a switch could wait behind 220 ms of sound, not the 100 ms lead
+  ([#90](https://github.com/liberation-data/mauna/issues/90)).
 - The Harbour Light example uses Mauna's working sound in place of its own: it sends `StartWorking` with `typing` as
   she begins pricing the stay or charging the card, and her reply's speech ends it. It plays the sound's frames, between
   `WorkingStarted` and `WorkingStopped`, as no part of her reply, so cut-ins and timing go by her speech alone. Its own

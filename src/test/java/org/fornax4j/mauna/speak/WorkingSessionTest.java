@@ -461,16 +461,42 @@ class WorkingSessionTest {
         assertEquals(1, engines.speeches().size());
     }
 
+    /** Another sound takes over under the old one's fade, and fades in as it does (mauna#90). */
     @Test
-    void anotherSoundTakesOverAfterAFade() {
+    void anotherSoundTakesOverUnderTheOldOnesFade() {
         SpeakSession s = open();
         s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
         s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");
-        assertEquals(FADE, sink.audio().get(1).length);
+        assertEquals(1, sink.audio().size(), "no fade is sent ahead of the new sound");
         at(200);
+        short[] hum = WorkingSounds.DEFAULT.loop("hum", RATE);
         short[] ambience = WorkingSounds.DEFAULT.loop("ambience", RATE);
-        assertEquals(0, sink.audio().get(2)[0], "the new sound fades in");
-        assertEquals(ambience[FADE_IN], sink.audio().get(2)[FADE_IN]);
+        short[] first = sink.audio().get(1);
+        assertTrue(peak(first, 0, 48) > peak(hum, 0, hum.length) / 4,
+                "the old sound dies away under it while the new one is still near silence");
+        for (int at = 220; at <= 340; at += 20) at(at);
+        short[] later = sink.audio().getLast();
+        assertTrue(peak(later, 0, later.length) <= peak(ambience, 0, ambience.length) + 1,
+                "the fade all mixed in, the new sound plays alone");
+    }
+
+    /**
+     * A switch while a reply is spoken that brings no audio: the old sound's fade stays under the new one's first
+     * frames, not sent ahead of them as the rest of a fade under speech (mauna#90).
+     */
+    @Test
+    void aSwitchDuringSpeechWithNoAudioKeepsTheFadeUnderTheNewSound() {
+        SpeakSession s = open();
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
+        s.text(speak("..."));
+        s.text("{\"type\":\"Flush\"}");
+        s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");
+        speech(0).done();
+        assertEquals(List.of("WorkingStarted", "audio", "Flushed"), sink.kinds(), "no fade sent ahead");
+        at(20);
+        assertEquals(List.of("WorkingStarted", "audio", "Flushed", "WorkingStarted", "audio"), sink.kinds());
+        short[] hum = WorkingSounds.DEFAULT.loop("hum", RATE);
+        assertTrue(peak(sink.audio().getLast(), 0, 48) > peak(hum, 0, hum.length) / 4, "the old sound's fade is in it");
     }
 
     @Test
@@ -633,15 +659,22 @@ class WorkingSessionTest {
     }
 
     @Test
-    void switchingSoundsSendsNoFadeWhileTheLastWaitsToBeWritten() {
+    void switchesWhileTheClientStopsReadingPileNoFadesUp() {
         SpeakSession s = open();
         s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
-        sink.writes = new CompletableFuture<>();   // the client stops reading
+        var held = new CompletableFuture<Void>();
+        sink.writes = held;   // the client stops reading
         for (int i = 0; i < 10; i++) {
             s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");
             s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
         }
-        assertEquals(2, sink.audio().size(), "one fade, then none until the client reads: " + sink.kinds());
+        assertEquals(1, sink.audio().size(), "nothing is sent until the client reads: " + sink.kinds());
+        int one = peak(sink.audio().getFirst(), 0, sink.audio().getFirst().length);
+        sink.writes = CompletableFuture.completedFuture(null);
+        for (int at = 20; at <= 200; at += 20) at(at);
+        for (short[] frame : sink.audio()) {
+            assertTrue(peak(frame, 0, frame.length) <= 2 * one + 1, "the switches' fades didn't pile up");
+        }
     }
 
     /** A switch made while the last frame waits to be written is announced by the new name once it is (mauna#82). */
@@ -757,14 +790,17 @@ class WorkingSessionTest {
         assertEquals(List.of("WorkingStarted typing"), said());
     }
 
-    /** Another sound taking over: the old one's fade is the old sound's, then the new one is announced. */
+    /**
+     * Another sound taking over: it is announced before its first frame, with the old one's fade mixed under it, and
+     * no fade is sent ahead of it (mauna#90).
+     */
     @Test
     void anotherSoundTakingOverIsAnnounced() {
         SpeakSession s = open();
         s.text("{\"type\":\"StartWorking\",\"sound\":\"hum\"}");
         s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");
         at(200);
-        assertEquals(List.of("WorkingStarted", "audio", "audio", "WorkingStarted", "audio"), sink.kinds());
+        assertEquals(List.of("WorkingStarted", "audio", "WorkingStarted", "audio"), sink.kinds());
         assertEquals(List.of("WorkingStarted hum", "WorkingStarted ambience"), said());
         // Renewing the sound playing announces nothing more.
         s.text("{\"type\":\"StartWorking\",\"sound\":\"ambience\"}");

@@ -595,7 +595,8 @@ public final class SpeakSession implements Protocol {
 
     /**
      * Starts the working sound named, or the server's default for none; {@code none} stops it. Asked for again, it
-     * renews {@link #MAX_WORKING}, and a sound of another name takes over from the one playing after a fade.
+     * renews {@link #MAX_WORKING}, and a sound of another name takes over from the one playing, which fades out
+     * under its first frames.
      */
     private void startWorking(JsonNode sound) {
         if (!working.on()) {
@@ -622,8 +623,7 @@ public final class SpeakSession implements Protocol {
             loop = working.loop(name, params.sampleRate());
         }
         if (ending != null) cancelEnd("working");
-        float[] fade = player.start(loop, nextSequence, nanos.getAsLong(), bedWrite.isDone());
-        if (fade != null) sendBed(fade);
+        player.start(loop, nextSequence, nanos.getAsLong());
         soundName = name;
         if (ticks == null) ticks = ticker.every(FRAME, () -> events.post(this::tick));
         tick();

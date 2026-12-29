@@ -43,7 +43,8 @@ audio, or a server with working sounds off. Nothing else is sent in answer.
 - **It stops 15 seconds after `StartWorking`,** fading out, so a lost `StopWorking` never loops forever. Time spent
   waiting for speech flushed before it to play counts. Send `StartWorking` again to keep it going: that renews the 15
   seconds.
-- **Another sound can take over.** `StartWorking` with another name fades the playing sound out and starts the new one.
+- **Another sound can take over.** `StartWorking` with another name fades the playing sound out under the
+  start of the new one, so the switch sends no more sound ahead than playing on would.
 
 ### Where it starts and stops
 

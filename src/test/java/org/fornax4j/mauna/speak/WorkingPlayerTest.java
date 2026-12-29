@@ -28,14 +28,14 @@ class WorkingPlayerTest {
     }
 
     private void playing(short[] loop) {
-        assertNull(player.start(loop, 1, 0, true));
+        player.start(loop, 1, 0);
         assertEquals(LEAD, player.tick(true, 0, true, 0).length);
     }
 
     @Test
     void itWaitsForSpeechThenPlaysALeadAheadAndAFrameAtATime() {
         assertTrue(player.none());
-        assertNull(player.start(steady(), 0, 0, true));
+        player.start(steady(), 0, 0);
         assertInstanceOf(WorkingPlayer.Waiting.class, player.sound());
         assertNull(player.tick(false, 0, true, 0), "speech isn't idle");
         assertInstanceOf(WorkingPlayer.Waiting.class, player.sound());
@@ -51,7 +51,7 @@ class WorkingPlayerTest {
     /** It begins a lead before the speech before it has played, and its pacing counts from there (mauna#88). */
     @Test
     void itBeginsALeadBeforeTheSpeechBeforeItHasPlayed() {
-        player.start(steady(), 0, 0, true);
+        player.start(steady(), 0, 0);
         assertNull(player.tick(true, 3000 * MS, true, 0), "speech plays for three seconds yet");
         assertNull(player.tick(true, 100 * MS, true, 2900 * MS), "only a lead from its end");
         assertInstanceOf(WorkingPlayer.Waiting.class, player.sound());
@@ -83,7 +83,7 @@ class WorkingPlayerTest {
 
     @Test
     void laterSpeechEndsItAndEarlierSpeechPausesIt() {
-        player.start(steady(), 1, 0, true);
+        player.start(steady(), 1, 0);
         player.underSpeech(0, new float[10]);
         assertInstanceOf(WorkingPlayer.Waiting.class, player.sound(), "waiting, it waits on");
         playing(steady());
@@ -134,7 +134,7 @@ class WorkingPlayerTest {
 
     @Test
     void fadeEndsItWithAFadeOnlyWhereItPlays() {
-        player.start(steady(), 0, 0, true);
+        player.start(steady(), 0, 0);
         assertNull(player.fade());
         assertTrue(player.none());
         playing(steady());
@@ -146,21 +146,107 @@ class WorkingPlayerTest {
     }
 
     @Test
-    void anotherLoopTakesOverAfterAFadeTheSameOneIsRenewed() {
-        short[] one = steady(), other = steady();
+    void theSameLoopIsRenewed() {
+        short[] one = steady();
         playing(one);
-        assertNull(player.start(one, 2, 10_000 * MS, true), "the same loop plays on");
+        player.start(one, 2, 10_000 * MS);
         assertFalse(player.expired(24_999 * MS));
         assertTrue(player.expired(25_000 * MS), "renewed: fifteen seconds from then");
-        assertEquals(FADE, player.start(other, 2, 10_000 * MS, true).length);
-        assertNull(player.start(one, 2, 10_000 * MS, false), "no fade while the last frame waits to be written");
         assertInstanceOf(WorkingPlayer.Playing.class, player.sound());
+    }
+
+    /**
+     * Another loop takes over with the old one's fade mixed under its first frames, not sent ahead of them: speech
+     * after a switch waits behind no more sound than after any other frame (mauna#90).
+     */
+    @Test
+    void anotherLoopTakesOverUnderTheOldOnesFade() {
+        playing(steady());
+        player.start(steady(), 2, 0);
+        assertInstanceOf(WorkingPlayer.Playing.class, player.sound());
+        assertNull(player.tick(true, 0, true, 0), "nothing more is sent ahead for the switch");
+        float[] first = player.tick(true, 0, true, 20 * MS);
+        assertEquals(FRAME, first.length);
+        assertTrue(first[0] > 0.49f, "the old sound dies away under the new one, which rises from silence");
+        for (int at = 40; at <= 120; at += 20) assertEquals(FRAME, player.tick(true, 0, true, at * MS).length);
+        float[] after = player.tick(true, 0, true, 140 * MS);
+        for (float v : after) assertEquals(0.5f, v, "the fade is all mixed in: the new sound alone, at full");
+    }
+
+    /** Ending or speech just after a switch fades both sounds out together, neither cut off. */
+    @Test
+    void aFadeJustAfterASwitchCarriesTheOldOnesToo() {
+        playing(steady());
+        player.start(steady(), 2, 0);
+        float[] fade = player.fade();
+        assertEquals(FADE, fade.length);
+        assertTrue(fade[0] > 0.49f, "the old sound's fade is in it");
+        assertEquals(0f, fade[FADE - 1], 1e-6f);
+        assertTrue(player.none());
+
+        playing(steady());
+        player.start(steady(), 2, 0);
+        float[] speech = player.underSpeech(1, new float[1000]);
+        assertTrue(speech[0] > 0.49f, "under speech too");
+        assertEquals(FADE - 1000, player.restOfFade().length);
+    }
+
+    /** A switch's fade partly mixed already is carried on from where it got to, not begun again. */
+    @Test
+    void aFadePartWayThroughASwitchCarriesOnFromWhereItGotTo() {
+        playing(steady());
+        player.start(steady(), 2, 0);
+        player.tick(true, 0, true, 20 * MS);
+        float[] fade = player.fade();
+        assertEquals(FADE, fade.length);
+        for (int i = 0; i < FADE; i++) {
+            float old = i < FADE - FRAME ? 0.5f * (1f - (float) (FRAME + i + 1) / FADE) : 0;
+            assertEquals(0.5f * (1f - (float) (i + 1) / FADE) + old, fade[i], 1e-6f);
+        }
+    }
+
+    /** A second switch before any frame owes nothing for the unheard sound, and keeps the heard one's fade. */
+    @Test
+    void aSecondSwitchBeforeAnyFrameKeepsTheHeardSoundsFade() {
+        playing(steady());
+        player.start(steady(), 2, 0);
+        player.start(steady(), 2, 0);
+        float[] first = player.tick(true, 0, true, 20 * MS);
+        for (int i = 0; i < FRAME; i++) {
+            float rising = 0.5f * i / FRAME, old = 0.5f * (1f - (float) (i + 1) / FADE);
+            assertEquals(rising + old, first[i], 1e-6f, "the new sound rising, and the heard one's fade, once");
+        }
+    }
+
+    /** A switch's fade is the new sound's to carry, not a fade under speech: no rest of it is handed back. */
+    @Test
+    void aSwitchsFadeIsNoRestOfAFade() {
+        playing(steady());
+        player.start(steady(), 2, 0);
+        assertNull(player.restOfFade(), "speech with no audio, ended while it plays");
+        assertTrue(player.tick(true, 0, true, 20 * MS)[0] > 0.49f, "the fade is still under its first frame");
+    }
+
+    /**
+     * A sound playing on after a pause, none of it sent yet, was not heard: one taking over from it owes no fade, and the
+     * new one rises from silence alone.
+     */
+    @Test
+    void aSoundNotYetSentAfterAPauseOwesNoFade() {
+        playing(steady());
+        player.underSpeech(0, new float[FADE]);
+        assertNull(player.tick(true, 0, false, 0), "playing on, but its last frame waits to be written");
+        assertInstanceOf(WorkingPlayer.Playing.class, player.sound());
+        player.start(steady(), 2, 0);
+        float[] first = player.tick(true, 0, true, 0);
+        assertEquals(0f, first[0], "the new sound rises from silence");
+        assertEquals(0.5f, first[FRAME], "and plays alone once risen: nothing of the old one is mixed in");
     }
 
     @Test
     void itExpiresFifteenSecondsOnEvenWaiting() {
         assertFalse(player.expired(0));
-        player.start(steady(), 0, 0, true);
+        player.start(steady(), 0, 0);
         assertFalse(player.expired(14_999 * MS));
         assertTrue(player.expired(15_000 * MS));
     }
