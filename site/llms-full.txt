@@ -1,7 +1,7 @@
-# Mauna 0.4.1: the docs
+# Mauna 0.4.2: the docs
 
-Mauna's documentation for version 0.4.1, in one file: each page follows a line naming its path in the
-repository at the release's tag, https://github.com/liberation-data/mauna/tree/v0.4.1.
+Mauna's documentation for version 0.4.2, in one file: each page follows a line naming its path in the
+repository at the release's tag, https://github.com/liberation-data/mauna/tree/v0.4.2.
 
 ---
 
@@ -9,14 +9,14 @@ Page: README.md
 
 # Mauna
 
-![Mauna: realtime voice on your own hardware](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.1/docs/brand/readme-splash.jpg)
+![Mauna: realtime voice on your own hardware](https://raw.githubusercontent.com/liberation-data/mauna/v0.4.2/docs/brand/readme-splash.jpg)
 
 Mauna serves live speech to text and text to speech on your own hardware, with open models running on your GPU
 through [Fornax4j](https://fornax4j.org): the audio never leaves the machine. It speaks the Deepgram protocol today,
 the first of its compatibility layers, so a voice app pointed at Mauna hears and speaks with the same code.
 
 Mauna runs as a plugin in a Fornax4j server: inside it, with the models it already has loaded, so there is no
-second copy on the GPU ([docs/fornax4j-plugin.md](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/fornax4j-plugin.md)). It also runs on its own.
+second copy on the GPU ([docs/fornax4j-plugin.md](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/fornax4j-plugin.md)). It also runs on its own.
 
 *Mauna* is the Hawaiian word for mountain, from the same Austronesian root as Māori *maunga* and Samoan *mauga*.
 
@@ -68,10 +68,10 @@ The streaming engines are Fornax4j library features, useful without Mauna. Mauna
 ## Compatibility
 
 Mauna aims at a documented subset of Deepgram's listen, speak and pre-recorded APIs, written down in
-[docs/compatibility.md](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/compatibility.md) and tested against Deepgram's own Python and JavaScript SDKs
+[docs/compatibility.md](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/compatibility.md) and tested against Deepgram's own Python and JavaScript SDKs
 (`./gradlew compatTest`). Its `/v1/realtime` socket is compatible with OpenAI's Realtime API as a transcription
 session, as the same page says, and the same task tests it against OpenAI's own Python and JavaScript SDKs.
-Moving a client over: [docs/switching-from-deepgram.md](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/switching-from-deepgram.md).
+Moving a client over: [docs/switching-from-deepgram.md](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/switching-from-deepgram.md).
 Its answers are also checked against recorded fixtures kept outside this repository, when `MAUNA_RECORDED_FIXTURES`
 points at them: the transcript, every word and its timing, sentences, and the answer's fields.
 Mauna is a Liberation Data project. It is not affiliated with Deepgram or OpenAI; their names are trademarks of their owners.
@@ -123,7 +123,7 @@ It listens on `127.0.0.1:54155`, so only this machine can reach it. Environment 
 | `MAUNA_SPEAK_VOICE` | the model's default | The voice it speaks in (`af_heart` for Kokoro). A client naming another local model gets that model's default; one naming `<model>-<voice>` gets that voice. |
 | `MAUNA_SPEAK_SPEED` | the model's own pace | How fast speech is when a client asks no `speed`: 0.7 to 1.5, 1 being the model's own pace. A client's `speed` wins. Kokoro paces itself to it; any other voice speaks at its own pace and is stretched to it, keeping its pitch. Any other value stops Mauna at start. |
 | `MAUNA_SPEAK_PRONOUNCE` | `Mauna=Mau-na` | How to say words a voice would say wrong, as `word=spelling` pairs, comma-separated (`Mauna=Mau-na,Kea=Kay-ah`), or `none`. Each word is matched whole and with its case, and the voice is given the spelling in its place (a text over the 4096 characters Fornax4j's voices take once spelled is said as sent); what a client sent is still what is counted (`dg-char-count`). Kokoro says Mauna's own name so it is heard as "Mana" until it is spelled `Mau-na`. Setting this replaces the default, so list `Mauna=Mau-na` too to keep it. |
-| `MAUNA_WORKING_SOUND` | `typing` | The working sound a speak socket plays while a voice agent is busy, when `StartWorking` names none: `typing`, `ambience`, `hum`, one of `MAUNA_WORKING_SOUNDS`, or `off` to refuse working sounds. [docs/working-sounds.md](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/working-sounds.md) has the rest. |
+| `MAUNA_WORKING_SOUND` | `typing` | The working sound a speak socket plays while a voice agent is busy, when `StartWorking` names none: `typing`, `ambience`, `hum`, one of `MAUNA_WORKING_SOUNDS`, or `off` to refuse working sounds. [docs/working-sounds.md](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/working-sounds.md) has the rest. |
 | `MAUNA_WORKING_LEVEL` | `-30` | The level working sounds play at, in dB (RMS, below full scale), from -50 to -12. |
 | `MAUNA_WORKING_SOUNDS` | none | A folder of WAV files, each a working sound named by its file name, checked as Mauna starts. |
 | `MAUNA_PRELOAD` | `on` | `on` loads `MAUNA_LISTEN_MODEL` and `MAUNA_SPEAK_MODEL` at start, before Mauna listens; `off` loads each on its first use, for a machine whose GPU is shared. Only `mauna` reads it: in a Fornax4j server of your own, `fornax server -m` loads models at start, and over a remote one (`FORNAX_SERVER`) that server loads its own. |
@@ -141,7 +141,7 @@ speaks and listens with the server's models, on a listener of its own, loopback 
 otherwise. Its settings are the plugins file's `plugin.mauna.NAME` lines, under the variables' names above
 (`plugin.mauna.MAUNA_SPEAK_MODEL = kokoro`), except where it listens, which the server sets, and the web origins it
 allows, which are the server's (`--cors`). Each of the server's API keys opens it, as the master key does on its own.
-[docs/fornax4j-plugin.md](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/fornax4j-plugin.md) has the rest.
+[docs/fornax4j-plugin.md](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/fornax4j-plugin.md) has the rest.
 
 ## Keys
 
@@ -172,7 +172,7 @@ GET /v1/projects/{id}/usage/breakdown?start=2026-12-01&end=2026-12-31&grouping=a
 Each transcription logs its timing: audio length, time to answer, and real-time factor (model time over audio time).
 `GET /v1/stats` gives counts and recent p50/p95 per model to the master key, or to anyone on a keyless loopback Mauna;
 never to a short-lived token. `bench/run.sh` times a fixed set of clips against a running Mauna and adds the numbers to
-[`bench/results.md`](https://github.com/liberation-data/mauna/blob/v0.4.1/bench/results.md), newest first, so a change that slows Mauna shows.
+[`bench/results.md`](https://github.com/liberation-data/mauna/blob/v0.4.2/bench/results.md), newest first, so a change that slows Mauna shows.
 
 ## Docs as Markdown
 
@@ -181,7 +181,7 @@ assistant: `mauna-docs-<version>.zip`, and the same pages in one file, `mauna-do
 
 ## Licence
 
-Apache License 2.0. See [LICENSE](https://github.com/liberation-data/mauna/blob/v0.4.1/LICENSE) and [NOTICE](https://github.com/liberation-data/mauna/blob/v0.4.1/NOTICE). The plugin jar bundles the libraries it runs with; NOTICE
+Apache License 2.0. See [LICENSE](https://github.com/liberation-data/mauna/blob/v0.4.2/LICENSE) and [NOTICE](https://github.com/liberation-data/mauna/blob/v0.4.2/NOTICE). The plugin jar bundles the libraries it runs with; NOTICE
 lists them and their licences, and the jar carries their licence and notice files under `META-INF/licenses/`.
 
 ---
@@ -260,14 +260,14 @@ Page: docs/compatibility.md
 
 # Compatibility
 
-Mauna answers a subset of Deepgram's API, in Deepgram's own shapes, so a Deepgram client can use it by changing only its base URL and key. Its `/v1/realtime` socket is compatible with OpenAI's Realtime API as a transcription session ([below](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/compatibility.md#realtime-transcription-the-v1realtime-websocket)). This page says which subsets.
+Mauna answers a subset of Deepgram's API, in Deepgram's own shapes, so a Deepgram client can use it by changing only its base URL and key. Its `/v1/realtime` socket is compatible with OpenAI's Realtime API as a transcription session ([below](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/compatibility.md#realtime-transcription-the-v1realtime-websocket)). This page says which subsets.
 
 Mauna is a Liberation Data project. It is not affiliated with Deepgram or OpenAI; their names are trademarks of their owners.
 
 ## How it is checked
 
 - **Deepgram's SDKs.** `./gradlew compatTest` runs Deepgram's Python SDK (`compat/python`) and JavaScript SDK (`compat/js`), at pinned versions, against a Mauna on a scripted engine. Each script uses the SDK as a Deepgram client would and checks every answer's fields, since both SDKs read answers leniently and skip a socket message they can't read. It needs [uv](https://docs.astral.sh/uv/) and Node, and fetches the SDKs the first time.
-- **OpenAI's SDKs.** The same task runs OpenAI's Python SDK (`compat/openai-python`) and JavaScript SDK (`compat/openai-js`), at pinned versions, against the Realtime transcription session and `client_secrets` (see [Realtime](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/compatibility.md#realtime-transcription-the-v1realtime-websocket)). Their base URLs are the Mauna, so nothing is sent to OpenAI.
+- **OpenAI's SDKs.** The same task runs OpenAI's Python SDK (`compat/openai-python`) and JavaScript SDK (`compat/openai-js`), at pinned versions, against the Realtime transcription session and `client_secrets` (see [Realtime](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/compatibility.md#realtime-transcription-the-v1realtime-websocket)). Their base URLs are the Mauna, so nothing is sent to OpenAI.
 - **Recorded fixtures.** `GoldenTest`, `ListenGoldenTest` and `SpeakGoldenTest` compare Mauna's answers and socket messages with recorded fixtures kept outside this repository: the transcript, words and their timings, sentences and fields of pre-recorded answers; the fields of every message on the listen and speak sockets; and how each of several speak `speed`s and closes is taken. They run when `MAUNA_RECORDED_FIXTURES` points at the fixtures' folder, and skip otherwise.
 
 | SDK | Version tested |
@@ -301,16 +301,16 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram or OpenAI
 - **Messages in:** `KeepAlive`, `Finalize` and `CloseStream`.
 - **Messages out:** `Results` (interim and final, with `is_final`, `speech_final` and `from_finalize`), `SpeechStarted` (with `vad_events`), `UtteranceEnd` (with `utterance_end_ms`), an `Error` for a message it can't read, and a closing `Metadata`.
 - **An idle socket:** one that sends no audio and no message for 10 seconds is closed with 1011 and Deepgram's own reason, as Deepgram closes it. Send `KeepAlive` to hold it open.
-- **Parameters:** those of pre-recorded transcription, plus `keyterm`, `keywords`, `interim_results`, `endpointing`, `utterance_end_ms` and `vad_events`; and Mauna's own `stray_words` (below) and `conversation`, which joins it to a speak socket ([Ending a call](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/ending-a-call.md)): a conversation's end sends `ConversationEnded` and closes it with 1000.
+- **Parameters:** those of pre-recorded transcription, plus `keyterm`, `keywords`, `interim_results`, `endpointing`, `utterance_end_ms` and `vad_events`; and Mauna's own `stray_words` (below) and `conversation`, which joins it to a speak socket ([Ending a call](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/ending-a-call.md)): a conversation's end sends `ConversationEnded` and closes it with 1000.
 - **The engine** is Fornax4j's live transcription, for a model whose Fornax4j engine transcribes live. A model that doesn't, or a remote Fornax4j server, which has no live transcription yet, closes the socket with 1011 and a reason that says so. A stream that fails part-way (the model fails, or it falls too far behind the audio) closes it with 1011 too. Times in `Results`, `SpeechStarted` and `UtteranceEnd` are seconds of audio sent, whatever the pace it is sent at.
 - **`keyterm` and `keywords`** are the model's vocabulary, a hint it may follow: each `keyterm`, then each `keywords` term without its `:intensifier` (one of zero or less, asking for a word to be heard less, is left out). Fornax4j takes 500 characters of vocabulary in all: the first terms that fit are used, in the order sent, and the rest left out rather than the stream refused.
 - **`endpointing`** is the silence that ends speech, giving `speech_final`. `endpointing=false` turns it off: finals then come at `Finalize`, `CloseStream`, or once 30 s of speech fill the model's window.
 
 **Streamed speech: the `/v1/speak` WebSocket.**
-- **Messages in:** `Speak`, `Flush`, `Clear` and `Close`. Mauna also takes its own `StartWorking`, `StopWorking` and `AddWorkingSound`, which play a sound while a voice agent is busy ([Working sounds](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/working-sounds.md)), and `EndAfterSpeech` and `CancelEnd`, which end a conversation once its goodbye has played ([Ending a call](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/ending-a-call.md)); Deepgram's clients never send them.
+- **Messages in:** `Speak`, `Flush`, `Clear` and `Close`. Mauna also takes its own `StartWorking`, `StopWorking` and `AddWorkingSound`, which play a sound while a voice agent is busy ([Working sounds](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/working-sounds.md)), and `EndAfterSpeech` and `CancelEnd`, which end a conversation once its goodbye has played ([Ending a call](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/ending-a-call.md)); Deepgram's clients never send them.
 - **`Close`** speaks what is left before the socket closes (1000), as Deepgram does: the audio of each flush waiting or being spoken, and its `Flushed`, then the audio of any text never flushed, with no `Flushed`. Messages after it are ignored. A client that wants to stop at once closes the socket itself, or sends `Clear` first.
-- **Messages out:** an opening `Metadata`, `linear16` audio, `Flushed`, `Cleared` and `Warning`; and, to Mauna's own messages, `ConversationEnded` and `EndCancelled`, and `WorkingStarted` and `WorkingStopped` around a working sound ([Working sounds](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/working-sounds.md)). A client that never sends Mauna's own messages gets none of these. A flush's audio comes a sentence at a time, each as soon as it is spoken (a long first sentence cut at a clause, so it starts sooner); after `Cleared`, none of the cleared speech's audio comes.
-- **Parameters:** `model`, `encoding` (`linear16`), `sample_rate` (8000 to 48000: the model's speech is resampled to it), `speed` and `container` (`none`); and Mauna's own `conversation`, which joins it to a listen socket so the caller's speech cancels a pending end ([Ending a call](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/ending-a-call.md)).
+- **Messages out:** an opening `Metadata`, `linear16` audio, `Flushed`, `Cleared` and `Warning`; and, to Mauna's own messages, `ConversationEnded` and `EndCancelled`, and `WorkingStarted` and `WorkingStopped` around a working sound ([Working sounds](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/working-sounds.md)). A client that never sends Mauna's own messages gets none of these. A flush's audio comes a sentence at a time, each as soon as it is spoken (a long first sentence cut at a clause, so it starts sooner); after `Cleared`, none of the cleared speech's audio comes.
+- **Parameters:** `model`, `encoding` (`linear16`), `sample_rate` (8000 to 48000: the model's speech is resampled to it), `speed` and `container` (`none`); and Mauna's own `conversation`, which joins it to a listen socket so the caller's speech cancels a pending end ([Ending a call](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/ending-a-call.md)).
 - **`speed`** is 0.7 to 1.5, ends included, Deepgram's range for aura-2, on the socket and `POST /v1/speak` alike. Any other number is refused at the handshake with Deepgram's own 400: `Bad Request`, `'speed' must be within documented range.`; one that isn't a number, with its `INVALID_QUERY_PARAMETER`, `Failed to deserialize query parameters: invalid float literal`. Deepgram neither clamps nor ignores it, so a client passing a speed through gets the same refusal from both. With no `speed`, the server's `MAUNA_SPEAK_SPEED` is used, or the model's own pace. Kokoro paces itself to a speed; any other voice speaks at its own pace and is stretched to it, keeping its pitch. An empty `speed=` is taken as not asked, as any empty parameter is; Deepgram's answer to one wasn't recorded.
 - **Model choice:** set `model` to a local voice, as `model=<model>-<voice>`, such as `kokoro-af_heart`; a local model's id alone gets its default voice, and no `model` gets the configured model and voice. Any other `model` is refused with a 400 that names the voices on offer, Deepgram's voice names (`aura-2-thalia-en`) among them: Mauna serves its local voices by their own ids. The opening `Metadata`'s `model_name` and `model_uuid` name the local model that speaks (`kokoro`), not the voice, as `POST /v1/speak`'s `dg-model-name` and `dg-model-uuid` do.
 - **An idle socket** stays open 20 minutes with no message, as Deepgram's did when measured, so a client can open it before its reply is written. Its protocol has no `KeepAlive`.
@@ -321,7 +321,7 @@ Mauna is a Liberation Data project. It is not affiliated with Deepgram or OpenAI
 - **Pronunciation:** on the socket and `POST /v1/speak` alike, the words set in `MAUNA_SPEAK_PRONOUNCE` (`Mauna` by default) are given to the voice in their spelling; `dg-char-count` and the usage counts are of the text as sent.
 - **Parameters:** `model`, `encoding` (`linear16`), `container` (`wav` or `none`), `sample_rate` (8000 to 48000) and `speed` (0.7 to 1.5, as on the socket). The model is chosen as the speak socket chooses it.
 
-**Working sounds: `GET /v1/speak/working`.** Mauna's own, not Deepgram's: a clip of a working sound, for a client that stitches its audio itself ([Working sounds](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/working-sounds.md)).
+**Working sounds: `GET /v1/speak/working`.** Mauna's own, not Deepgram's: a clip of a working sound, for a client that stitches its audio itself ([Working sounds](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/working-sounds.md)).
 
 **Models: `GET /v1/models`.** For any valid key or token, as the list of projects is.
 - **`stt`:** each local model that transcribes, its `name`, `canonical_name` and `architecture` all its id, which is what `model=` takes.
@@ -367,7 +367,7 @@ It is built from OpenAI's published API reference, and `./gradlew compatTest` ru
 - **Short-lived tokens:** `POST /v1/realtime/client_secrets` mints one as `POST /v1/auth/grant` does, under the same rules (a key mints; a token can't mint another), answered in OpenAI's shape: `value` (the token), `expires_at` (Unix seconds) and `session`, the session its optional body's `session` describes, as `session.created` would show it. Its life is `expires_after.seconds`, 1 to 3600, 30 by default, as `ttl_seconds` is for a grant. A body Mauna can't serve (another session type, a format or rate OpenAI doesn't take, a model that isn't here) is refused with a 400.
 - **Keys, socket limits and usage** are those of `/v1/listen`: a key needs the `listen` scope, its sockets count against the same limit, and its audio is counted as hours transcribed, under the endpoint `realtime`.
 
-**The session.** Every `/v1/realtime` socket is a transcription session, whatever its `intent`; its `model` query parameter, OpenAI's conversation model, is ignored. Mauna's own `conversation` query parameter joins it to a speak socket, as on `/v1/listen` ([Ending a call](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/ending-a-call.md)): the caller's speech cancels a pending end, and the conversation's end sends `{"type": "ConversationEnded", "reason": "..."}`, an event OpenAI's protocol doesn't have, and closes the socket with 1000. A `session.update` whose `session.type` is anything but `transcription` gets an `error` (`unsupported_session_type`), and the socket stays open.
+**The session.** Every `/v1/realtime` socket is a transcription session, whatever its `intent`; its `model` query parameter, OpenAI's conversation model, is ignored. Mauna's own `conversation` query parameter joins it to a speak socket, as on `/v1/listen` ([Ending a call](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/ending-a-call.md)): the caller's speech cancels a pending end, and the conversation's end sends `{"type": "ConversationEnded", "reason": "..."}`, an event OpenAI's protocol doesn't have, and closes the socket with 1000. A `session.update` whose `session.type` is anything but `transcription` gets an `error` (`unsupported_session_type`), and the socket stays open.
 
 **Client events.**
 
@@ -443,7 +443,7 @@ It starts and stops with the server.
 
 The `mauna` command runs Mauna this way too, in one process: a Fornax4j server of its own with Mauna as its plugin,
 given to the server as code rather than from this jar, and set up from Mauna's environment variables (see the
-[README](https://github.com/liberation-data/mauna/blob/v0.4.1/README.md#build-and-run)). This page is about adding Mauna to a Fornax4j server you run.
+[README](https://github.com/liberation-data/mauna/blob/v0.4.2/README.md#build-and-run)). This page is about adding Mauna to a Fornax4j server you run.
 
 Mauna keeps a listener of its own, beside the server's: its WebSockets need one the server's listener can't be. The
 server says where it binds, and holds it to the server's own request checks.
@@ -453,14 +453,14 @@ server says where it binds, and holds it to the server's own request checks.
 Each release is on Maven Central as the `fornax-plugin` classifier of `org.fornax4j:mauna`:
 
 ```
-https://repo1.maven.org/maven2/org/fornax4j/mauna/0.4.1/mauna-0.4.1-fornax-plugin.jar
+https://repo1.maven.org/maven2/org/fornax4j/mauna/0.4.2/mauna-0.4.2-fornax-plugin.jar
 ```
 
 Its entry point is `org.fornax4j.mauna.MaunaPlugin`, named in its
 `META-INF/services/org.fornax4j.api.plugin.ServerPlugin`. It runs in a Fornax4j 0.4.8 server or later, which decodes
 compressed uploads for it and says when it refuses a model call, and refuses to start in an older one; for a 0.4.4 to
 0.4.7 server, use Mauna 0.3.0, for a 0.4.0 to 0.4.3 server, Mauna 0.2.0, and for a 0.3 server, Mauna 0.1.0
-([CHANGELOG.md](https://github.com/liberation-data/mauna/blob/v0.4.1/CHANGELOG.md)). To build one from source:
+([CHANGELOG.md](https://github.com/liberation-data/mauna/blob/v0.4.2/CHANGELOG.md)). To build one from source:
 
 ```
 ./gradlew pluginJar     # build/libs/mauna-<version>-fornax-plugin.jar; ./gradlew build makes it too
@@ -468,7 +468,7 @@ compressed uploads for it and says when it refuses a model call, and refuses to 
 
 The build is reproducible: the same commit, built with JDK 25 (the build's toolchain), gives the same jar, byte for
 byte, so its SHA-256 can be checked against the one on Central. Releases build with the Temurin build that
-[`.github/jdk-pins.txt`](https://github.com/liberation-data/mauna/blob/v0.4.1/.github/jdk-pins.txt) names.
+[`.github/jdk-pins.txt`](https://github.com/liberation-data/mauna/blob/v0.4.2/.github/jdk-pins.txt) names.
 
 It is one jar holding Mauna and the libraries it runs with (Jetty, Jackson, SLF4J and its binding to
 `java.util.logging`), as the server gives a plugin's class loader nothing but the JDK and Fornax4j's API. It doesn't
@@ -481,12 +481,12 @@ libraries and their licences), `META-INF/LICENSE` and the libraries' own licence
 List the plugin in the server's plugins file, with the jar's SHA-256, and start the server with that file:
 
 ```sh
-sha256sum mauna-0.4.1-fornax-plugin.jar      # 3f5a...  mauna-0.4.1-fornax-plugin.jar
+sha256sum mauna-0.4.2-fornax-plugin.jar      # 3f5a...  mauna-0.4.2-fornax-plugin.jar
 fornax server -m whisper-base.en -m kokoro --plugins /etc/fornax/plugins.properties
 ```
 
 ```properties
-plugin.mauna.jar = mauna-0.4.1-fornax-plugin.jar
+plugin.mauna.jar = mauna-0.4.2-fornax-plugin.jar
 plugin.mauna.sha256 = 3f5a...
 # where Mauna listens (default 127.0.0.1:0: loopback, any free port)
 plugin.mauna.listen = 127.0.0.1:54155
@@ -497,13 +497,13 @@ plugin.mauna.MAUNA_SPEAK_VOICE = af_heart
 ```
 
 The server's `GET /health` lists Mauna once it runs, with where it listens:
-`"plugins": [{"name": "mauna", "version": "0.4.1", "url": "http://127.0.0.1:54155/"}]`. Point a Deepgram client at
+`"plugins": [{"name": "mauna", "version": "0.4.2", "url": "http://127.0.0.1:54155/"}]`. Point a Deepgram client at
 that URL. Mauna's own log lines go to the server's log, as `plugin mauna: ...`.
 
 ## Settings
 
 A setting is `plugin.mauna.NAME = value`, where `NAME` is the environment variable that sets it when Mauna runs on its
-own (see the [README](https://github.com/liberation-data/mauna/blob/v0.4.1/README.md#build-and-run)), read the same way, with the same defaults:
+own (see the [README](https://github.com/liberation-data/mauna/blob/v0.4.2/README.md#build-and-run)), read the same way, with the same defaults:
 
 | Setting | Means |
 |---|---|
@@ -513,7 +513,7 @@ own (see the [README](https://github.com/liberation-data/mauna/blob/v0.4.1/READM
 | `MAUNA_SPEAK_VOICE` | The voice it speaks in. |
 | `MAUNA_SPEAK_SPEED` | How fast speech is when a client asks no `speed` (0.7 to 1.5). The server's voices speak it: Kokoro paces itself, and any other voice is stretched to it, keeping its pitch. |
 | `MAUNA_SPEAK_PRONOUNCE` | How to say words a voice would say wrong (`Mauna=Mau-na`, the default), or `none`. |
-| `MAUNA_WORKING_SOUND`, `MAUNA_WORKING_LEVEL`, `MAUNA_WORKING_SOUNDS` | The working sounds a speak socket plays while a voice agent is busy: the default sound (or `off`), their level, and a folder of the server's own ([Working sounds](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/working-sounds.md)). |
+| `MAUNA_WORKING_SOUND`, `MAUNA_WORKING_LEVEL`, `MAUNA_WORKING_SOUNDS` | The working sounds a speak socket plays while a voice agent is busy: the default sound (or `off`), their level, and a folder of the server's own ([Working sounds](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/working-sounds.md)). |
 | `MAUNA_DATA_DIR` | Where Mauna keeps per-user keys and usage. By default the same folder as on its own, found from the server's environment, so the keys made with `mauna keys` work in both. |
 | `MAUNA_MAX_SOCKETS_PER_KEY`, `MAUNA_MAX_SOCKETS_MASTER` | The socket limits. |
 
@@ -538,7 +538,7 @@ are.
   send it as they send a Deepgram key (`Authorization: Token <key>`, or a socket's subprotocol). As each is the master
   key, the server's keys and their tokens share one set of conversations, with `MAUNA_API_KEY`'s: one key's sockets can
   join another's by its `conversation` id, and end it
-  ([Ending a call](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/ending-a-call.md#join-your-sockets-and-mauna-cancels-it)).
+  ([Ending a call](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/ending-a-call.md#join-your-sockets-and-mauna-cancels-it)).
 - **`MAUNA_API_KEY`**, if set, opens Mauna too, for as long as it runs: revoking the same key from the server's keys
   file shuts nothing it opened.
 - **Per-user keys** in Mauna's data folder, and the short-lived tokens it mints (`/v1/auth/grant`), work as on its own.
@@ -659,7 +659,7 @@ record SpeechChunk(float[] samples, int sampleRate, String text)   // text: the 
 ## Inside a Fornax4j server: the plugin SPI
 
 Mauna runs inside a Fornax4j server as a plugin, sharing its loaded models and memory budget, or on its own with the
-same code ([fornax4j-plugin.md](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/fornax4j-plugin.md) says how to run it). The plugin SPI is
+same code ([fornax4j-plugin.md](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/fornax4j-plugin.md) says how to run it). The plugin SPI is
 [fornax4j#681](https://github.com/liberation-data/fornax4j/issues/681); the shape agreed:
 
 - **Lifecycle.** `start(PluginContext)` and `stop()`. `stop()` runs before the model pool closes, within a deadline (10 s
@@ -717,7 +717,7 @@ Clients rely on `speech_final` as the fast path, arriving about `endpointing` af
 | `Flush` | `speakAsync` on the pending text, each chunk sent as it is spoken; `Flushed` is sent once the last chunk's audio is written. Text over the speaker's limit (4096 characters for `Speaker.speak`) is split at sentence ends into calls made one after another |
 | `Clear` | Cancels the call in flight (no audio of it comes after), drops pending text, sends `Cleared` |
 | `Close` | Speaks what is left, as Deepgram does: waiting flushes (each answered with `Flushed`), then unflushed text (no `Flushed`); then closes |
-| `StartWorking`, `StopWorking` (Mauna's own) | A working sound between replies, sent paced as audio; `WorkingStarted` (with its `sound`) comes just before its first frame and `WorkingStopped` just before the first frame that isn't the sound alone, so the frames between are the sound and nothing else ([Working sounds](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/working-sounds.md)) |
+| `StartWorking`, `StopWorking` (Mauna's own) | A working sound between replies, sent paced as audio; `WorkingStarted` (with its `sound`) comes just before its first frame and `WorkingStopped` just before the first frame that isn't the sound alone, so the frames between are the sound and nothing else ([Working sounds](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/working-sounds.md)) |
 | `encoding=linear16`, `sample_rate` | Chunks as 16-bit PCM at `sampleRate` |
 | `speed` | `speakAsync`'s `speed` |
 | `model=<id>` | A local speech model's id, or one of its voices as `<model>-<voice>`; absent, Mauna's configured model and voice |
@@ -753,7 +753,7 @@ nothing changes for a client that doesn't use them.
 | `{"type":"StopWorking"}` | Fades the sound out. |
 | `{"type":"AddWorkingSound","name":"cafe","audio":"<base64>"}` | Adds your own sound to this socket, under a name you choose. |
 
-Mauna answers with `WorkingStarted` and `WorkingStopped` around the sound's own frames ([below](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/working-sounds.md#where-it-starts-and-stops)).
+Mauna answers with `WorkingStarted` and `WorkingStopped` around the sound's own frames ([below](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/working-sounds.md#where-it-starts-and-stops)).
 
 A message Mauna can't act on is answered with a `Warning`, as a bad `Speak` is: an unknown sound, a sound that isn't
 audio, or a server with working sounds off. Nothing else is sent in answer.
@@ -761,8 +761,9 @@ audio, or a server with working sounds off. Nothing else is sent in answer.
 ### When it plays and stops
 
 - **It waits for speech already flushed.** Speech you flushed before `StartWorking` is spoken first, and the sound
-  begins once that speech has all been sent. If the sound is already playing, it fades out under that speech and plays
-  on once it has been sent.
+  begins once that speech has played: Mauna sends its first frame 100 ms before that speech ends, taking the speech to
+  play in real time from when it was sent, so the sound follows on with no gap and doesn't queue up behind it. If the
+  sound is already playing, it fades out under that speech and plays on once that speech has played, in the same way.
 - **The next reply ends it.** It plays until speech from a flush sent after `StartWorking` begins. Then it fades out
   over 120 ms under the start of that speech, so there is no gap between them. The speech can be heard up to about
   100 ms later than with no sound playing: that much sound has already been sent ahead when the reply begins, and your
@@ -770,8 +771,10 @@ audio, or a server with working sounds off. Nothing else is sent in answer.
 - **`StopWorking`, `Clear` and `Close` end it too.** `StopWorking` and `Close` fade it out; `Clear` stops it at once,
   as it stops speech.
 - **It stops 15 seconds after `StartWorking`,** fading out, so a lost `StopWorking` never loops forever. Time spent
-  waiting for speech flushed before it counts. Send `StartWorking` again to keep it going: that renews the 15 seconds.
-- **Another sound can take over.** `StartWorking` with another name fades the playing sound out and starts the new one.
+  waiting for speech flushed before it to play counts. Send `StartWorking` again to keep it going: that renews the 15
+  seconds.
+- **Another sound can take over.** `StartWorking` with another name fades the playing sound out under the
+  start of the new one, so the switch sends no more sound ahead than playing on would.
 
 ### Where it starts and stops
 
@@ -790,9 +793,10 @@ of the reply's audio. After `StopWorking`, `Close`, `EndAfterSpeech` or the 15-s
 fade. On `Clear` it comes at once, before `Cleared`. If the socket closes or fails while the sound plays, no
 `WorkingStopped` follows.
 
-A sound that never got to play, stopped or cleared while it waited for speech before it, sends neither message. So
-does a socket that never sends `StartWorking`, which is why Deepgram's clients see no change. A client that ties audio
-to the `Speak` it asked for treats the frames between the two messages as the sound's, so a reply's audio starts after
+A sound that never got to play sends neither message: one stopped or cleared while it waited for speech before it,
+overtaken by the next reply, or out of its 15 seconds. Nor is either sent on a socket that never sends `StartWorking`,
+which is why Deepgram's clients see no change. A client that ties audio to the `Speak` it asked for treats the frames
+between the two messages as the sound's, so a reply's audio starts after
 `WorkingStopped`. A client that just plays what comes can ignore both.
 
 ### How it's sent
@@ -846,7 +850,7 @@ They're generated by Mauna's code, not recorded, so there's nothing to license.
 | `MAUNA_WORKING_SOUNDS` | none | A folder of WAV files, each a sound named by its file name without `.wav`, in lower case (`Hold-Tune.wav` is `hold-tune`), and not a built-in sound's name or `none`. Each file is checked as Mauna starts: 0.5 to 30 seconds, not silent, and at most 16 MB; a file that fails stops Mauna starting, naming the file. |
 
 In a Fornax4j server, set them as `plugin.mauna.MAUNA_WORKING_SOUND` and so on (see
-[Mauna as a Fornax4j plugin](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/fornax4j-plugin.md)).
+[Mauna as a Fornax4j plugin](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/fornax4j-plugin.md)).
 
 ## Over HTTP
 
@@ -923,7 +927,7 @@ A pending end is cancelled, and Mauna sends `EndCancelled` with its `cause`, by:
 | `Speak` or `Flush`: the agent has more to say | `speech` |
 | `Clear` | `clear` |
 | `StartWorking`: the agent went back to work | `working` |
-| The caller heard on a joined listen socket ([below](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/ending-a-call.md#join-your-sockets-and-mauna-cancels-it)) | `caller_speech` |
+| The caller heard on a joined listen socket ([below](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/ending-a-call.md#join-your-sockets-and-mauna-cancels-it)) | `caller_speech` |
 
 The message then does what it always does. One refused with a `Warning`, such as a `Speak` whose `text` isn't a
 string, takes nothing back, and nor does `StartWorking` with the sound `none`, which only stops one. Other messages,
@@ -943,7 +947,7 @@ same key, and Mauna does the rest:
 - **The caller's speech cancels a pending end.** Speech heard on the listen side, the start of speech or a transcript
   with words, cancels it, and the speak socket sends `EndCancelled` with the cause `caller_speech`. The start of speech
   counts whether or not you asked for `vad_events`, which only says whether you're sent `SpeechStarted`. A final sent
-  empty, as one Whisper writes for a hum is ([Compatibility](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/compatibility.md)), cancels nothing; but a hum loud enough
+  empty, as one Whisper writes for a hum is ([Compatibility](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/compatibility.md)), cancels nothing; but a hum loud enough
   to start speech does, as it would in your own app.
 - **The end closes the listen socket too.** When the conversation ends, the listen socket sends
   `{"type":"ConversationEnded","reason":"..."}` with the same reason and closes with 1000. It stops listening there:
@@ -952,7 +956,7 @@ same key, and Mauna does the rest:
   refused with a 400 before the socket opens; an empty `conversation=` is taken as none, as any empty parameter is. A
   conversation is the key's: the same id under another key is another conversation, and a key and the tokens it mints
   share their conversations. Inside a Fornax4j server, each of its keys opens Mauna as the master key does
-  ([Keys](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/fornax4j-plugin.md#keys)), so all of them, `MAUNA_API_KEY` and the tokens they mint share one set of
+  ([Keys](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/fornax4j-plugin.md#keys)), so all of them, `MAUNA_API_KEY` and the tokens they mint share one set of
   conversations; on a Mauna without keys, everyone does. So if you hand a key's tokens to several callers, or a
   server's keys to several apps, make each id one they can't guess, not a call number: anyone who shares the
   conversations and knows an id can join that conversation, and end it.
@@ -1054,6 +1058,34 @@ Offer the agent's language model a tool it calls when the conversation is over, 
 Page: CHANGELOG.md
 
 # Changelog
+
+## 0.4.2
+
+Mauna is built against Fornax4j 0.4.8, and its plugin runs in a Fornax4j 0.4.8 server or later, as 0.4.1's did.
+Working sounds no longer hold speech back: a sound after speech starts where that speech has played, not where it was
+sent, and a switch between sounds fades the old one under the new one, so speech after them waits only for the 100 ms
+of sound sent ahead. The Harbour Light example now uses Mauna's working sound.
+
+### Other changes
+
+- A working sound asked for after speech begins once that speech has played, not once it has been sent. Speech is
+  sent faster than it plays, so the sound's frames queued behind the rest of it at the client, and the reply after the
+  sound waited behind that much sound, not the 100 ms lead. Now the sound's first frame is sent 100 ms before the
+  speech ends, and the same goes for a sound playing on after speech flushed before it
+  ([#88](https://github.com/liberation-data/mauna/issues/88)).
+- Another working sound taking over fades the old one out under the new one's first frames. Its fade used to be sent
+  ahead of them, so speech just after a switch could wait behind 220 ms of sound, not the 100 ms lead
+  ([#90](https://github.com/liberation-data/mauna/issues/90)).
+- The Harbour Light example uses Mauna's working sound in place of its own: it sends `StartWorking` with `typing` as
+  she begins pricing the stay or charging the card, and her reply's speech ends it. It plays the sound's frames, between
+  `WorkingStarted` and `WorkingStopped`, as no part of her reply, so cut-ins and timing go by her speech alone. Its own
+  recording, `VITE_TYPING_SOUND` and the 1.5 s it held her reply after a charge are gone, and the e2e run times the
+  charge's reply from when she begins the charge. It needs Mauna 0.4.1 or later
+  ([#54](https://github.com/liberation-data/mauna/issues/54)).
+- Harbour Light's e2e run and dry run time the guest's answer to "on file?" from the end of the desk's audio, 150 ms
+  before it, not from Whisper's time for "file?". That time moved by over 100 ms from run to run on the same audio,
+  and with it the answer across the 300 ms the app takes as an answer, so the check failed now and then
+  ([#93](https://github.com/liberation-data/mauna/issues/93)).
 
 ## 0.4.1
 
@@ -1229,7 +1261,7 @@ against Fornax4j 0.4.0, and each release now attaches its docs as Markdown.
   `org.fornax4j.mauna.MaunaPlugin`, named in `META-INF/services/org.fornax4j.api.plugin.ServerPlugin`, so it runs in a
   Fornax4j 0.4.0 server or later; for a 0.3 server, keep Mauna 0.1.0. Moving to 0.4.0, point `plugin.mauna.jar` at
   `mauna-0.2.0-fornax-plugin.jar` and set `plugin.mauna.sha256` to its SHA-256
-  ([docs/fornax4j-plugin.md](https://github.com/liberation-data/mauna/blob/v0.4.1/docs/fornax4j-plugin.md)). The `plugin.mauna.*` settings are unchanged
+  ([docs/fornax4j-plugin.md](https://github.com/liberation-data/mauna/blob/v0.4.2/docs/fornax4j-plugin.md)). The `plugin.mauna.*` settings are unchanged
   ([#5](https://github.com/liberation-data/mauna/issues/5)).
 - Code that uses Mauna's classes from Java changes its imports from `org.liberationdata.mauna` to
   `org.fornax4j.mauna`. The `mauna` command, its settings and its HTTP and WebSocket API are unchanged.
