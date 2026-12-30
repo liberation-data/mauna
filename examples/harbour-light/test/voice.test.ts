@@ -183,10 +183,28 @@ describe('the voice', () => {
         await settle()
         // The audio clock moves on before Flushed comes: the piece's 2 samples now end sooner, counted from the clock,
         // than they start counted from when they came.
-        playback.currentTime += 0.01
+        playback.currentTime += 0.1
         sockets[0].flushed()
         await vi.waitFor(() => expect(events).toContain('finished'))
         expect(events).toEqual(['start 0 Yes.', 'finished'])
+    })
+
+    it('holds the finish until every piece\'s start has been told, not just the first', async () => {
+        const { voice, playback, events, handlers } = setup()
+        voice.begin(handlers)
+        voice.say('Yes.')
+        voice.say('Do.')
+        voice.end()
+        await settle()
+        sockets[0].audio(2)
+        sockets[0].flushed()
+        sockets[0].audio(2)
+        await settle()
+        // Past where both pieces end: the finish is due at once, ahead of both starts.
+        playback.currentTime += 0.1
+        sockets[0].flushed()
+        await vi.waitFor(() => expect(events).toContain('finished'))
+        expect(events).toEqual(['start 0 Yes.', 'start 1 Do.', 'finished'])
     })
 
     it('finishes a reply after one stopped while its piece was yet to start', async () => {
@@ -205,7 +223,7 @@ describe('the voice', () => {
         sockets[0].emit('message', { type: 'Cleared' })
         sockets[0].audio(2)
         await settle()
-        playback.currentTime += 0.01
+        playback.currentTime += 0.1
         sockets[0].flushed()
         await vi.waitFor(() => expect(events).toContain('finished'))
         expect(events).toEqual(['start 0 Yes.', 'finished'])
@@ -225,7 +243,7 @@ describe('the voice', () => {
         await settle()
         sockets[0].audio(2)
         await settle()
-        playback.currentTime += 0.01
+        playback.currentTime += 0.1
         sockets[0].flushed()
         await vi.waitFor(() => expect(events).toContain('finished'))
         expect(events).toEqual(['start 0 Yes.', 'finished'])
