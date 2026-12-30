@@ -140,6 +140,10 @@ npm run rehearse        # the script, as text, against the running chat model: F
 npm run e2e             # the whole call, spoken, with no browser: MAUNA_URL, FORNAX_URL, TIMING
 ```
 
+CI runs the first two, and the build, on every pull request and push to main (the `harbour-light` job in
+`.github/workflows/ci.yml`). The rehearsal and the e2e run need a running chat model, and for e2e a Mauna, so they are
+run by hand.
+
 `npm run e2e` runs the call end to end against a running Mauna and Fornax4j server, with no browser: the app's own
 session and voice, with Mauna's speak played on a clock rather than speakers, and the guest's five lines played into
 Mauna's listen socket in real time from `e2e/guest-1.wav` to `guest-5.wav` (Kokoro's `am_michael`; `RENDER=1 npm run

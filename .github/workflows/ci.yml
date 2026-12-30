@@ -64,3 +64,27 @@ jobs:
         run: scripts/gradle-fetch.sh
       - name: Deepgram's and OpenAI's SDKs
         run: ./gradlew --no-daemon compatTest
+
+  # The Harbour Light example: its typecheck, tests and build, at the dependencies its lockfile pins. Its e2e run needs
+  # a running Mauna with models on a GPU, so it stays manual (examples/harbour-light/README.md).
+  harbour-light:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: examples/harbour-light
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: examples/harbour-light/package-lock.json
+      - name: Dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Tests
+        run: npm test
+      - name: Build
+        run: npx vite build
