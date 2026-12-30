@@ -249,6 +249,38 @@ describe('the voice', () => {
         expect(events).toEqual(['start 0 Yes.', 'finished'])
     })
 
+    it('drops a held finish when the next reply begins, without a stop', async () => {
+        const { voice, playback, events, handlers } = setup()
+        voice.begin(handlers)
+        voice.say('One moment.')
+        voice.say('Still looking.')
+        voice.end()
+        await settle()
+        // A second of audio, so the next piece's start stays due long after the finish is.
+        sockets[0].audio(...new Array(24000).fill(1))
+        sockets[0].flushed()
+        sockets[0].audio(2)
+        await settle()
+        playback.currentTime += 2
+        sockets[0].flushed()
+        // The finish's timer runs, and finds a start still due: it is held.
+        await settle()
+        await settle()
+        expect(events).not.toContain('finished')
+
+        voice.begin(handlers)
+        events.length = 0
+        voice.say('Yes.')
+        voice.end()
+        await settle()
+        sockets[0].audio(2)
+        // This reply's Flushed hasn't come: the last one's finish mustn't follow its start.
+        await vi.waitFor(() => expect(events).toContain('start 0 Yes.'))
+        expect(events).toEqual(['start 0 Yes.'])
+        sockets[0].flushed()
+        await vi.waitFor(() => expect(events).toEqual(['start 0 Yes.', 'finished']))
+    })
+
     it('speaks again after the socket closed in the middle of a reply', async () => {
         const { voice, playback, events, handlers } = setup()
         voice.begin(handlers)
