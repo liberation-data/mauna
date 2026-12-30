@@ -308,8 +308,9 @@ describe('the voice', () => {
             socket.audio(9, 9)
             socket.audio(9)
             await vi.waitFor(() => expect(playback.played).toHaveLength(3))
-            // The sound isn't the next piece starting, nor what is left of the reply.
-            expect(events).toEqual(['start 0 One moment.'])
+            // The sound isn't the next piece starting, nor what is left of the reply. The first piece's start is told
+            // when its audio plays, LEAD_SECONDS after it came: waited for, not assumed.
+            await vi.waitFor(() => expect(events).toEqual(['start 0 One moment.']))
             expect(voice.remainingMs()).toBeNull()
             socket.workingStopped()
             socket.audio(2)
@@ -364,6 +365,8 @@ describe('the voice', () => {
             socket.workingStarted()
             socket.audio(9)
             await vi.waitFor(() => expect(playback.filler).toHaveLength(1))
+            // Its start is told as its audio plays: cut off before that, it would be heard but never told.
+            await vi.waitFor(() => expect(events).toEqual(['start 0 One moment.']))
             playback.currentTime = 101
             // Every piece is spoken, but the sound plays on: Mauna is asked to drop it.
             expect(voice.stop()).toEqual(['One moment.'])
