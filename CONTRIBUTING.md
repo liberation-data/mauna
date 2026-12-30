@@ -6,6 +6,8 @@ first.
 Build and test with `./gradlew build` (JDK 25). It runs Spotless and the tests, the plugin's tests in a real Fornax4j
 server included. `./gradlew compatTest` also runs Deepgram's and OpenAI's SDKs against Mauna (it needs uv and Node).
 A test run keeps its temp files under `build/test-tmp/`, and fails if a test leaves one there.
+The Harbour Light example has its own checks, run in `examples/harbour-light`: `npm run typecheck`, `npm test` and
+`npx vite build` (Node 22.18 or later). CI runs them too.
 
 ## Earlier history
 
