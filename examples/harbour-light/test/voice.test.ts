@@ -186,7 +186,7 @@ describe('the voice', () => {
         playback.currentTime += 0.1
         sockets[0].flushed()
         await vi.waitFor(() => expect(events).toContain('finished'))
-        expect(events).toEqual(['finished', 'start 0 Yes.'])
+        expect(events).toEqual(['start 0 Yes.', 'finished'])
     })
 
     it('holds the finish until every piece\'s start has been told, not just the first', async () => {
