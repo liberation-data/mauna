@@ -50,6 +50,10 @@ export class MaunaVoice implements Voice {
     private nextAt = 0
     private lastEndsAt = 0
     private timers: ReturnType<typeof setTimeout>[] = []
+    /** Pieces of this reply whose start is yet to be told: the reply's finish waits for them. */
+    private startsDue = 0
+    /** The reply's finish, once its audio has played, held while a piece's start is still due. */
+    private finishDue: (() => void) | null = null
     private chunks: Promise<void> = Promise.resolve()
     /** A chunk's odd last byte, the first half of a sample the next chunk finishes. */
     private carry: Uint8Array | null = null
@@ -75,6 +79,8 @@ export class MaunaVoice implements Voice {
         this.ended = false
         this.nextAt = 0
         this.lastEndsAt = 0
+        this.startsDue = 0
+        this.finishDue = null
         this.carry = null
         this.working = false
         // Opened now, while the reply is being written, so the first piece needn't wait for it.
@@ -115,6 +121,8 @@ export class MaunaVoice implements Voice {
         this.playback?.stopAll()
         for (const timer of this.timers) clearTimeout(timer)
         this.timers = []
+        this.startsDue = 0
+        this.finishDue = null
         if ((this.waiting.length > 0 || this.working) && this.socket) {
             // Mauna is still speaking some of it, or playing the working sound: have it drop the rest, and drop what
             // arrives until it says so. A socket that never opened sends nothing, so there is nothing to wait for.
@@ -239,15 +247,27 @@ export class MaunaVoice implements Voice {
             piece.startsAt = at
             const handlers = this.handlers
             const wallAt = now() + (at - playback.currentTime) * 1000
+            this.startsDue++
             this.timers.push(
                 setTimeout(() => {
-                    if (reply === this.reply) handlers?.onPieceStart(piece.text, piece.index, wallAt)
+                    if (reply !== this.reply) return
+                    handlers?.onPieceStart(piece.text, piece.index, wallAt)
+                    if (--this.startsDue === 0 && this.finishDue) {
+                        const finish = this.finishDue
+                        this.finishDue = null
+                        finish()
+                    }
                 }, Math.max(0, (at - playback.currentTime) * 1000)),
             )
         }
     }
 
-    /** Once the reply has ended and every piece is spoken, call it finished when the last audio has played. */
+    /**
+     * Once the reply has ended and every piece is spoken, call it finished when the last audio has played, and never
+     * before every piece's start has been told. The two are timed apart, from the audio clock as each is worked out, and
+     * the clock moves between them: a piece shorter than that, its start timed when its audio came and the finish when
+     * its Flushed did, would otherwise be told as finished before it started.
+     */
     private finishIfDone(): void {
         if (!this.ended || this.waiting.length > 0 || !this.handlers) return
         const handlers = this.handlers
@@ -255,7 +275,10 @@ export class MaunaVoice implements Voice {
         const left = this.playback ? Math.max(0, this.lastEndsAt - this.playback.currentTime) : 0
         this.timers.push(
             setTimeout(() => {
-                if (reply === this.reply) handlers.onFinished()
+                if (reply !== this.reply) return
+                const finish = () => handlers.onFinished()
+                if (this.startsDue > 0) this.finishDue = finish
+                else finish()
             }, left * 1000),
         )
     }

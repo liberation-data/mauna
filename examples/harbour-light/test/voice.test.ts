@@ -173,6 +173,114 @@ describe('the voice', () => {
         expect(events).toEqual(['start 0 Three.', 'finished'])
     })
 
+    it('never says a reply finished before its last piece started, however short the piece', async () => {
+        const { voice, playback, events, handlers } = setup()
+        voice.begin(handlers)
+        voice.say('Yes.')
+        voice.end()
+        await settle()
+        sockets[0].audio(2)
+        await settle()
+        // The audio clock moves on before Flushed comes: the piece's 2 samples now end sooner, counted from the clock,
+        // than they start counted from when they came.
+        playback.currentTime += 0.1
+        sockets[0].flushed()
+        await vi.waitFor(() => expect(events).toContain('finished'))
+        expect(events).toEqual(['start 0 Yes.', 'finished'])
+    })
+
+    it('holds the finish until every piece\'s start has been told, not just the first', async () => {
+        const { voice, playback, events, handlers } = setup()
+        voice.begin(handlers)
+        voice.say('Yes.')
+        voice.say('Do.')
+        voice.end()
+        await settle()
+        sockets[0].audio(2)
+        sockets[0].flushed()
+        sockets[0].audio(2)
+        await settle()
+        // Past where both pieces end: the finish is due at once, ahead of both starts.
+        playback.currentTime += 0.1
+        sockets[0].flushed()
+        await vi.waitFor(() => expect(events).toContain('finished'))
+        expect(events).toEqual(['start 0 Yes.', 'start 1 Do.', 'finished'])
+    })
+
+    it('finishes a reply after one stopped while its piece was yet to start', async () => {
+        const { voice, playback, events, handlers } = setup()
+        voice.begin(handlers)
+        voice.say('One moment.')
+        await settle()
+        sockets[0].audio(1)
+        await settle()
+        voice.stop()
+
+        voice.begin(handlers)
+        voice.say('Yes.')
+        voice.end()
+        await settle()
+        sockets[0].emit('message', { type: 'Cleared' })
+        sockets[0].audio(2)
+        await settle()
+        playback.currentTime += 0.1
+        sockets[0].flushed()
+        await vi.waitFor(() => expect(events).toContain('finished'))
+        expect(events).toEqual(['start 0 Yes.', 'finished'])
+    })
+
+    it('finishes a reply begun, without a stop, while the last one\'s piece was yet to start', async () => {
+        const { voice, playback, events, handlers } = setup()
+        voice.begin(handlers)
+        voice.say('One moment.')
+        await settle()
+        sockets[0].audio(1)
+        await settle()
+
+        voice.begin(handlers)
+        voice.say('Yes.')
+        voice.end()
+        await settle()
+        sockets[0].audio(2)
+        await settle()
+        playback.currentTime += 0.1
+        sockets[0].flushed()
+        await vi.waitFor(() => expect(events).toContain('finished'))
+        expect(events).toEqual(['start 0 Yes.', 'finished'])
+    })
+
+    it('drops a held finish when the next reply begins, without a stop', async () => {
+        const { voice, playback, events, handlers } = setup()
+        voice.begin(handlers)
+        voice.say('One moment.')
+        voice.say('Still looking.')
+        voice.end()
+        await settle()
+        // A second of audio, so the next piece's start stays due long after the finish is.
+        sockets[0].audio(...new Array(24000).fill(1))
+        sockets[0].flushed()
+        sockets[0].audio(2)
+        await settle()
+        playback.currentTime += 2
+        sockets[0].flushed()
+        // The finish's timer runs, and finds a start still due: it is held.
+        await settle()
+        await settle()
+        expect(events).not.toContain('finished')
+
+        voice.begin(handlers)
+        events.length = 0
+        voice.say('Yes.')
+        voice.end()
+        await settle()
+        sockets[0].audio(2)
+        // This reply's Flushed hasn't come: the last one's finish mustn't follow its start.
+        await vi.waitFor(() => expect(events).toContain('start 0 Yes.'))
+        expect(events).toEqual(['start 0 Yes.'])
+        sockets[0].flushed()
+        await vi.waitFor(() => expect(events).toEqual(['start 0 Yes.', 'finished']))
+    })
+
     it('speaks again after the socket closed in the middle of a reply', async () => {
         const { voice, playback, events, handlers } = setup()
         voice.begin(handlers)
@@ -270,8 +378,9 @@ describe('the voice', () => {
             socket.audio(9, 9)
             socket.audio(9)
             await vi.waitFor(() => expect(playback.played).toHaveLength(3))
-            // The sound isn't the next piece starting, nor what is left of the reply.
-            expect(events).toEqual(['start 0 One moment.'])
+            // The sound isn't the next piece starting, nor what is left of the reply. The first piece's start is told
+            // when its audio plays, LEAD_SECONDS after it came: waited for, not assumed.
+            await vi.waitFor(() => expect(events).toEqual(['start 0 One moment.']))
             expect(voice.remainingMs()).toBeNull()
             socket.workingStopped()
             socket.audio(2)
@@ -293,7 +402,8 @@ describe('the voice', () => {
             socket.workingStarted()
             socket.audio(9)
             await vi.waitFor(() => expect(playback.filler).toEqual([[9]]))
-            expect(events).toEqual(['start 0 One moment.'])
+            // The piece's start is told LEAD_SECONDS after its audio came: waited for, not assumed.
+            await vi.waitFor(() => expect(events).toEqual(['start 0 One moment.']))
             voice.end()
             await settle()
             expect(socket.sent.at(-1)).toBe('StopWorking')
@@ -326,6 +436,8 @@ describe('the voice', () => {
             socket.workingStarted()
             socket.audio(9)
             await vi.waitFor(() => expect(playback.filler).toHaveLength(1))
+            // Its start is told as its audio plays: cut off before that, it would be heard but never told.
+            await vi.waitFor(() => expect(events).toEqual(['start 0 One moment.']))
             playback.currentTime = 101
             // Every piece is spoken, but the sound plays on: Mauna is asked to drop it.
             expect(voice.stop()).toEqual(['One moment.'])
