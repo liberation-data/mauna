@@ -211,6 +211,26 @@ describe('the voice', () => {
         expect(events).toEqual(['start 0 Yes.', 'finished'])
     })
 
+    it('finishes a reply begun, without a stop, while the last one\'s piece was yet to start', async () => {
+        const { voice, playback, events, handlers } = setup()
+        voice.begin(handlers)
+        voice.say('One moment.')
+        await settle()
+        sockets[0].audio(1)
+        await settle()
+
+        voice.begin(handlers)
+        voice.say('Yes.')
+        voice.end()
+        await settle()
+        sockets[0].audio(2)
+        await settle()
+        playback.currentTime += 0.01
+        sockets[0].flushed()
+        await vi.waitFor(() => expect(events).toContain('finished'))
+        expect(events).toEqual(['start 0 Yes.', 'finished'])
+    })
+
     it('speaks again after the socket closed in the middle of a reply', async () => {
         const { voice, playback, events, handlers } = setup()
         voice.begin(handlers)
@@ -332,7 +352,8 @@ describe('the voice', () => {
             socket.workingStarted()
             socket.audio(9)
             await vi.waitFor(() => expect(playback.filler).toEqual([[9]]))
-            expect(events).toEqual(['start 0 One moment.'])
+            // The piece's start is told LEAD_SECONDS after its audio came: waited for, not assumed.
+            await vi.waitFor(() => expect(events).toEqual(['start 0 One moment.']))
             voice.end()
             await settle()
             expect(socket.sent.at(-1)).toBe('StopWorking')
